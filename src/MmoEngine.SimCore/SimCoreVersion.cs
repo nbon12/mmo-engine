@@ -13,4 +13,13 @@ public static class SimCoreVersion
     /// (data-model.md#reason-and-outcome-codes).
     /// </summary>
     public const uint RulesRevision = 1;
+
+    /// <summary>
+    /// The vehicle rules revision (specs/016-vehicle-physics-selection/data-model.md#version-2-formats-summary):
+    /// the command mapping, the wheel model, contact derivation and the bounds fault. A version 2 stream
+    /// carries it beside <see cref="RulesRevision"/>, and it goes up whenever a change to those rules
+    /// makes the same inputs give a different vehicle state. <see cref="RulesRevision"/> stays 1 for a
+    /// vehicle-only change, so 015's version 1 streams stay comparable.
+    /// </summary>
+    public const uint VehicleRulesRevision = 1;
 }

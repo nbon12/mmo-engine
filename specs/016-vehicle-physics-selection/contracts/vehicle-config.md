@@ -15,7 +15,8 @@ separate selection configuration ([selection-config.md](selection-config.md)).
 ## Shape
 
 The `vehicles` section of the simulation configuration JSON. It is optional: a configuration without it
-is valid and means no vehicles (FR-005), and 015's `simcore/config/default.json` stays as it is.
+(or with `"vehicles": null`) is valid and means no vehicles (FR-005), and 015's
+`simcore/config/default.json` stays as it is.
 `simcore/vehicles/config/default.json` is 015's placeholder configuration plus this section.
 
 ```json
@@ -145,7 +146,8 @@ browser's `LoadVehicleConfig` export: `u16 count`, then `count` entries `{u16 fi
 strictly ascending field ID, every field exactly once. As in 015, the block decoder checks structure only,
 and the guard checks values when the stream is opened or the block is loaded. Inside a stream, format
 errors have format `stream`, file offsets and the field prefixed by `vehicleConfig.`; standalone they have
-format `vehicleconfig` and block offsets.
+format `vehicleconfig` and block offsets. A missing field is named by its rule-table path:
+`vehicles.wheels[3].attach.z` standalone, `vehicleConfig.vehicles.wheels[3].attach.z` in a stream.
 
 ## Compile-time conversions
 
@@ -158,9 +160,11 @@ offset, and `SpawnCompression = massKg · gravity / (4 · suspensionStiffness)`.
 - **Core**: `VehicleConfigGuard.Check(VehicleConfig, int stepRateHz)` returns every `ConfigError`, in
   rule-table order then relation order; `CompiledVehicleConfig.Create` throws
   `ConfigValidationException` with them.
-- **Server**: `SimConfigJson` binds the optional `vehicles` section; `SimConfigValidator` reports 015's
-  errors, then the vehicle guard's. `simcore config check` therefore checks a file with or without
-  vehicles.
+- **Server**: `SimConfigJson` binds the optional `vehicles` section to `SimConfigLoad.VehicleConfig`, its
+  omitted leaves (`vehicles.<path>: is required`) after 015's and its binding errors keyed under `vehicles.`;
+  `SimConfigValidator.Errors(config, vehicleConfig)` reports 015's errors, then the vehicle guard's at the
+  configuration's `stepRateHz`. `simcore config check` passes the bound section to it, so it checks a file
+  with or without vehicles.
 - **Browser**: `BatchStepper.LoadVehicleConfig(block)` returns `ConfigInvalid` with one `path: message`
   line per error, as `LoadConfig` does.
 

@@ -426,15 +426,23 @@ internal static class Tables
 
     /// <summary>
     /// The attributes whose declarations are MMO1008: a call that some builds drop, an accessor that
-    /// reaches private members, and a source-generated P/Invoke, whose partial declaration is not
-    /// <c>extern</c>. Every <c>extern</c> declaration (<c>[DllImport]</c>, <c>InternalCall</c>,
-    /// <c>[UnsafeAccessor]</c>) is MMO1008 by itself. A call to a <c>[Conditional]</c> method another
-    /// assembly declares is MMO1008 too (<see cref="ConditionalAttribute"/>).
+    /// reaches private members, and a source-generated P/Invoke or JavaScript import, whose partial
+    /// declaration is not <c>extern</c> (016 added <c>[JSImport]</c>, FR-004; the core declares none).
+    /// Every <c>extern</c> declaration (<c>[DllImport]</c>, <c>InternalCall</c>, <c>[UnsafeAccessor]</c>)
+    /// is MMO1008 by itself. A call to a <c>[Conditional]</c> method another assembly declares is MMO1008
+    /// too (<see cref="ConditionalAttribute"/>).
     /// </summary>
     public static readonly ImmutableHashSet<string> PlatformPathAttributes = Set(
         ConditionalAttribute,
         "System.Runtime.CompilerServices.UnsafeAccessorAttribute",
-        "System.Runtime.InteropServices.LibraryImportAttribute");
+        LibraryImportAttribute,
+        JSImportAttribute);
+
+    /// <summary>The source-generated P/Invoke's attribute, MMO1008 unless <see cref="InteropExemption"/> admits it.</summary>
+    public const string LibraryImportAttribute = "System.Runtime.InteropServices.LibraryImportAttribute";
+
+    /// <summary>The source-generated JavaScript import's attribute, MMO1008 unless <see cref="InteropExemption"/> admits it.</summary>
+    public const string JSImportAttribute = "System.Runtime.InteropServices.JavaScript.JSImportAttribute";
 
     /// <summary>
     /// The attribute whose methods some builds drop at every call. A call to one, or to an override of
@@ -442,6 +450,61 @@ internal static class Tables
     /// it; a call to one this compilation declares is covered by that declaration's own diagnostic.
     /// </summary>
     public const string ConditionalAttribute = "System.Diagnostics.ConditionalAttribute";
+
+    // ---- Per-assembly exemptions (016, FR-004) ------------------------------------------------
+
+    /// <summary>
+    /// The global analyzer option an adapter project's <c>&lt;MmoDeterminismExemption&gt;</c> becomes
+    /// through its <c>&lt;CompilerVisibleProperty Include="MmoDeterminismExemption" /&gt;</c> item
+    /// (specs/016-vehicle-physics-selection/contracts/engine-adapter.md#analyzer). Only
+    /// <see cref="SystemNumericsExemption"/> and <see cref="InteropExemption"/>, matched exactly, admit
+    /// anything; any other value, one naming MMO1006 among them, admits nothing.
+    /// </summary>
+    public const string ExemptionOption = "build_property.MmoDeterminismExemption";
+
+    /// <summary>Bepu's adapter's exemption: MMO1001 for <see cref="SystemNumericsAdmittedTypes"/> only.</summary>
+    public const string SystemNumericsExemption = "MMO1001:system-numerics";
+
+    /// <summary>
+    /// Rapier's and Jolt's adapters' exemption: MMO1008 for the native-interop members only, every
+    /// <c>extern</c> declaration but an <c>[UnsafeAccessor]</c> one, <see cref="InteropAdmittedAttributes"/>,
+    /// <see cref="InteropAdmittedTypes"/>, and <see cref="InteropGeneratorMembers"/> in the JSImport
+    /// generator's own tree (<see cref="JSImportGeneratorTreeSuffix"/>).
+    /// </summary>
+    public const string InteropExemption = "MMO1008:interop";
+
+    /// <summary>
+    /// The System.Numerics vector types Bepu's API and callbacks use, which <see cref="SystemNumericsExemption"/>
+    /// admits wherever they appear, so the <c>Vector&lt;T&gt;</c> lanes of BepuUtilities' wide types
+    /// (<c>Vector3Wide</c>, <c>QuaternionWide</c>, <c>BodyVelocityWide</c>) are admitted too. The wide types
+    /// are not MMO1001 types themselves, and every other <see cref="NumericsVectorTypes"/> entry and every
+    /// System.Runtime.Intrinsics member stays MMO1001.
+    /// </summary>
+    public static readonly ImmutableHashSet<string> SystemNumericsAdmittedTypes = Set(
+        "System.Numerics.Vector3",
+        "System.Numerics.Quaternion",
+        "System.Numerics.Vector`1");
+
+    /// <summary>The native-code routes of <see cref="PlatformPathTypes"/> every member of which <see cref="InteropExemption"/> admits.</summary>
+    public static readonly ImmutableHashSet<string> InteropAdmittedTypes = Set(
+        "System.Runtime.InteropServices.NativeLibrary",
+        "System.Runtime.InteropServices.Marshal");
+
+    /// <summary>The <see cref="PlatformPathAttributes"/> whose declarations <see cref="InteropExemption"/> admits.</summary>
+    public static readonly ImmutableHashSet<string> InteropAdmittedAttributes = Set(LibraryImportAttribute, JSImportAttribute);
+
+    /// <summary>
+    /// The <c>Unsafe</c> members the JSImport generator's output calls, which <see cref="InteropExemption"/>
+    /// admits only in the tree whose path ends <see cref="JSImportGeneratorTreeSuffix"/>; every other
+    /// <c>Unsafe</c> member, and these in any other tree, stays MMO1008.
+    /// </summary>
+    public static readonly ImmutableHashSet<string> InteropGeneratorMembers = Set("System.Runtime.CompilerServices.Unsafe.SkipInit");
+
+    /// <summary>
+    /// The end of the path Roslyn gives the JSImport generator's output tree, with <c>/</c> separators: the
+    /// generator's assembly, then its type and the hint name (<c>…/Microsoft.Interop.JavaScript.JSImportGenerator/JSImports.g.cs</c>).
+    /// </summary>
+    public const string JSImportGeneratorTreeSuffix = "Microsoft.Interop.JavaScript.JSImportGenerator/JSImports.g.cs";
 
     // ---- MMO1009: float-to-integer and ulong-to-float conversions -----------------------------
 

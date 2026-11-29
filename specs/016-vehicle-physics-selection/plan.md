@@ -1046,3 +1046,16 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
 - T029: `EngineNeutralityTests.AdaptersHoldOnlyEngineCallsAndMarshalling` finds the adapters as the projects
   declaring `MmoDeterminismExemption` and requires a listed-helper row for each, so slice 2's Jolt project
   would fail it from T145 on; T145 now adds Jolt's row with T150's marshalling helpers.
+- T032: data-model.md said the relations make `Track` unique, but VR03 only orders each axle's x, so the
+  two axles' tracks may differ; `Track` is the front axle's, and data-model.md says so. vehicle-formats.md's
+  `vehicleConfig.<path>` and its open check 7's `vehicles.<path>` read `<path>` two ways, so vehicle-config.md
+  now names a missing block field by its rule-table path (`vehicleConfig.vehicles.wheels[3].attach.z` in a
+  stream), as 015's block does. `CompiledVehicleConfig` also carries every field's value (T011's
+  `FakeVehicleEngine` reads `Gravity`), and `Create` refuses a non-positive rate with
+  `ArgumentOutOfRangeException`, since the rate comes from a validated `CompiledConfig`.
+- T033: `simcore config check` now passes the bound `vehicles` section to
+  `SimConfigValidator.Errors(config, vehicleConfig)`, because vehicle-config.md and vehicles-cli.md say it
+  checks the section while T033 named only the binder and the validator; T033's text names the change and
+  `ConfigCommandTests.ConfigCheckAlsoValidatesTheVehiclesSection` pins it. `SimConfigLoad` gains
+  `VehicleConfig` as a third positional member that defaults to null, so 015's constructions stand;
+  `"vehicles": null` reads as no section, and the section's binding errors are keyed under `vehicles.`.

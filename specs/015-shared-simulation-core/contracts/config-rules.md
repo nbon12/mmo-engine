@@ -386,7 +386,10 @@ reuse:
   ```
 
   `SimConfigValidator.Errors(config)` returns the failures as `ConfigError`s. The list equals
-  `ConfigGuard.Check`'s, path for path and message for message.
+  `ConfigGuard.Check`'s, path for path and message for message. Feature 016 adds the optional
+  `vehicles` section: `SimConfigJson` binds it to `SimConfigLoad.VehicleConfig`, and
+  `SimConfigValidator.Errors(config, vehicleConfig)` returns this list followed by the vehicle guard's
+  ([016's vehicle-config.md](../../016-vehicle-physics-selection/contracts/vehicle-config.md#where-the-guard-runs)).
 - The environment name (`DOTNET_ENVIRONMENT`) is checked with the repo's existing pattern.
 - `simcore config check <file>` binds and validates a file, prints one `path: message` line per error
   and exits 0 when valid, 1 when invalid and 2 on a usage error or a file it cannot check: one that is

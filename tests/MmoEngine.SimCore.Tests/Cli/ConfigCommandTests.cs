@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using MmoEngine.SimCore.Cli.Commands;
@@ -29,6 +30,8 @@ public sealed class ConfigCommandTests
         ["valid", "invalid", "missing-file", "oversized-file", "unreadable-file", "no-file-argument", "empty-file-argument", "whitespace-file-argument"];
 
     public static TheoryData<string> BoundedReadCases => ["no-length-at-the-limit", "no-length-over-the-limit", "grew-after-the-check"];
+
+    public static TheoryData<string> VehicleCases => ["vehicles-valid", "vehicles-invalid", "vehicles-vr07-reads-the-step-rate", "vehicles-leaf-missing"];
 
     [Theory]
     [MemberData(nameof(Cases))]
@@ -109,6 +112,66 @@ public sealed class ConfigCommandTests
         {
             Assert.True(pipe.BytesRead == MaxFileLength + 1, $"config check read {pipe.BytesRead} bytes of an endless stream; it may read at most {MaxFileLength + 1}");
         }
+    }
+
+    /// <summary>
+    /// <c>config check</c> also validates the optional <c>vehicles</c> section (016,
+    /// specs/016-vehicle-physics-selection/contracts/vehicles-cli.md and contracts/vehicle-config.md#where-the-guard-runs).
+    /// Given the committed <c>simcore/vehicles/config/default.json</c> (<c>vehicles-valid</c>), When it is
+    /// checked, Then it exits 0 with nothing on stdout. Given a copy with <c>movement.walkSpeed</c> 0,
+    /// <c>vehicles.massKg</c> 0 and <c>vehicles.reverseTopSpeed</c> 25 (<c>vehicles-invalid</c>), Then it exits 1
+    /// with 015's error, then the vehicle field's, and no relation, since a field error suppresses them. Given
+    /// a copy at 20 Hz with <c>vehicles.suspensionStiffness</c> 1,000,000 (<c>vehicles-vr07-reads-the-step-rate</c>),
+    /// Then it exits 1 with VR07's error at the file's own rate. Given a copy with <c>vehicles.gravity</c> left
+    /// out (<c>vehicles-leaf-missing</c>), Then it exits 1 with <c>vehicles.gravity: is required</c>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(VehicleCases))]
+    public void ConfigCheckAlsoValidatesTheVehiclesSection(string caseName)
+    {
+        using var directory = TempDirectories.Create("config-check-vehicles");
+        var config = JsonNode.Parse(RepoPaths.ReadAllText("simcore", "vehicles", "config", "default.json"))!.AsObject();
+        var vehicles = config["vehicles"]!.AsObject();
+        string expected;
+        switch (caseName)
+        {
+            case "vehicles-valid":
+                expected = string.Empty;
+                break;
+
+            case "vehicles-invalid":
+                config["movement"]!["walkSpeed"] = 0;
+                vehicles["massKg"] = 0;
+                vehicles["reverseTopSpeed"] = 25;
+                expected = "movement.walkSpeed: must be between 0.1 and 20\nvehicles.massKg: must be between 1 and 100000\n";
+                break;
+
+            case "vehicles-vr07-reads-the-step-rate":
+                config["stepRateHz"] = 20;
+                vehicles["suspensionStiffness"] = 1_000_000;
+                var omegaDt = System.MathF.Sqrt((4f * 1_000_000f) / 2000f) * (1f / (20 * 1));
+                expected = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"vehicles.suspensionStiffness: with stepRateHz 20 and substeps 1 the suspension's ω·dt is {omegaDt:R}, which must be below 2\n");
+                break;
+
+            case "vehicles-leaf-missing":
+                Assert.True(vehicles.Remove("gravity"), "simcore/vehicles/config/default.json has no vehicles.gravity");
+                expected = "vehicles.gravity: is required\n";
+                break;
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown case.");
+        }
+
+        var path = directory.Combine("vehicles.json");
+        File.WriteAllText(path, config.ToJsonString());
+
+        var (exit, stdout, stderr) = SimcoreCli.Run(["config", "check", path]);
+
+        var expectedExit = expected.Length == 0 ? 0 : 1;
+        Assert.True(exit == expectedExit, $"{caseName}: config check exited {exit}, expected {expectedExit}; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(expected, stdout);
     }
 
     /// <summary>

@@ -9,7 +9,9 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// <summary>
 /// <c>config check &lt;file&gt;</c> (FR-029, specs/015-shared-simulation-core/contracts/simcore-cli.md#config-check):
 /// reads the file, binds it with <see cref="SimConfigJson.Parse"/>, validates what binds with
-/// <see cref="SimConfigValidator.Errors"/>, and prints one <c>path: message</c> line per binding or
+/// <see cref="SimConfigValidator.Errors(SimConfig, Vehicles.VehicleConfig?)"/>, the optional <c>vehicles</c>
+/// section included (016, specs/016-vehicle-physics-selection/contracts/vehicles-cli.md), and prints one
+/// <c>path: message</c> line per binding or
 /// validation error on stdout, in rule-table order, and nothing when the file is valid. It exits 0 when
 /// valid and 1 when invalid. A file it cannot check (one that does not exist, is longer than
 /// <see cref="SimConfigJson.MaxFileLength"/>, holds more than that as it is read, or cannot be read) is a
@@ -77,7 +79,7 @@ internal static class ConfigCommand
         }
 
         var load = SimConfigJson.Parse(json);
-        IReadOnlyList<ConfigError> errors = load.Config is null ? load.Errors : SimConfigValidator.Errors(load.Config);
+        IReadOnlyList<ConfigError> errors = load.Config is null ? load.Errors : SimConfigValidator.Errors(load.Config, load.VehicleConfig);
         foreach (var error in errors)
         {
             stdout.Write($"{error.Path}: {error.Message}\n");

@@ -13,11 +13,14 @@ using Microsoft.CodeAnalysis.Operations;
 namespace MmoEngine.SimCore.Analyzers;
 
 /// <summary>
-/// The determinism analyzer attached to the shared simulation core only. It enforces the rules of
+/// The determinism analyzer attached to the shared simulation core, the fixture vehicle engine and each
+/// vehicle engine adapter. It enforces the rules of
 /// specs/015-shared-simulation-core/contracts/analyzer-rules.md (MMO1001 to MMO1009), on operations,
 /// on member, local function, lambda and delegate declarations, on locals however they are declared
 /// (declarators, pattern designations and declaration expressions) and on preprocessor directives, in
-/// generated code too.
+/// generated code too. An adapter's declared exemption (<see cref="Exemption"/>,
+/// specs/016-vehicle-physics-selection/contracts/engine-adapter.md#analyzer) admits exactly its listed
+/// members of one rule; the core and the fixture declare none.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -68,32 +71,49 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     public override ImmutableArray<DiagnosticDescriptor> SupportedDiagnostics => Descriptors.All;
 
     /// <inheritdoc />
+    /// <remarks>
+    /// The actions are registered per compilation, so each reads the compilation's declared exemption
+    /// (<see cref="Exemption.Read"/>) once. With no exemption, which is the core's and the fixture
+    /// engine's case, every rule applies exactly as 015's contract states.
+    /// </remarks>
     public override void Initialize(AnalysisContext context)
     {
         context.EnableConcurrentExecution();
         context.ConfigureGeneratedCodeAnalysis(GeneratedCodeAnalysisFlags.Analyze | GeneratedCodeAnalysisFlags.ReportDiagnostics);
-        context.RegisterOperationAction(AnalyzeOperation, OperationKinds);
-        context.RegisterOperationAction(AnalyzeFunctionDeclaration, OperationKind.LocalFunction, OperationKind.AnonymousFunction);
-        context.RegisterOperationAction(
-            AnalyzeLocalDeclaration,
-            OperationKind.DeclarationPattern,
-            OperationKind.RecursivePattern,
-            OperationKind.ListPattern,
-            OperationKind.LocalReference);
-        context.RegisterSymbolAction(AnalyzeSymbol, SymbolKind.Field, SymbolKind.Property, SymbolKind.Method, SymbolKind.Event, SymbolKind.NamedType);
-        context.RegisterSyntaxTreeAction(AnalyzeSyntaxTree);
+        context.RegisterCompilationStartAction(start =>
+        {
+            var exemption = Exemption.Read(start.Options.AnalyzerConfigOptionsProvider.GlobalOptions);
+            start.RegisterOperationAction(c => AnalyzeOperation(c, exemption), OperationKinds);
+            start.RegisterOperationAction(c => AnalyzeFunctionDeclaration(c, exemption), OperationKind.LocalFunction, OperationKind.AnonymousFunction);
+            start.RegisterOperationAction(
+                c => AnalyzeLocalDeclaration(c, exemption),
+                OperationKind.DeclarationPattern,
+                OperationKind.RecursivePattern,
+                OperationKind.ListPattern,
+                OperationKind.LocalReference);
+            start.RegisterSymbolAction(
+                c => AnalyzeSymbol(c, exemption),
+                SymbolKind.Field,
+                SymbolKind.Property,
+                SymbolKind.Method,
+                SymbolKind.Event,
+                SymbolKind.NamedType);
+            start.RegisterSyntaxTreeAction(AnalyzeSyntaxTree);
+        });
     }
 
     /// <summary>
-    /// The first rule <paramref name="operation"/> matches, in precedence order, as its ID, or null.
-    /// Pure: it reads the operation and its symbols only.
+    /// The first rule <paramref name="operation"/> matches under <paramref name="exemption"/>, in
+    /// precedence order, as its ID, or null. Pure: it reads the operation and its symbols only.
     /// </summary>
-    private static string? Classify(IOperation operation) => Find(operation)?.Descriptor.Id;
+    private static string? Classify(IOperation operation, Exemption exemption) => Find(operation, exemption)?.Descriptor.Id;
 
-    private static void AnalyzeOperation(OperationAnalysisContext context)
+    private static void AnalyzeOperation(OperationAnalysisContext context, Exemption exemption)
     {
         var operation = context.Operation;
-        if (IsUnderAttribute(operation) || Find(operation) is not { } finding || EnclosingOperationMatches(operation, finding.Descriptor.Id))
+        if (IsUnderAttribute(operation)
+            || Find(operation, exemption) is not { } finding
+            || EnclosingOperationMatches(operation, finding.Descriptor.Id, exemption))
         {
             return;
         }
@@ -108,7 +128,7 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     /// accessor's <c>extern</c> modifier, attributes and <c>Synchronized</c> flag; and a delegate's
     /// return and parameter types.
     /// </summary>
-    private static void AnalyzeSymbol(SymbolAnalysisContext context)
+    private static void AnalyzeSymbol(SymbolAnalysisContext context, Exemption exemption)
     {
         var symbol = context.Symbol;
         if (symbol.IsImplicitlyDeclared || IsPartialImplementation(symbol))
@@ -120,29 +140,29 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
         switch (symbol)
         {
             case IFieldSymbol { IsConst: false } field:
-                ReportDeclaration(report, field.Type, field);
+                ReportDeclaration(report, field.Type, field, exemption);
                 break;
             case IPropertySymbol property:
                 if (!IsPositionalRecordProperty(property, context.CancellationToken))
                 {
-                    ReportDeclaration(report, property.Type, property);
+                    ReportDeclaration(report, property.Type, property, exemption);
                 }
 
-                ReportParameters(report, property.Parameters, context.CancellationToken);
+                ReportParameters(report, property.Parameters, exemption, context.CancellationToken);
                 break;
             case IEventSymbol @event:
-                Report(report, EventDeclaration(@event));
+                Report(report, EventDeclaration(@event, exemption));
                 break;
             case IMethodSymbol accessor when IsAccessor(accessor):
-                Report(report, AccessorDeclaration(accessor));
+                Report(report, AccessorDeclaration(accessor, exemption));
                 break;
             case IMethodSymbol method:
-                Report(report, MethodDeclaration(method, method.ReturnType, DeclaredLocation(method), method.Name));
-                ReportParameters(report, method.Parameters, context.CancellationToken);
+                Report(report, MethodDeclaration(method, method.ReturnType, DeclaredLocation(method), method.Name, exemption));
+                ReportParameters(report, method.Parameters, exemption, context.CancellationToken);
                 break;
             case INamedTypeSymbol { TypeKind: TypeKind.Delegate, DelegateInvokeMethod: { } invoke } @delegate:
-                ReportDeclaration(report, invoke.ReturnType, @delegate);
-                ReportParameters(report, invoke.Parameters, context.CancellationToken);
+                ReportDeclaration(report, invoke.ReturnType, @delegate, exemption);
+                ReportParameters(report, invoke.Parameters, exemption, context.CancellationToken);
                 break;
         }
     }
@@ -153,19 +173,19 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     /// flag and the parameter and return types its syntax writes out. A lambda has no identifier, so
     /// its own finding is reported at the lambda.
     /// </summary>
-    private static void AnalyzeFunctionDeclaration(OperationAnalysisContext context)
+    private static void AnalyzeFunctionDeclaration(OperationAnalysisContext context, Exemption exemption)
     {
         Action<Diagnostic> report = context.ReportDiagnostic;
         switch (context.Operation)
         {
             case ILocalFunctionOperation { Symbol: var local }:
-                Report(report, MethodDeclaration(local, local.ReturnType, DeclaredLocation(local), local.Name));
-                ReportParameters(report, local.Parameters, context.CancellationToken);
+                Report(report, MethodDeclaration(local, local.ReturnType, DeclaredLocation(local), local.Name, exemption));
+                ReportParameters(report, local.Parameters, exemption, context.CancellationToken);
                 break;
             case IAnonymousFunctionOperation { Symbol: var lambda, Syntax: var syntax }:
                 var writtenReturnType = syntax is ParenthesizedLambdaExpressionSyntax { ReturnType: not null } ? lambda.ReturnType : null;
-                Report(report, MethodDeclaration(lambda, writtenReturnType, syntax.GetLocation(), syntax.ToString()));
-                ReportParameters(report, lambda.Parameters.Where(p => IsWrittenWithType(p, context.CancellationToken)), context.CancellationToken);
+                Report(report, MethodDeclaration(lambda, writtenReturnType, syntax.GetLocation(), syntax.ToString(), exemption));
+                ReportParameters(report, lambda.Parameters.Where(p => IsWrittenWithType(p, context.CancellationToken)), exemption, context.CancellationToken);
                 break;
         }
     }
@@ -178,7 +198,7 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     /// rule at its identifier, skipped when an enclosing operation in the same statement reports the
     /// same rule.
     /// </summary>
-    private static void AnalyzeLocalDeclaration(OperationAnalysisContext context)
+    private static void AnalyzeLocalDeclaration(OperationAnalysisContext context, Exemption exemption)
     {
         var operation = context.Operation;
         var local = operation switch
@@ -190,8 +210,8 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
             _ => null,
         } as ILocalSymbol;
         if (local is null
-            || Declaration(local.Type, local.Name, DeclaredLocation(local)) is not { } finding
-            || EnclosingOperationMatches(operation, finding.Descriptor.Id))
+            || Declaration(local.Type, local.Name, DeclaredLocation(local), exemption) is not { } finding
+            || EnclosingOperationMatches(operation, finding.Descriptor.Id, exemption))
         {
             return;
         }
@@ -223,17 +243,21 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
         }
     }
 
-    private static void ReportParameters(Action<Diagnostic> report, IEnumerable<IParameterSymbol> parameters, CancellationToken cancellationToken)
+    private static void ReportParameters(
+        Action<Diagnostic> report,
+        IEnumerable<IParameterSymbol> parameters,
+        Exemption exemption,
+        CancellationToken cancellationToken)
     {
         foreach (var parameter in parameters)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            ReportDeclaration(report, parameter.Type, parameter);
+            ReportDeclaration(report, parameter.Type, parameter, exemption);
         }
     }
 
-    private static void ReportDeclaration(Action<Diagnostic> report, ITypeSymbol type, ISymbol declared) =>
-        Report(report, Declaration(type, declared.Name, DeclaredLocation(declared)));
+    private static void ReportDeclaration(Action<Diagnostic> report, ITypeSymbol type, ISymbol declared, Exemption exemption) =>
+        Report(report, Declaration(type, declared.Name, DeclaredLocation(declared), exemption));
 
     private static void Report(Action<Diagnostic> report, Finding? finding)
     {
@@ -300,7 +324,7 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     /// statement, so nothing covers it and <c>lock (a) lock (b) { }</c> reports twice, as the braced form
     /// does. A <c>foreach</c>'s loop variable shares its loop's syntax and is not a statement of its own.
     /// </summary>
-    private static bool EnclosingOperationMatches(IOperation operation, string id)
+    private static bool EnclosingOperationMatches(IOperation operation, string id, Exemption exemption)
     {
         if (operation.Syntax is StatementSyntax && operation.Parent?.Syntax != operation.Syntax)
         {
@@ -309,7 +333,7 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
 
         for (var parent = operation.Parent; parent is not null; parent = parent.Parent)
         {
-            if (string.Equals(Classify(parent) ?? InitializerRule(parent), id, StringComparison.Ordinal))
+            if (string.Equals(Classify(parent, exemption) ?? InitializerRule(parent, exemption), id, StringComparison.Ordinal))
             {
                 return true;
             }
@@ -324,7 +348,7 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>A field, property or parameter initializer counts as its declaration: the rule its declared type matches.</summary>
-    private static string? InitializerRule(IOperation operation)
+    private static string? InitializerRule(IOperation operation, Exemption exemption)
     {
         var declared = operation switch
         {
@@ -333,24 +357,28 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
             IParameterInitializerOperation initializer => initializer.Parameter.Type,
             _ => null,
         };
-        return declared is null ? null : Declaration(declared, string.Empty, Location.None)?.Descriptor.Id;
+        return declared is null ? null : Declaration(declared, string.Empty, Location.None, exemption)?.Descriptor.Id;
     }
 
     // ---- Classification -----------------------------------------------------------------------
 
-    /// <summary>The first rule <paramref name="operation"/> matches, in the contract's precedence order, with its location and message arguments.</summary>
-    private static Finding? Find(IOperation operation)
+    /// <summary>
+    /// The first rule <paramref name="operation"/> matches under <paramref name="exemption"/>, in the
+    /// contract's precedence order, with its location and message arguments. A member an exemption
+    /// admits does not match the admitted rule, so the operation is checked against the rules after it.
+    /// </summary>
+    private static Finding? Find(IOperation operation, Exemption exemption)
     {
         if (operation is IVariableDeclaratorOperation declarator)
         {
             var local = declarator.Symbol;
-            return Declaration(local.Type, local.Name, DeclaredLocation(local));
+            return Declaration(local.Type, local.Name, DeclaredLocation(local), exemption);
         }
 
         return FusedMultiplyAdd(operation)
-            ?? VectorOrIntrinsic(operation)
+            ?? VectorOrIntrinsic(operation, exemption)
             ?? PlatformMath(operation)
-            ?? PlatformPath(operation)
+            ?? PlatformPath(operation, exemption)
             ?? Ambient(operation)
             ?? Blocking(operation)
             ?? HashOrderedEnumeration(operation)
@@ -359,8 +387,8 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     }
 
     /// <summary>The first rule a declaration of type <paramref name="type"/> matches, reported at the declared identifier; null for no type.</summary>
-    private static Finding? Declaration(ITypeSymbol? type, string name, Location location) =>
-        TypeFinding(type, IsBannedVectorType, Descriptors.Mmo1001, name, location)
+    private static Finding? Declaration(ITypeSymbol? type, string name, Location location, Exemption exemption) =>
+        TypeFinding(type, exemption.IsBannedVectorType, Descriptors.Mmo1001, name, location)
         ?? TypeFinding(type, IsBlockingType, Descriptors.Mmo1006, name, location)
         ?? TypeFinding(type, IsBannedNumericType, Descriptors.Mmo1007, name, location);
 
@@ -372,15 +400,15 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     /// the rest of the return type's rules. A lambda passes its return type only when its syntax writes
     /// one. Parameters report on their own identifiers.
     /// </summary>
-    private static Finding? MethodDeclaration(IMethodSymbol method, ITypeSymbol? returnType, Location location, string name) =>
-        TypeFinding(returnType, IsBannedVectorType, Descriptors.Mmo1001, name, location)
-            ?? (IsPlatformPathDeclaration(method)
+    private static Finding? MethodDeclaration(IMethodSymbol method, ITypeSymbol? returnType, Location location, string name, Exemption exemption) =>
+        TypeFinding(returnType, exemption.IsBannedVectorType, Descriptors.Mmo1001, name, location)
+            ?? (IsPlatformPathDeclaration(method, exemption)
                 ? new Finding(Descriptors.Mmo1008, location, name)
                 : (Finding?)null)
             ?? (IsSynchronized(method)
                 ? new Finding(Descriptors.Mmo1006, location, name)
                 : (Finding?)null)
-            ?? Declaration(returnType, name, location);
+            ?? Declaration(returnType, name, location, exemption);
 
     /// <summary>
     /// The one rule an event declaration reports at its identifier: a vector type (MMO1001); a
@@ -389,18 +417,18 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     /// (MMO1006); then the rest of its type's rules. The modifier and the attribute apply to both
     /// accessors, so the adder carries them.
     /// </summary>
-    private static Finding? EventDeclaration(IEventSymbol @event)
+    private static Finding? EventDeclaration(IEventSymbol @event, Exemption exemption)
     {
         var location = DeclaredLocation(@event);
         var implicitAdder = @event.AddMethod is { IsImplicitlyDeclared: true } adder ? adder : null;
-        return TypeFinding(@event.Type, IsBannedVectorType, Descriptors.Mmo1001, @event.Name, location)
-            ?? (implicitAdder is not null && IsPlatformPathDeclaration(implicitAdder)
+        return TypeFinding(@event.Type, exemption.IsBannedVectorType, Descriptors.Mmo1001, @event.Name, location)
+            ?? (implicitAdder is not null && IsPlatformPathDeclaration(implicitAdder, exemption)
                 ? new Finding(Descriptors.Mmo1008, location, @event.Name)
                 : (Finding?)null)
             ?? (implicitAdder is not null && IsSynchronized(implicitAdder)
                 ? new Finding(Descriptors.Mmo1006, location, @event.Name)
                 : (Finding?)null)
-            ?? Declaration(@event.Type, @event.Name, location);
+            ?? Declaration(@event.Type, @event.Name, location, exemption);
     }
 
     /// <summary>
@@ -408,10 +436,10 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     /// named as the accessor (<c>C.P.get</c>): native code or a platform-path attribute (MMO1008), then
     /// the synchronized flag (MMO1006). Its types report on its property or event.
     /// </summary>
-    private static Finding? AccessorDeclaration(IMethodSymbol accessor)
+    private static Finding? AccessorDeclaration(IMethodSymbol accessor, Exemption exemption)
     {
         var location = DeclaredLocation(accessor);
-        return IsPlatformPathDeclaration(accessor)
+        return IsPlatformPathDeclaration(accessor, exemption)
             ? new Finding(Descriptors.Mmo1008, location, Display(accessor))
             : IsSynchronized(accessor)
                 ? new Finding(Descriptors.Mmo1006, location, Display(accessor))
@@ -425,16 +453,22 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     /// True for a declaration MMO1008 reports: an <c>extern</c> method, local function or accessor,
     /// whose body is native code or a runtime intrinsic that differs between builds (<c>[DllImport]</c>,
     /// <c>InternalCall</c>, <c>[UnsafeAccessor]</c>), or one carrying a
-    /// <see cref="Tables.PlatformPathAttributes"/> attribute.
+    /// <see cref="Tables.PlatformPathAttributes"/> attribute. <see cref="Tables.InteropExemption"/> admits
+    /// the <c>extern</c> modifier and <see cref="Tables.InteropAdmittedAttributes"/>; an
+    /// <c>[UnsafeAccessor]</c> or <c>[Conditional]</c> declaration still reports by its attribute.
     /// </summary>
-    private static bool IsPlatformPathDeclaration(IMethodSymbol method) => method.IsExtern || HasPlatformPathAttribute(method);
+    private static bool IsPlatformPathDeclaration(IMethodSymbol method, Exemption exemption) =>
+        (method.IsExtern && !exemption.AdmitsInterop) || HasPlatformPathAttribute(method, exemption);
 
-    /// <summary>True when <paramref name="method"/> carries <c>[Conditional]</c>, <c>[UnsafeAccessor]</c> or <c>[LibraryImport]</c>.</summary>
-    private static bool HasPlatformPathAttribute(IMethodSymbol method)
+    /// <summary>
+    /// True when <paramref name="method"/> carries <c>[Conditional]</c>, <c>[UnsafeAccessor]</c>,
+    /// <c>[LibraryImport]</c> or <c>[JSImport]</c>, one that <paramref name="exemption"/> does not admit.
+    /// </summary>
+    private static bool HasPlatformPathAttribute(IMethodSymbol method, Exemption exemption)
     {
         foreach (var attribute in method.GetAttributes())
         {
-            if (attribute.AttributeClass is { } type && Tables.PlatformPathAttributes.Contains(Tables.FullName(type)))
+            if (attribute.AttributeClass is { } type && exemption.IsBannedPlatformPathAttribute(Tables.FullName(type)))
             {
                 return true;
             }
@@ -471,13 +505,14 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     /// MMO1001: a System.Numerics vector type, or a System.Runtime.Intrinsics type or member outside the
     /// lane-wise <c>Vector128&lt;float&gt;</c> allowlist, wherever it appears: a referenced member's
     /// containing type, type arguments, return, parameter or value type, a user-defined operator, a
-    /// conversion's target, a <c>default</c> value or a <c>typeof</c> operand.
+    /// conversion's target, a <c>default</c> value or a <c>typeof</c> operand. A type
+    /// <paramref name="exemption"/> admits (<see cref="Tables.SystemNumericsAdmittedTypes"/>) is not one.
     /// </summary>
-    private static Finding? VectorOrIntrinsic(IOperation operation)
+    private static Finding? VectorOrIntrinsic(IOperation operation, Exemption exemption)
     {
         if ((ReferencedMember(operation) ?? OperatorMethod(operation)) is { } member)
         {
-            return BannedVectorMember(member) is { } banned
+            return BannedVectorMember(member, exemption) is { } banned
                 ? new Finding(Descriptors.Mmo1001, operation.Syntax.GetLocation(), Display(member), banned.ToDisplayString())
                 : null;
         }
@@ -488,17 +523,17 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
             IConversionOperation or IDefaultValueOperation or IObjectCreationOperation => operation.Type,
             _ => null,
         };
-        return FindType(type, IsBannedVectorType) is { } found
+        return FindType(type, exemption.IsBannedVectorType) is { } found
             ? new Finding(Descriptors.Mmo1001, operation.Syntax.GetLocation(), operation.Syntax.ToString(), found.ToDisplayString())
             : null;
     }
 
     /// <summary>
     /// The banned vector or intrinsic type behind a member: its containing type when that is a
-    /// System.Numerics vector type, or an intrinsics type and the member is not on the Vector128
-    /// allowlist; otherwise the first banned type in its signature.
+    /// System.Numerics vector type <paramref name="exemption"/> does not admit, or an intrinsics type and
+    /// the member is not on the Vector128 allowlist; otherwise the first banned type in its signature.
     /// </summary>
-    private static ITypeSymbol? BannedVectorMember(ISymbol member)
+    private static ITypeSymbol? BannedVectorMember(ISymbol member, Exemption exemption)
     {
         if (member.ContainingType is not { } containing)
         {
@@ -506,45 +541,46 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
         }
 
         var name = Tables.FullName(containing);
-        if (Tables.NumericsVectorTypes.Contains(name)
+        if (exemption.IsBannedNumericsVectorType(name)
             || (name.StartsWith(Tables.IntrinsicsPrefix, StringComparison.Ordinal) && !Tables.Vector128Allowlist.Contains(Tables.MemberKey(member))))
         {
             return containing;
         }
 
-        var found = FindType(containing, IsBannedVectorType);
+        var isBanned = exemption.IsBannedVectorType;
+        var found = FindType(containing, isBanned);
         switch (member)
         {
             case IMethodSymbol method:
                 foreach (var typeArgument in method.TypeArguments)
                 {
-                    found ??= FindType(typeArgument, IsBannedVectorType);
+                    found ??= FindType(typeArgument, isBanned);
                 }
 
-                found ??= FindType(method.ReturnType, IsBannedVectorType);
-                return found ?? FirstParameterType(method.Parameters, IsBannedVectorType);
+                found ??= FindType(method.ReturnType, isBanned);
+                return found ?? FirstParameterType(method.Parameters, isBanned);
             case IPropertySymbol property:
-                return found ?? FindType(property.Type, IsBannedVectorType) ?? FirstParameterType(property.Parameters, IsBannedVectorType);
+                return found ?? FindType(property.Type, isBanned) ?? FirstParameterType(property.Parameters, isBanned);
             case IFieldSymbol field:
-                return found ?? FindType(field.Type, IsBannedVectorType);
+                return found ?? FindType(field.Type, isBanned);
             case IEventSymbol @event:
-                return found ?? FindType(@event.Type, IsBannedVectorType);
+                return found ?? FindType(@event.Type, isBanned);
             default:
                 return found;
         }
     }
 
     /// <summary>
-    /// A System.Numerics vector type, or any System.Runtime.Intrinsics type except
-    /// <c>Vector128&lt;float&gt;</c> and the static <c>Vector128</c> class, whose members the allowlist
-    /// decides.
+    /// A System.Numerics vector type <paramref name="exemption"/> does not admit, or any
+    /// System.Runtime.Intrinsics type except <c>Vector128&lt;float&gt;</c> and the static
+    /// <c>Vector128</c> class, whose members the allowlist decides.
     /// </summary>
-    private static bool IsBannedVectorType(INamedTypeSymbol type)
+    private static bool IsBannedVectorType(INamedTypeSymbol type, Exemption exemption)
     {
         var name = Tables.FullName(type);
         if (Tables.NumericsVectorTypes.Contains(name))
         {
-            return true;
+            return exemption.IsBannedNumericsVectorType(name);
         }
 
         if (!name.StartsWith(Tables.IntrinsicsPrefix, StringComparison.Ordinal) || string.Equals(name, Tables.Vector128, StringComparison.Ordinal))
@@ -817,9 +853,10 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
     /// type, <c>NativeLibrary</c>, <c>Marshal</c> or <c>Unsafe</c>, or one of the platform-size members;
     /// and a call to a <c>[Conditional]</c> method another assembly declares
     /// (<see cref="IsReferencedConditional"/>). A conditional method group cannot become a delegate
-    /// (CS1618), so calls are its only use.
+    /// (CS1618), so calls are its only use. A member <paramref name="exemption"/> admits
+    /// (<see cref="Exemption.AdmitsPlatformPathMember"/>) is not one.
     /// </summary>
-    private static Finding? PlatformPath(IOperation operation)
+    private static Finding? PlatformPath(IOperation operation, Exemption exemption)
     {
         if (operation is IDynamicInvocationOperation or IDynamicMemberReferenceOperation or IDynamicIndexerAccessOperation or IDynamicObjectCreationOperation)
         {
@@ -833,6 +870,11 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
 
         var key = Tables.MemberKey(member);
         var name = Tables.FullName(type);
+        if (exemption.AdmitsPlatformPathMember(name, key, operation.Syntax.SyntaxTree))
+        {
+            return null;
+        }
+
         var banned = Tables.PlatformPathMembers.Contains(key)
             || ((Tables.PlatformPathTypes.Contains(name) || name.StartsWith(Tables.ReflectionPrefix, StringComparison.Ordinal))
                 && !Tables.PlatformPathExemptions.Contains(key))
@@ -1254,6 +1296,78 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
 
     /// <summary>A declared symbol's identifier, or <see cref="Location.None"/> when it has none in source.</summary>
     private static Location DeclaredLocation(ISymbol symbol) => symbol.Locations.Length > 0 ? symbol.Locations[0] : Location.None;
+
+    /// <summary>
+    /// The per-assembly exemption a compilation declares (FR-004,
+    /// specs/016-vehicle-physics-selection/contracts/engine-adapter.md#analyzer): its project's
+    /// <c>&lt;MmoDeterminismExemption&gt;</c>, read from the global option
+    /// <see cref="Tables.ExemptionOption"/>. Only <see cref="Tables.SystemNumericsExemption"/> and
+    /// <see cref="Tables.InteropExemption"/>, matched exactly, admit anything, each exactly its own rule's
+    /// listed members; any other value, one naming MMO1006 among them, admits nothing. An exemption is
+    /// not a suppression: a member it admits is checked against every other rule, and every rule it does
+    /// not name stays at Error.
+    /// </summary>
+    private sealed class Exemption
+    {
+        /// <summary>No exemption: the core's and the fixture engine's case, and any undeclared value.</summary>
+        private static readonly Exemption None = new(admitsSystemNumerics: false, admitsInterop: false);
+
+        private static readonly Exemption SystemNumerics = new(admitsSystemNumerics: true, admitsInterop: false);
+
+        private static readonly Exemption Interop = new(admitsSystemNumerics: false, admitsInterop: true);
+
+        private readonly bool _admitsSystemNumerics;
+
+        private Exemption(bool admitsSystemNumerics, bool admitsInterop)
+        {
+            _admitsSystemNumerics = admitsSystemNumerics;
+            AdmitsInterop = admitsInterop;
+            IsBannedVectorType = type => DeterminismAnalyzer.IsBannedVectorType(type, this);
+        }
+
+        /// <summary>
+        /// True under <see cref="Tables.InteropExemption"/>: every <c>extern</c> declaration is admitted
+        /// (<see cref="IsPlatformPathDeclaration"/>), besides the attributes and members below.
+        /// </summary>
+        public bool AdmitsInterop { get; }
+
+        /// <summary>MMO1001's type predicate under this exemption, built once so no check allocates a delegate.</summary>
+        public Func<INamedTypeSymbol, bool> IsBannedVectorType { get; }
+
+        /// <summary>The exemption <paramref name="globalOptions"/> declare through <see cref="Tables.ExemptionOption"/>.</summary>
+        public static Exemption Read(AnalyzerConfigOptions globalOptions) =>
+            globalOptions.TryGetValue(Tables.ExemptionOption, out var value)
+                ? value switch
+                {
+                    Tables.SystemNumericsExemption => SystemNumerics,
+                    Tables.InteropExemption => Interop,
+                    _ => None,
+                }
+                : None;
+
+        /// <summary>True for a <see cref="Tables.NumericsVectorTypes"/> entry, by metadata name, that this exemption does not admit.</summary>
+        public bool IsBannedNumericsVectorType(string name) =>
+            Tables.NumericsVectorTypes.Contains(name) && !(_admitsSystemNumerics && Tables.SystemNumericsAdmittedTypes.Contains(name));
+
+        /// <summary>True for a <see cref="Tables.PlatformPathAttributes"/> entry, by metadata name, that this exemption does not admit.</summary>
+        public bool IsBannedPlatformPathAttribute(string name) =>
+            Tables.PlatformPathAttributes.Contains(name) && !(AdmitsInterop && Tables.InteropAdmittedAttributes.Contains(name));
+
+        /// <summary>
+        /// True when this exemption admits the MMO1008 member whose containing type is
+        /// <paramref name="typeName"/> and whose key is <paramref name="memberKey"/>, referenced in
+        /// <paramref name="tree"/>: a member of <see cref="Tables.InteropAdmittedTypes"/>, or one of
+        /// <see cref="Tables.InteropGeneratorMembers"/> in the JSImport generator's own output tree.
+        /// </summary>
+        public bool AdmitsPlatformPathMember(string typeName, string memberKey, SyntaxTree tree) =>
+            AdmitsInterop
+            && (Tables.InteropAdmittedTypes.Contains(typeName)
+                || (Tables.InteropGeneratorMembers.Contains(memberKey) && IsJSImportGeneratorTree(tree)));
+
+        /// <summary>True when <paramref name="tree"/>'s path, with <c>/</c> separators, ends <see cref="Tables.JSImportGeneratorTreeSuffix"/>.</summary>
+        private static bool IsJSImportGeneratorTree(SyntaxTree tree) =>
+            tree.FilePath.Replace('\\', '/').EndsWith(Tables.JSImportGeneratorTreeSuffix, StringComparison.Ordinal);
+    }
 
     /// <summary>One rule match: the descriptor, where to report it and the message arguments.</summary>
     private readonly struct Finding

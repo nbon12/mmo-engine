@@ -5,22 +5,28 @@ using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using System.Text.Json.Serialization.Metadata;
 using MmoEngine.SimCore.Config;
+using MmoEngine.SimCore.Vehicles;
 
 namespace MmoEngine.SimCore.Server;
 
 /// <summary>
 /// The outcome of binding a configuration: the bound, still unvalidated <see cref="SimConfig"/>, or the
 /// errors that stopped the binding, each keyed by its camelCase JSON path. Exactly one is set: a
-/// configuration with no errors, or no configuration with at least one error.
+/// configuration with no errors, or no configuration with at least one error. <see cref="VehicleConfig"/>
+/// is the bound, still unvalidated <c>vehicles</c> section (016, FR-005), null when the file has none (no
+/// vehicles) or when binding failed.
 /// </summary>
-public sealed record SimConfigLoad(SimConfig? Config, IReadOnlyList<ConfigError> Errors);
+public sealed record SimConfigLoad(SimConfig? Config, IReadOnlyList<ConfigError> Errors, VehicleConfig? VehicleConfig = null);
 
 /// <summary>
 /// Binds a JSON configuration file to <see cref="SimConfig"/> (specs/015-shared-simulation-core/contracts/config-rules.md#server).
 /// JSON problems use the repo's wording, as <c>src/MmoEngine.Regionizer.Simulator/Config/RunConfigLoader.cs</c>
 /// words them: <c>is not valid JSON (…)</c>, <c>config: must be a JSON object</c>, and
 /// <c>has an invalid value or is not a known field (…)</c> keyed by the camelCase path. Binding checks no
-/// value: <see cref="SimConfigValidator"/> applies the core's guard to what binds.
+/// value: <see cref="SimConfigValidator"/> applies the core's guard to what binds. The optional
+/// <c>vehicles</c> section (specs/016-vehicle-physics-selection/contracts/vehicle-config.md#shape) binds to
+/// <see cref="SimConfigLoad.VehicleConfig"/> by the same rules, its paths prefixed <c>vehicles.</c>; 015's
+/// sections bind as before.
 /// </summary>
 /// <remarks>
 /// Property names are camelCase and an unknown property is refused. <c>fireMode</c> is a member name,
@@ -41,6 +47,9 @@ public static class SimConfigJson
     public const long MaxFileLength = 1024 * 1024;
 
     private const string RootPath = "config";
+
+    /// <summary>The optional section the vehicle configuration binds from (016).</summary>
+    private const string VehiclesSection = VehicleConfigFields.SectionPath;
 
     /// <summary>
     /// The refusal of a file found to hold more than <see cref="MaxFileLength"/> bytes only as it is read:
@@ -121,7 +130,12 @@ public static class SimConfigJson
     /// <summary>The file at <paramref name="path"/>, opened read-only and shared for reading.</summary>
     internal static Stream OpenRead(string path) => new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
 
-    /// <summary>Binds JSON text. Every error names its path; the configuration is null when there is one.</summary>
+    /// <summary>
+    /// Binds JSON text. Every error names its path; the configuration is null when there is one. The optional
+    /// <c>vehicles</c> section, when present and not <c>null</c>, binds to <see cref="SimConfigLoad.VehicleConfig"/>;
+    /// its omitted leaves are listed after 015's, and a value it cannot bind is reported after any of 015's
+    /// sections' (contracts/vehicle-config.md#where-the-guard-runs).
+    /// </summary>
     public static SimConfigLoad Parse(string json)
     {
         ArgumentNullException.ThrowIfNull(json);
@@ -140,8 +154,17 @@ public static class SimConfigJson
             return Fail(RootPath, "must be a JSON object");
         }
 
+        // 016: the vehicles section is taken out before 015's sections bind, so SimConfig is unchanged.
+        root.TryGetPropertyValue(VehiclesSection, out var vehicles);
+        root.Remove(VehiclesSection);
+
         var missing = new List<ConfigError>();
         FindMissingLeaves(root, SerializerOptions.GetTypeInfo(typeof(SimConfig)), prefix: null, missing);
+        if (vehicles is not null)
+        {
+            FindMissingLeaves(vehicles, SerializerOptions.GetTypeInfo(typeof(VehicleConfig)), VehiclesSection, missing);
+        }
+
         if (missing.Count > 0)
         {
             return new SimConfigLoad(null, missing);
@@ -157,9 +180,36 @@ public static class SimConfigJson
             return Fail(FromJsonPath(ex.Path), $"has an invalid value or is not a known field ({FirstLine(ex.Message)})");
         }
 
-        return config is null
-            ? Fail(RootPath, "must be a JSON object")
-            : new SimConfigLoad(config, []);
+        if (config is null)
+        {
+            return Fail(RootPath, "must be a JSON object");
+        }
+
+        VehicleConfig? vehicleConfig = null;
+        if (vehicles is not null)
+        {
+            try
+            {
+                vehicleConfig = vehicles.Deserialize<VehicleConfig>(SerializerOptions);
+            }
+            catch (JsonException ex)
+            {
+                return Fail(InSection(VehiclesSection, ex.Path), $"has an invalid value or is not a known field ({FirstLine(ex.Message)})");
+            }
+        }
+
+        return new SimConfigLoad(config, [], vehicleConfig);
+    }
+
+    /// <summary>
+    /// The System.Text.Json path of an error in a section bound on its own, under the section's name:
+    /// <c>$.wheels[0].attach.q</c> becomes <c>vehicles.wheels[0].attach.q</c>, and the section's root,
+    /// <c>$</c>, is the section.
+    /// </summary>
+    private static string InSection(string section, string? jsonPath)
+    {
+        var path = jsonPath ?? string.Empty;
+        return section + (path.StartsWith('$') ? path[1..] : path);
     }
 
     /// <summary><c>$.weapons[0].fireMode</c> (a System.Text.Json path) becomes <c>weapons[0].fireMode</c>; the root is <c>config</c>.</summary>

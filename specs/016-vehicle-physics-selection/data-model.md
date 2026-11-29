@@ -52,8 +52,10 @@ separate from 015's config block, whose field table stays as stream version 1 pi
 
 ### CompiledVehicleConfig
 
-Built by `VehicleConfigGuard.Check` then `CompiledVehicleConfig.Create`, once per world. The vehicle step
-reads only this.
+Built by `VehicleConfigGuard.Check` then `CompiledVehicleConfig.Create(vehicleConfig, stepRateHz)`, once
+per world. The vehicle step reads only this. Besides the derived values below it carries every field's value
+as validated (`Gravity`, `MassKg`, `ChassisHalfExtents`, `WheelAttach` for the four wheels and so on), the rate
+it was compiled at, and `Config`, a deep copy of the configuration for recorders.
 
 | Field | Derivation |
 | --- | --- |
@@ -62,7 +64,7 @@ reads only this.
 | `InverseInertia` | the reciprocal of each diagonal entry |
 | `MaxSteerAngle`, `SteerRatePerSubstep` | from degrees through `SimMath` (015's angle rules) |
 | `WheelRayLength` | `suspensionRestLength + wheelRadius` |
-| `Wheelbase`, `Track` | front z − rear z; right x − left x, positive with +X right (the relations make them unique) |
+| `Wheelbase`, `Track` | front z − rear z (VR01 makes each axle's z unique); the front axle's right x − left x, positive with +X right |
 | `SpawnCompression` | m·g / (4k): the static-equilibrium compression the scenario builders spawn with |
 
 ## Engine identity
