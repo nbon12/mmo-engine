@@ -6,12 +6,13 @@ using Xunit;
 namespace MmoEngine.SimCore.Analyzers.Tests;
 
 /// <summary>
-/// The determinism analyzer is wired so that it runs on the core, only on the core, and cannot be
-/// switched off or silently dropped (FR-014), per
-/// specs/015-shared-simulation-core/contracts/analyzer-rules.md#wiring and #roslyn-pin. Each test runs
-/// a private check function, which returns problem lines, over the real files read from the repository
-/// root with <see cref="FileAccess.Read"/>, and over in-memory copies with one deliberate defect, so the
-/// check cannot pass vacuously.
+/// The determinism analyzer is wired so that it runs on the core, the fixture engine and each vehicle
+/// adapter, on nothing else, and cannot be switched off or silently dropped (015's FR-014, 016's FR-004),
+/// per specs/015-shared-simulation-core/contracts/analyzer-rules.md#wiring and #roslyn-pin and
+/// specs/016-vehicle-physics-selection/contracts/engine-adapter.md#analyzer. Each test runs a private
+/// check function, which returns problem lines, over the real files read from the repository root with
+/// <see cref="FileAccess.Read"/>, and over in-memory copies with one deliberate defect, so the check
+/// cannot pass vacuously.
 /// </summary>
 public sealed class WiringTests
 {
@@ -22,6 +23,17 @@ public sealed class WiringTests
     private const string AnalyzerTestsProjectPath = "tests/MmoEngine.SimCore.Analyzers.Tests/MmoEngine.SimCore.Analyzers.Tests.csproj";
 
     private const string CliProjectPath = "src/MmoEngine.SimCore.Cli/MmoEngine.SimCore.Cli.csproj";
+
+    private const string FixtureProjectPath = "src/MmoEngine.SimCore.Vehicles.Fixture/MmoEngine.SimCore.Vehicles.Fixture.csproj";
+
+    private const string BepuProjectPath = "src/MmoEngine.SimCore.Vehicles.Bepu/MmoEngine.SimCore.Vehicles.Bepu.csproj";
+
+    private const string RapierProjectPath = "src/MmoEngine.SimCore.Vehicles.Rapier/MmoEngine.SimCore.Vehicles.Rapier.csproj";
+
+    private const string VehiclesServerProjectPath = "src/MmoEngine.SimCore.Vehicles.Server/MmoEngine.SimCore.Vehicles.Server.csproj";
+
+    /// <summary>The MSBuild property an adapter declares its one exemption in (FR-004).</summary>
+    private const string ExemptionProperty = "MmoDeterminismExemption";
 
     private const string GlobalJsonPath = "global.json";
 
@@ -35,8 +47,25 @@ public sealed class WiringTests
 
     private const string RoslynPackage = "Microsoft.CodeAnalysis.CSharp";
 
-    /// <summary>The directories whose project files <see cref="OnlyTheCoreAttachesTheAnalyzer"/> enumerates.</summary>
+    /// <summary>
+    /// The directories whose project files <see cref="AnalyzerIsAttachedToTheCoreTheFixtureAndEachAdapter"/>
+    /// and <see cref="OnlyTheAdaptersDeclareAnExemptionWithTheirValues"/> enumerate.
+    /// </summary>
     private static readonly string[] ProjectRoots = ["src", "tests", "benchmarks"];
+
+    /// <summary>
+    /// FR-004 (contracts/engine-adapter.md#analyzer): exactly the projects the determinism analyzer runs
+    /// on, the core, the fixture engine and each adapter; slice 2 adds <c>Vehicles.Jolt</c>. The browser
+    /// hosts, <c>Vehicles.Server</c> and <c>Vehicles.Selection</c> are not analyzed.
+    /// </summary>
+    private static readonly string[] AnalyzedProjectPaths = [CoreProjectPath, FixtureProjectPath, BepuProjectPath, RapierProjectPath];
+
+    /// <summary>
+    /// FR-004: the one exemption each adapter declares, with its exact value; slice 2 adds
+    /// <c>Vehicles.Jolt</c>'s <c>MMO1008:interop</c>. Every other project file declares none.
+    /// </summary>
+    private static readonly (string Path, string Value)[] DeclaredExemptions =
+        [(BepuProjectPath, "MMO1001:system-numerics"), (RapierProjectPath, "MMO1008:interop")];
 
     /// <summary>
     /// The compiler version each SDK feature band ships (contracts/analyzer-rules.md#roslyn-pin): an
@@ -111,25 +140,41 @@ public sealed class WiringTests
     }
 
     /// <summary>
-    /// FR-014: no project file under <c>src/</c>, <c>tests/</c> or <c>benchmarks/</c> (outside
-    /// <c>bin/</c> and <c>obj/</c>) other than the core's attaches the analyzer, either through a
-    /// <c>ProjectReference</c> with <c>OutputItemType="Analyzer"</c> or through an
+    /// FR-004 (016, replacing 015's <c>OnlyTheCoreAttachesTheAnalyzer</c>): the projects under
+    /// <c>src/</c>, <c>tests/</c> and <c>benchmarks/</c> (outside <c>bin/</c> and <c>obj/</c>) that attach
+    /// the analyzer are exactly <see cref="AnalyzedProjectPaths"/>, the core, the fixture engine and each
+    /// adapter. Each of them attaches it with 015's wiring (one <c>ProjectReference</c> with
+    /// <c>OutputItemType="Analyzer"</c>, <c>ReferenceOutputAssembly="false"</c> and
+    /// <c>PrivateAssets="all"</c>), keeps every rule at Error (no <c>RunAnalyzers</c>,
+    /// <c>RunAnalyzersDuringBuild</c>, MMO rule in <c>NoWarn</c> or <c>WarningsNotAsErrors</c>, or
+    /// <c>&lt;Compile Remove&gt;</c>) and has <c>ImplicitUsings</c> <c>disable</c>; no other project
+    /// attaches it, through a <c>ProjectReference</c> with <c>OutputItemType="Analyzer"</c> or an
     /// <c>&lt;Analyzer Include="…MmoEngine.SimCore.Analyzers.dll" /&gt;</c> item. The analyzer test
     /// project's own reference is a normal <c>ProjectReference</c>. The projects are enumerated, so a
     /// project added later is checked too. The <c>real</c> row checks the committed files; each other row
-    /// gives one project one attachment and expects exactly that problem line.
+    /// gives one project one defect and expects exactly that problem line.
     /// </summary>
     [Theory]
     [InlineData("real")]
     [InlineData("analyzer-tests-attach")]
     [InlineData("analyzer-item")]
-    public void OnlyTheCoreAttachesTheAnalyzer(string caseName)
+    [InlineData("vehicles-server-attach")]
+    [InlineData("fixture-detached")]
+    [InlineData("bepu-reference-output-assembly-true")]
+    [InlineData("rapier-no-warn")]
+    [InlineData("fixture-implicit-usings-enable")]
+    [InlineData("rapier-missing")]
+    public void AnalyzerIsAttachedToTheCoreTheFixtureAndEachAdapter(string caseName)
     {
         var projects = RepoProjects();
         var paths = projects.Select(p => p.Path).ToArray();
-        Assert.Contains(CoreProjectPath, paths);
         Assert.Contains(AnalyzerTestsProjectPath, paths);
         Assert.Contains(CliProjectPath, paths);
+        Assert.Contains(VehiclesServerProjectPath, paths);
+        foreach (var analyzed in AnalyzedProjectPaths)
+        {
+            Assert.Contains(analyzed, paths);
+        }
 
         var testsReference = Assert.Single(AnalyzerProjectReferences(XDocument.Parse(Text(projects, AnalyzerTestsProjectPath))));
         Assert.True(
@@ -141,14 +186,98 @@ public sealed class WiringTests
             "real" => (projects, Array.Empty<string>()),
             "analyzer-tests-attach" => (
                 Replace(projects, AnalyzerTestsProjectPath, text => Mutate(text, d => SingleAnalyzerReference(d).SetAttributeValue("OutputItemType", "Analyzer"))),
-                [AnalyzerTestsProjectPath + ": attaches MmoEngine.SimCore.Analyzers.csproj with OutputItemType=\"Analyzer\"; only " + CoreProjectPath + " runs the determinism analyzer"]),
+                [AnalyzerTestsProjectPath + ": attaches MmoEngine.SimCore.Analyzers.csproj with OutputItemType=\"Analyzer\"; only the core, the fixture engine and the adapters run the determinism analyzer"]),
             "analyzer-item" => (
                 Replace(projects, CliProjectPath, text => Mutate(text, d => AddItem(d, "Analyzer", "Include", @"..\MmoEngine.SimCore.Analyzers\bin\Release\netstandard2.0\MmoEngine.SimCore.Analyzers.dll"))),
-                [CliProjectPath + ": attaches MmoEngine.SimCore.Analyzers.dll as an <Analyzer> item; only " + CoreProjectPath + " runs the determinism analyzer"]),
+                [CliProjectPath + ": attaches MmoEngine.SimCore.Analyzers.dll as an <Analyzer> item; only the core, the fixture engine and the adapters run the determinism analyzer"]),
+            "vehicles-server-attach" => (
+                Replace(projects, VehiclesServerProjectPath, text => Mutate(text, AddAnalyzerAttachment)),
+                [VehiclesServerProjectPath + ": attaches MmoEngine.SimCore.Analyzers.csproj with OutputItemType=\"Analyzer\"; only the core, the fixture engine and the adapters run the determinism analyzer"]),
+            "fixture-detached" => (
+                Replace(projects, FixtureProjectPath, text => Mutate(text, d => SingleAnalyzerReference(d).Remove())),
+                [FixtureProjectPath + ": has 0 ProjectReferences to MmoEngine.SimCore.Analyzers.csproj; it needs exactly one"]),
+            "bepu-reference-output-assembly-true" => (
+                Replace(projects, BepuProjectPath, text => Mutate(text, d => SingleAnalyzerReference(d).SetAttributeValue("ReferenceOutputAssembly", "true"))),
+                [BepuProjectPath + ": the analyzer ProjectReference has ReferenceOutputAssembly=\"true\"; it needs ReferenceOutputAssembly=\"false\""]),
+            "rapier-no-warn" => (
+                Replace(projects, RapierProjectPath, text => Mutate(text, d => AddProperty(d, "NoWarn", "MMO1008"))),
+                [RapierProjectPath + ": NoWarn names an MMO rule (MMO1008); no MMO rule may be silenced or lowered"]),
+            "fixture-implicit-usings-enable" => (
+                Replace(projects, FixtureProjectPath, text => Mutate(text, d => Assert.Single(Named(d, "ImplicitUsings")).Value = "enable")),
+                [FixtureProjectPath + ": ImplicitUsings is 'enable'; MmoEngine.SimCore.Vehicles.Fixture needs 'disable', so the backstop compiles its sources as the build does"]),
+            "rapier-missing" => (
+                [.. projects.Where(p => p.Path != RapierProjectPath)],
+                [RapierProjectPath + ": not found; the determinism analyzer must run on it"]),
             _ => throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown attachment case."),
         };
 
-        Assert.Equal(expected, AttachmentProblems(mutated));
+        Assert.Equal(expected, AttachmentProblems(mutated, AnalyzerHarness.ReadRepoText(BuildPropsPath)));
+    }
+
+    /// <summary>
+    /// FR-004 (contracts/engine-adapter.md#analyzer): every project file under <c>src/</c>,
+    /// <c>tests/</c> and <c>benchmarks/</c> is read, and <c>Directory.Build.props</c>, which every project
+    /// imports, with them. <c>MmoDeterminismExemption</c> appears only in the adapters, exactly once each
+    /// and with exactly its value from <see cref="DeclaredExemptions"/> (<c>MMO1001:system-numerics</c> in
+    /// Bepu's, <c>MMO1008:interop</c> in Rapier's, and in slice 2 Jolt's), each beside the
+    /// <c>&lt;CompilerVisibleProperty Include="MmoDeterminismExemption" /&gt;</c> item that makes the
+    /// analyzer see it; the core, the fixture engine and every other project declare none. The
+    /// <c>real</c> row checks the committed files; each other row gives one file one defect and expects
+    /// exactly that problem line.
+    /// </summary>
+    [Theory]
+    [InlineData("real")]
+    [InlineData("core-declares")]
+    [InlineData("fixture-declares")]
+    [InlineData("props-declares")]
+    [InlineData("bepu-other-value")]
+    [InlineData("rapier-never-exempt-rule")]
+    [InlineData("rapier-declares-none")]
+    [InlineData("bepu-declares-twice")]
+    [InlineData("bepu-not-compiler-visible")]
+    public void OnlyTheAdaptersDeclareAnExemptionWithTheirValues(string caseName)
+    {
+        var files = ExemptionFiles();
+        var paths = files.Select(f => f.Path).ToArray();
+        Assert.Contains(BuildPropsPath, paths);
+        Assert.Contains(CoreProjectPath, paths);
+        Assert.Contains(FixtureProjectPath, paths);
+        foreach (var (adapter, _) in DeclaredExemptions)
+        {
+            Assert.Contains(adapter, paths);
+        }
+
+        var (mutated, expected) = caseName switch
+        {
+            "real" => (files, Array.Empty<string>()),
+            "core-declares" => (
+                Replace(files, CoreProjectPath, text => Mutate(text, d => AddProperty(d, ExemptionProperty, "MMO1001:system-numerics"))),
+                [CoreProjectPath + ": declares MmoDeterminismExemption 'MMO1001:system-numerics'; only an adapter declares an exemption"]),
+            "fixture-declares" => (
+                Replace(files, FixtureProjectPath, text => Mutate(text, d => AddProperty(d, ExemptionProperty, "MMO1008:interop"))),
+                [FixtureProjectPath + ": declares MmoDeterminismExemption 'MMO1008:interop'; only an adapter declares an exemption"]),
+            "props-declares" => (
+                Replace(files, BuildPropsPath, text => Mutate(text, d => AddProperty(d, ExemptionProperty, "MMO1008:interop"))),
+                [BuildPropsPath + ": declares MmoDeterminismExemption 'MMO1008:interop'; only an adapter declares an exemption"]),
+            "bepu-other-value" => (
+                Replace(files, BepuProjectPath, text => Mutate(text, d => SingleExemption(d).Value = "MMO1008:interop")),
+                [BepuProjectPath + ": declares MmoDeterminismExemption 'MMO1008:interop'; it needs exactly 'MMO1001:system-numerics'"]),
+            "rapier-never-exempt-rule" => (
+                Replace(files, RapierProjectPath, text => Mutate(text, d => SingleExemption(d).Value = "MMO1006:locks")),
+                [RapierProjectPath + ": declares MmoDeterminismExemption 'MMO1006:locks'; it needs exactly 'MMO1008:interop'"]),
+            "rapier-declares-none" => (
+                Replace(files, RapierProjectPath, text => Mutate(text, d => SingleExemption(d).Remove())),
+                [RapierProjectPath + ": declares MmoDeterminismExemption 0 times; it needs it exactly once, as 'MMO1008:interop'"]),
+            "bepu-declares-twice" => (
+                Replace(files, BepuProjectPath, text => Mutate(text, d => AddProperty(d, ExemptionProperty, "MMO1001:system-numerics"))),
+                [BepuProjectPath + ": declares MmoDeterminismExemption 2 times; it needs it exactly once, as 'MMO1001:system-numerics'"]),
+            "bepu-not-compiler-visible" => (
+                Replace(files, BepuProjectPath, text => Mutate(text, d => Assert.Single(CompilerVisibleExemptionItems(d)).Remove())),
+                [BepuProjectPath + ": has no <CompilerVisibleProperty Include=\"MmoDeterminismExemption\" />; the analyzer reads the exemption from build_property.MmoDeterminismExemption"]),
+            _ => throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown exemption case."),
+        };
+
+        Assert.Equal(expected, ExemptionProblems(mutated));
     }
 
     /// <summary>
@@ -174,54 +303,63 @@ public sealed class WiringTests
 
     /// <summary>
     /// The problem lines of the core's analyzer wiring, given the core's project file and
-    /// <c>Directory.Build.props</c>, which the core imports: the analyzer reference first, then the
-    /// effective <c>ImplicitUsings</c> (the core's own last value, else the imported one), then, file by
-    /// file in document order, every property or item that could turn the analyzer off, silence or lower
-    /// an MMO rule, or take sources out of the build.
+    /// <c>Directory.Build.props</c>, which the core imports: <see cref="ProjectWiringProblems"/> for the
+    /// core, with <c>Directory.Build.props</c> scanned too.
     /// </summary>
-    private static string[] CoreWiringProblems(string coreProjectText, string buildPropsText)
+    private static string[] CoreWiringProblems(string coreProjectText, string buildPropsText) =>
+        ProjectWiringProblems(CoreProjectPath, XDocument.Parse(coreProjectText), XDocument.Parse(buildPropsText), scanProps: true);
+
+    /// <summary>
+    /// The problem lines of an analyzed project's wiring (015's #wiring, kept for the fixture engine and
+    /// the adapters by FR-004): the analyzer reference first, then the effective <c>ImplicitUsings</c>
+    /// (the project's own last value, else the one <c>Directory.Build.props</c> sets), then, file by file
+    /// in document order, every property or item that could turn the analyzer off, silence or lower an
+    /// MMO rule, or take sources out of the build. <c>Directory.Build.props</c> is scanned only when
+    /// <paramref name="scanProps"/> is set, so one defect there is reported once.
+    /// </summary>
+    private static string[] ProjectWiringProblems(string path, XDocument project, XDocument props, bool scanProps)
     {
-        var core = XDocument.Parse(coreProjectText);
-        var props = XDocument.Parse(buildPropsText);
+        var subject = path == CoreProjectPath ? "the core" : Path.GetFileNameWithoutExtension(path);
         var problems = new List<string>();
 
-        var references = AnalyzerProjectReferences(core).ToArray();
+        var references = AnalyzerProjectReferences(project).ToArray();
         if (references.Length != 1)
         {
-            problems.Add($"{CoreProjectPath}: has {references.Length} ProjectReferences to {AnalyzerProjectFile}; it needs exactly one");
+            problems.Add($"{path}: has {references.Length} ProjectReferences to {AnalyzerProjectFile}; it needs exactly one");
         }
         else
         {
-            RequireMetadata(references[0], "OutputItemType", "Analyzer", problems);
-            RequireMetadata(references[0], "ReferenceOutputAssembly", "false", problems);
-            RequireMetadata(references[0], "PrivateAssets", "all", problems);
+            RequireMetadata(path, references[0], "OutputItemType", "Analyzer", problems);
+            RequireMetadata(path, references[0], "ReferenceOutputAssembly", "false", problems);
+            RequireMetadata(path, references[0], "PrivateAssets", "all", problems);
         }
 
-        var coreImplicitUsings = Named(core, "ImplicitUsings").LastOrDefault();
-        var (implicitUsings, implicitUsingsSource) = coreImplicitUsings is not null
-            ? (coreImplicitUsings.Value, CoreProjectPath)
+        var ownImplicitUsings = Named(project, "ImplicitUsings").LastOrDefault();
+        var (implicitUsings, implicitUsingsSource) = ownImplicitUsings is not null
+            ? (ownImplicitUsings.Value, path)
             : (Named(props, "ImplicitUsings").LastOrDefault()?.Value, BuildPropsPath);
         if (!string.Equals(implicitUsings?.Trim(), "disable", StringComparison.OrdinalIgnoreCase))
         {
-            problems.Add($"{implicitUsingsSource}: ImplicitUsings is '{implicitUsings ?? "(not set)"}'; the core needs 'disable', so the backstop compiles its sources as the build does");
+            problems.Add($"{implicitUsingsSource}: ImplicitUsings is '{implicitUsings ?? "(not set)"}'; {subject} needs 'disable', so the backstop compiles its sources as the build does");
         }
 
-        foreach (var (path, document) in new[] { (CoreProjectPath, core), (BuildPropsPath, props) })
+        (string Path, XDocument Document)[] scanned = scanProps ? [(path, project), (BuildPropsPath, props)] : [(path, project)];
+        foreach (var (file, document) in scanned)
         {
             foreach (var element in document.Descendants())
             {
                 var name = element.Name.LocalName;
                 if (name is "RunAnalyzers" or "RunAnalyzersDuringBuild")
                 {
-                    problems.Add($"{path}: {name} is set ({element.Value.Trim()}); nothing may turn the analyzer off for the core");
+                    problems.Add($"{file}: {name} is set ({element.Value.Trim()}); nothing may turn the analyzer off for {subject}");
                 }
                 else if (name is "NoWarn" or "WarningsNotAsErrors" && element.Value.Contains("MMO", StringComparison.OrdinalIgnoreCase))
                 {
-                    problems.Add($"{path}: {name} names an MMO rule ({element.Value.Trim()}); no MMO rule may be silenced or lowered");
+                    problems.Add($"{file}: {name} names an MMO rule ({element.Value.Trim()}); no MMO rule may be silenced or lowered");
                 }
                 else if (name == "Compile" && element.Attribute("Remove") is { } remove)
                 {
-                    problems.Add($"{path}: <Compile Remove=\"{remove.Value}\" /> takes sources out of the core's build; the analyzer must see every file");
+                    problems.Add($"{file}: <Compile Remove=\"{remove.Value}\" /> takes sources out of {subject}'s build; the analyzer must see every file");
                 }
             }
         }
@@ -230,28 +368,87 @@ public sealed class WiringTests
     }
 
     /// <summary>
-    /// The problem lines for every project other than the core that attaches the analyzer, in the
-    /// projects' order: a <c>ProjectReference</c> to the analyzer project with
+    /// The attachment problem lines, in the projects' order, then one line per analyzed project that is
+    /// missing: for each project in <see cref="AnalyzedProjectPaths"/>, its
+    /// <see cref="ProjectWiringProblems"/> (<c>Directory.Build.props</c> is the core test's to scan); for
+    /// every other project, a <c>ProjectReference</c> to the analyzer project with
     /// <c>OutputItemType="Analyzer"</c>, or an <c>Analyzer</c> item naming the analyzer's assembly.
     /// </summary>
-    private static string[] AttachmentProblems(IReadOnlyList<(string Path, string Text)> projects)
+    private static string[] AttachmentProblems(IReadOnlyList<(string Path, string Text)> projects, string buildPropsText)
     {
+        var props = XDocument.Parse(buildPropsText);
         var problems = new List<string>();
-        foreach (var (path, text) in projects.Where(p => p.Path != CoreProjectPath))
+        foreach (var (path, text) in projects)
         {
             var project = XDocument.Parse(text);
+            if (AnalyzedProjectPaths.Contains(path))
+            {
+                problems.AddRange(ProjectWiringProblems(path, project, props, scanProps: false));
+                continue;
+            }
+
             foreach (var reference in AnalyzerProjectReferences(project))
             {
                 if (string.Equals(Metadata(reference, "OutputItemType")?.Trim(), "Analyzer", StringComparison.OrdinalIgnoreCase))
                 {
-                    problems.Add($"{path}: attaches {AnalyzerProjectFile} with OutputItemType=\"Analyzer\"; only {CoreProjectPath} runs the determinism analyzer");
+                    problems.Add($"{path}: attaches {AnalyzerProjectFile} with OutputItemType=\"Analyzer\"; only the core, the fixture engine and the adapters run the determinism analyzer");
                 }
             }
 
             foreach (var item in Named(project, "Analyzer").Where(e => FileNameIs(e.Attribute("Include")?.Value, AnalyzerAssemblyFile)))
             {
-                problems.Add($"{path}: attaches {AnalyzerAssemblyFile} as an <Analyzer> item; only {CoreProjectPath} runs the determinism analyzer");
+                problems.Add($"{path}: attaches {AnalyzerAssemblyFile} as an <Analyzer> item; only the core, the fixture engine and the adapters run the determinism analyzer");
             }
+        }
+
+        foreach (var missing in AnalyzedProjectPaths.Where(analyzed => !projects.Any(p => p.Path == analyzed)))
+        {
+            problems.Add($"{missing}: not found; the determinism analyzer must run on it");
+        }
+
+        return [.. problems];
+    }
+
+    /// <summary>
+    /// The exemption problem lines, in the files' order: a file that is not an adapter of
+    /// <see cref="DeclaredExemptions"/> declaring <c>MmoDeterminismExemption</c> at all (one line per
+    /// declaration); an adapter declaring it other than exactly once, or with another value (compared
+    /// ordinally, as the analyzer reads it); and an adapter without the
+    /// <c>CompilerVisibleProperty</c> item. Then one line per adapter that is missing.
+    /// </summary>
+    private static string[] ExemptionProblems(IReadOnlyList<(string Path, string Text)> files)
+    {
+        var problems = new List<string>();
+        foreach (var (path, text) in files)
+        {
+            var document = XDocument.Parse(text);
+            var values = Named(document, ExemptionProperty).Select(e => e.Value.Trim()).ToArray();
+            var declared = DeclaredExemptions.Where(d => d.Path == path).Select(d => d.Value).ToArray();
+            if (declared.Length == 0)
+            {
+                problems.AddRange(values.Select(value => $"{path}: declares {ExemptionProperty} '{value}'; only an adapter declares an exemption"));
+                continue;
+            }
+
+            var expected = declared[0];
+            if (values.Length != 1)
+            {
+                problems.Add($"{path}: declares {ExemptionProperty} {values.Length} times; it needs it exactly once, as '{expected}'");
+            }
+            else if (!string.Equals(values[0], expected, StringComparison.Ordinal))
+            {
+                problems.Add($"{path}: declares {ExemptionProperty} '{values[0]}'; it needs exactly '{expected}'");
+            }
+
+            if (!CompilerVisibleExemptionItems(document).Any())
+            {
+                problems.Add($"{path}: has no <CompilerVisibleProperty Include=\"{ExemptionProperty}\" />; the analyzer reads the exemption from build_property.{ExemptionProperty}");
+            }
+        }
+
+        foreach (var (missing, _) in DeclaredExemptions.Where(d => !files.Any(f => f.Path == d.Path)))
+        {
+            problems.Add($"{missing}: not found; it declares the adapter's exemption");
         }
 
         return [.. problems];
@@ -284,10 +481,11 @@ public sealed class WiringTests
     }
 
     /// <summary>
-    /// Adds a problem line when the analyzer reference's <paramref name="name"/> metadata is missing or
-    /// is not <paramref name="expected"/> (compared ignoring case, as MSBuild does).
+    /// Adds a problem line for <paramref name="path"/> when the analyzer reference's
+    /// <paramref name="name"/> metadata is missing or is not <paramref name="expected"/> (compared ignoring
+    /// case, as MSBuild does).
     /// </summary>
-    private static void RequireMetadata(XElement reference, string name, string expected, List<string> problems)
+    private static void RequireMetadata(string path, XElement reference, string name, string expected, List<string> problems)
     {
         var value = Metadata(reference, name);
         if (string.Equals(value?.Trim(), expected, StringComparison.OrdinalIgnoreCase))
@@ -296,7 +494,7 @@ public sealed class WiringTests
         }
 
         var actual = value is null ? $"no {name}" : $"{name}=\"{value}\"";
-        problems.Add($"{CoreProjectPath}: the analyzer ProjectReference has {actual}; it needs {name}=\"{expected}\"");
+        problems.Add($"{path}: the analyzer ProjectReference has {actual}; it needs {name}=\"{expected}\"");
     }
 
     /// <summary>
@@ -312,6 +510,34 @@ public sealed class WiringTests
             .Where(relative => !relative.Split('/').Any(segment => segment is "bin" or "obj"))
             .Order(StringComparer.Ordinal)
             .Select(relative => (relative, AnalyzerHarness.ReadRepoText(relative)))];
+
+    /// <summary>
+    /// The files <see cref="OnlyTheAdaptersDeclareAnExemptionWithTheirValues"/> reads: every project of
+    /// <see cref="RepoProjects"/>, then <c>Directory.Build.props</c>, which every project imports.
+    /// </summary>
+    private static (string Path, string Text)[] ExemptionFiles() =>
+        [.. RepoProjects(), (BuildPropsPath, AnalyzerHarness.ReadRepoText(BuildPropsPath))];
+
+    /// <summary>The <c>&lt;CompilerVisibleProperty Include="MmoDeterminismExemption" /&gt;</c> items of a project.</summary>
+    private static IEnumerable<XElement> CompilerVisibleExemptionItems(XDocument project) =>
+        Named(project, "CompilerVisibleProperty").Where(e => string.Equals(e.Attribute("Include")?.Value.Trim(), ExemptionProperty, StringComparison.Ordinal));
+
+    /// <summary>The one <c>MmoDeterminismExemption</c> element of an adapter being mutated.</summary>
+    private static XElement SingleExemption(XDocument project) => Assert.Single(Named(project, ExemptionProperty));
+
+    /// <summary>Adds an analyzer attachment with 015's wiring, as an analyzed project has, in a new <c>ItemGroup</c>.</summary>
+    private static void AddAnalyzerAttachment(XDocument project)
+    {
+        var root = project.Root!;
+        root.Add(new XElement(
+            root.Name.Namespace + "ItemGroup",
+            new XElement(
+                root.Name.Namespace + "ProjectReference",
+                new XAttribute("Include", @"..\MmoEngine.SimCore.Analyzers\MmoEngine.SimCore.Analyzers.csproj"),
+                new XAttribute("OutputItemType", "Analyzer"),
+                new XAttribute("ReferenceOutputAssembly", "false"),
+                new XAttribute("PrivateAssets", "all"))));
+    }
 
     /// <summary>The <c>sdk.version</c> of the real <c>global.json</c>.</summary>
     private static string RealSdkVersion()

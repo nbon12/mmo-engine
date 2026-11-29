@@ -994,3 +994,15 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   version of its own; its stream's version decides it. The US7 Independent Test's "unknown-version ...
   states", the same untestable claim, now reads "unknown-version vehicle streams", and the coverage row
   says so.
+- T014: built at Phase 1's checkpoint, ahead of Phase 2, because T003-T005 attach the analyzer to the
+  fixture engine and the adapters, so 015's `WiringTests.OnlyTheCoreAttachesTheAnalyzer` failed and the
+  whole suite must pass at every checkpoint; replacing it is the fix the design names, not a weakened
+  test. Its red was confirmed on 1576f7f, the tree before T003-T005 (18 of the 32 `WiringTests` rows
+  failed). The tests read project files only, so they need T003-T005 but not T030; the red lines of T014
+  and T030 now say so. `AnalyzerIsAttachedToTheCoreTheFixtureAndEachAdapter` also applies 015's
+  rule-at-Error checks (no `RunAnalyzers`, MMO `NoWarn` or `WarningsNotAsErrors`, `<Compile Remove>`, and
+  `ImplicitUsings` `disable`) to each analyzed project, which T003's "every rule at Error" needs, and
+  `OnlyTheAdaptersDeclareAnExemptionWithTheirValues` reads `Directory.Build.props` with the project files
+  and requires each adapter's `CompilerVisibleProperty` item, because a property set there, or one the
+  analyzer cannot see, would change what the build analyzes. 015's analyzer-rules.md names both tests
+  and the vehicle projects' wiring.
