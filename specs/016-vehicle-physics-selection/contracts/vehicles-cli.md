@@ -114,6 +114,17 @@ plus:
 NotComparable lines gain `vehicle rules revision <m> in the work directory; this core implements vehicle
 rules revision <c>` and `engine <identity> in the work directory; this build is <identity>`.
 
+**Manifest version 1** (`agreement prepare` without `--engine`) is 015's manifest, field for field, with
+`formatVersion` 1 and `formats` `{ "inputCommand": 1, "collisionData": 1, "recordedStream": 1 }`. Which
+formats a manifest must name is chosen by its own version. `compare` accepts `formatVersion` 1 or 2 and
+checks each manifest against its version's formats, so a version 1 manifest naming recorded stream 2 is
+still NotComparable with 015's line, `recorded stream format version 2 in the work directory; this reader
+supports version 1`, and a version 2 manifest naming recorded stream 1 is `recorded stream format version
+1 in the work directory; this reader supports version 2`. Any other manifest version is NotComparable as
+`manifest format version <m> in the work directory; this reader supports versions 1 and 2`, and its other
+members are not read, as in 015. 015's rows that used manifest version 2 as the unknown version move to
+version 3 (tasks.md T082a).
+
 ## `vehicles` commands
 
 | Command | Purpose | Exit codes |
@@ -142,6 +153,9 @@ rules revision <c>` and `engine <identity> in the work directory; this build is 
   `<engine>/outcomes.json` with one build outcome per native build.
 - `--publish` holds `<host>/<mode>/` publish outputs and `<host>/<mode>/outcome.json` per host and mode,
   written by the job's publish steps ([ci-jobs.md](ci-jobs.md#vehicle-selection)).
+- Every outcome carries its `seconds` and the `fingerprint` its script was given; a `Built` outcome whose
+  fingerprint is not its engine's is `BuildFailed` at step `fingerprint`
+  ([selection-report.md](selection-report.md#build-outcome-files)).
 - Each candidate's server-side phases run in child processes of this command with the candidate's
   environment and a timeout per phase; a crash or timeout is that phase's reason, never the run's.
 - The browser runners are `node --test tools/agreement/node/agreement.test.mjs` and `npx playwright test

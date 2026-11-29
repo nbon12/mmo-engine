@@ -249,8 +249,9 @@ candidate whose own committed stream is NotComparable is Failed (`StreamNotCompa
 // src/MmoEngine.SimCore/Formats/RecordedStream.cs (additions)
 public sealed class RecordedStream
 {
-    public const ushort FormatVersion = 2;                       // the newest version this reader writes
-    public static readonly ushort[] SupportedVersions = [1, 2];
+    public const ushort FormatVersion = 2;                       // the newest version: what the version 2 encoder writes
+    public const ushort FormatVersionV1 = 1;                     // what the version 1 encoder writes (015's streams)
+    public static readonly ushort[] SupportedVersions = [1, 2];  // what the decoder accepts
     public const int HeaderLengthV2 = 116;
 
     public ushort Version { get; }                               // 1 or 2
@@ -286,6 +287,12 @@ public static class SimCoreVersion
 
 A version 2 stream opened without an engine factory is refused with `EngineIdentityMismatch`
 (`no engine was supplied`).
+
+The version an encoder writes is its own constant. The version 1 encoder writes `FormatVersionV1`, never
+`FormatVersion`, so `streams record` and `agreement prepare` without `--engine`, `golden write`'s 015 cases
+and every other version 1 writer keep writing 015's bytes. The decoder checks that the version is in
+`SupportedVersions`, where 015's code compared it with `FormatVersion`. Every reader of "the stream
+version a version 1 manifest names", such as `ManifestFormats`, uses `FormatVersionV1`.
 
 ## The version 1 baseline manifest (FR-015)
 

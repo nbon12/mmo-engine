@@ -6,7 +6,8 @@ chassis-against-static and chassis-against-chassis contacts, nothing else (FR-03
 
 - the managed interface the core calls ([Interface](#interface));
 - each adapter's settings and its history-free mode ([Adapters](#adapters));
-- the byte ABI every native engine exports ([Native ABI](#native-abi)) and its JavaScript glue;
+- the byte ABI every native engine exports ([Native ABI](#native-abi)), its numbered engine settings
+  ([Engine settings](#engine-settings)) and its JavaScript glue;
 - the browser hosts and the runner changes ([Browser hosts](#browser-hosts), [Runners](#runners));
 - the engine identity and pin files ([Engine identity](#engine-identity));
 - the analyzer wiring per adapter ([Analyzer](#analyzer)).
@@ -72,8 +73,8 @@ public enum EngineResultCode : byte { Ok = 0, Faulted = 1, LoadRefused = 2 }
 | --- | --- | --- | --- |
 | Fixture | `src/MmoEngine.SimCore.Vehicles.Fixture/` | internal substeps from the configured top speed and contact tolerance (bounded at 64); `fault` | stateless by construction; every fault but `state-survives-reload` and `hidden-accumulator` keeps it so |
 | Bepu | `src/MmoEngine.SimCore.Vehicles.Bepu/` | `SolveDescription(velocityIterations 4, substeps 4)`; `ContinuousDetection.Continuous` on each chassis; contact `SpringSettings(30, 1)`, `MaximumRecoveryVelocity` 2 m/s; angular integration `Nonconserving`; no thread dispatcher; sleep threshold −1; no-op refinement schedulers | `Simulation.Clear()`, `PairCache.Mapping.Clear()`, re-add the statics (the cached `Mesh`) and the bodies in ascending ID, every substep |
-| Jolt | `src/MmoEngine.SimCore.Vehicles.Jolt/` | `mNumVelocitySteps` 10, `mNumPositionSteps` 2, `mPenetrationSlop` 0.01, `mSpeculativeContactDistance` 0.02, `mConstraintWarmStart` false, `mUseBodyPairContactCache` false, `mDeterministicSimulation` true; 1 collision step per `Update`; `LinearCast`; sleeping off | persistent bodies created by `CreateBodyWithID(BodyID(id))` at `Begin`; every substep writes each body's pose and velocity through `GetBodyInterfaceNoLock()` before `Update` and reads them back |
-| Rapier | `src/MmoEngine.SimCore.Vehicles.Rapier/` | `num_solver_iterations` 4, `max_ccd_substeps` 1, `ccd_enabled`, `can_sleep(false)`; friction combine `Average` | a fresh `PhysicsWorld` per substep (follow-up; research R12) |
+| Jolt | `src/MmoEngine.SimCore.Vehicles.Jolt/` | `mNumVelocitySteps` 10, `mNumPositionSteps` 2, `mPenetrationSlop` 0.01, `mSpeculativeContactDistance` 0.02, `mConstraintWarmStart` false, `mUseBodyPairContactCache` false, `mDeterministicSimulation` true; 1 collision step per `Update`; `LinearCast`; sleeping off ([Engine settings](#engine-settings) rows 1 to 10) | persistent bodies created by `CreateBodyWithID(BodyID(id))` at `Begin`; every substep writes each body's pose and velocity through `GetBodyInterfaceNoLock()` before `Update` and reads them back |
+| Rapier | `src/MmoEngine.SimCore.Vehicles.Rapier/` | `num_solver_iterations` 4, `max_ccd_substeps` 1, `ccd_enabled`, `can_sleep(false)`; friction combine `Average` ([Engine settings](#engine-settings) rows 1 to 5) | a fresh `PhysicsWorld` per substep (follow-up; research R12) |
 
 Common to every engine: one chassis body per vehicle, a box with the configured half-extents and no
 rounding (Jolt convex radius 0), offset vertically by `chassisOffsetY` with the centre of mass exactly at
@@ -107,9 +108,58 @@ reads them with `BinaryPrimitives`; no float is converted.
 
 **Load payload**: `"VEHL"`, `u16` version 1, `u16` reserved 0; the vehicle block (`u32 maxVehicles`,
 then `f32` gravity, mass, the three inertia diagonals, the three half-extents, `chassisOffsetY`,
-`chassisFriction`); the engine settings as `u16 count` and `{u16 id, u32 bits}` entries from the pin file;
-`u32 triangleCount`; then each triangle as 9 `f32` and a `u8` kind. With the vehicle world (about 98,000
-triangles) the payload is about 3.6 MB.
+`chassisFriction`); the engine settings as `u16 count` and `{u16 id, u32 bits}` entries, in ascending ID,
+one per row of the engine's [Engine settings](#engine-settings) table; `u32 triangleCount`; then each
+triangle as 9 `f32` and a `u8` kind. With the vehicle world (about 98,000 triangles) the payload is about
+3.6 MB.
+
+### Engine settings
+
+Each native engine's settings have one numbered table. The pin file's `engineSettings` holds one member
+per row, under the row's name, and is the identity input. The adapter holds the same table and values as
+constants in its own namespace (`JoltSettings`, `RapierSettings`, never shared, as `IVehicleEngineCalls`
+is not), because the browser host has no pin file to read; a test holds the constants equal to the
+committed pin file. The shim applies every entry and hardcodes none of these settings. The history-free
+mode's fixed choices (chassis convex radius 0, `CreateBodyWithID`, writes through
+`GetBodyInterfaceNoLock()`) are the shim's code, covered by `adapterRevision`.
+
+`bits` encodes a `u32` as its value, a `bool` as 0 or 1, an `f32` as the IEEE 754 single's bits of the JSON
+number read as `float` (`BitConverter.SingleToUInt32Bits`), and an enum as the number this table gives it,
+which is not the engine's own. The shim refuses, with −1 (malformed), an unknown ID, a repeated ID, IDs
+out of ascending order or a row of the table missing. It refuses the evidence-only ID with −3 (engine
+refused) in every build but `evidence-threaded`.
+
+Jolt:
+
+| ID | Pin-file member | Jolt setting | Type | Pinned value | `bits` |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `numVelocitySteps` | `PhysicsSettings::mNumVelocitySteps` | `u32` | 10 | `0x0000000A` |
+| 2 | `numPositionSteps` | `PhysicsSettings::mNumPositionSteps` | `u32` | 2 | `0x00000002` |
+| 3 | `penetrationSlop` | `PhysicsSettings::mPenetrationSlop` | `f32` | 0.01 | `0x3C23D70A` |
+| 4 | `speculativeContactDistance` | `PhysicsSettings::mSpeculativeContactDistance` | `f32` | 0.02 | `0x3CA3D70A` |
+| 5 | `constraintWarmStart` | `PhysicsSettings::mConstraintWarmStart` | `bool` | false | `0x00000000` |
+| 6 | `bodyPairContactCache` | `PhysicsSettings::mUseBodyPairContactCache` | `bool` | false | `0x00000000` |
+| 7 | `deterministicSimulation` | `PhysicsSettings::mDeterministicSimulation` | `bool` | true | `0x00000001` |
+| 8 | `collisionSteps` | `PhysicsSystem::Update`'s `inCollisionSteps` | `u32` | 1 | `0x00000001` |
+| 9 | `motionQuality` | each chassis's `BodyCreationSettings::mMotionQuality` | enum: `Discrete` 0, `LinearCast` 1 | `LinearCast` | `0x00000001` |
+| 10 | `allowSleeping` | each chassis's `BodyCreationSettings::mAllowSleeping` | `bool` | false | `0x00000000` |
+| 100 | none (evidence only) | the `JobSystemThreadPool` thread count of the `evidence-threaded` build | `u32` | 1 or 4, from the evidence phase | the count |
+
+Entry 100 is written only by `JoltEngineFactory.ForEvidence(calls, identity, threads)`, which the
+parallel-phase evidence phase alone builds ([selection-report.md](selection-report.md#how-the-report-is-produced),
+phase 10); a gameplay factory writes rows 1 to 10.
+
+Rapier:
+
+| ID | Pin-file member | Rapier setting | Type | Pinned value | `bits` |
+| --- | --- | --- | --- | --- | --- |
+| 1 | `numSolverIterations` | `IntegrationParameters::num_solver_iterations` | `u32` | 4 | `0x00000004` |
+| 2 | `maxCcdSubsteps` | `IntegrationParameters::max_ccd_substeps` | `u32` | 1 | `0x00000001` |
+| 3 | `ccdEnabled` | each chassis's `RigidBodyBuilder::ccd_enabled` | `bool` | true | `0x00000001` |
+| 4 | `canSleep` | each chassis's `RigidBodyBuilder::can_sleep` | `bool` | false | `0x00000000` |
+| 5 | `frictionCombineRule` | each collider's `friction_combine_rule` | enum: `Average` 0, `Min` 1, `Multiply` 2, `Max` 3 | `Average` | `0x00000000` |
+
+Bepu and the fixture take no payload: their settings are in their pin files and their managed adapters.
 
 **Engine calls**: each native adapter declares its own binding interface, `IVehicleEngineCalls`, in its
 own namespace (`MmoEngine.SimCore.Vehicles.Jolt`, `MmoEngine.SimCore.Vehicles.Rapier`), never a shared
@@ -240,7 +290,7 @@ A `.windows` file is, per window in order, `u32 startStep | u32 recordCount | re
     "flags": ["-ffp-contract=off", "-fno-exceptions", "-fno-rtti"],
     "browserFlags": ["-O3", "-msimd128", "-sMALLOC=emmalloc", "-sALLOW_MEMORY_GROWTH=0"]
   },
-  "engineSettings": { "numVelocitySteps": 10, "numPositionSteps": 2, "penetrationSlop": 0.01, "constraintWarmStart": false, "bodyPairContactCache": false },
+  "engineSettings": { "numVelocitySteps": 10, "numPositionSteps": 2, "penetrationSlop": 0.01, "speculativeContactDistance": 0.02, "constraintWarmStart": false, "bodyPairContactCache": false, "deterministicSimulation": true, "collisionSteps": 1, "motionQuality": "LinearCast", "allowSleeping": false },
   "historyFreeMode": "persistent-bodies-state-written-each-substep",
   "nativeIdentity": "jolt v5.7.0 cpd=1 blue=1 fpcontract=off obj16 emmalloc",
   "identityInputs": [
@@ -264,8 +314,11 @@ For the fixture, the canonical JSON leaves out the pin file's `fault` member. Th
 as its code's UTF-8 bytes and a zero byte, unless it is `none` or identity-preserving. The fault in effect
 is `--fault` when given, else that member. So a model fault changes the fixture's identity, while
 `fixture-perturbed` keeps `fixture`'s identity and its streams.
-`simcore vehicles identity --engine <engine>` prints `<engine> <release> <fingerprint>`; CI uses it as
-the cache key and the selection checks every built artifact's recorded fingerprint against it.
+`simcore vehicles identity --engine <engine>` prints `<engine> <release> <fingerprint>`. CI uses it as
+the cache key and passes the fingerprint to `build.sh` and `publish-host.sh` (`--fingerprint`), which
+record it in each build outcome. The selection checks every `Built` artifact's recorded fingerprint
+against it. A mismatch is `BuildFailed` at step `fingerprint`
+([selection-report.md](selection-report.md#build-outcome-files)).
 
 ## Analyzer
 
@@ -284,9 +337,14 @@ adapters, with exactly these values).
 | --- | --- | --- |
 | `MmoEngine.SimCore.Vehicles.Fixture` | none | |
 | `MmoEngine.SimCore.Vehicles.Bepu` | `MMO1001:system-numerics` | `System.Numerics.Vector3`, `Quaternion` and `Vector<T>`, wherever Bepu's API and callbacks use them, the lanes of BepuUtilities' wide types (`Vector3Wide`, `QuaternionWide`, `BodyVelocityWide`) included; the wide types are not MMO1001 types themselves, and no other System.Numerics type or System.Runtime.Intrinsics member is admitted |
-| `MmoEngine.SimCore.Vehicles.Jolt`, `.Rapier` | `MMO1008:interop` | `extern` and `[LibraryImport]` declarations, `NativeLibrary`, `Marshal`, and in the browser build `[JSImport]` declarations with the generator's `JSFunctionBinding` and `JSMarshalerArgument` code; no platform query (`OperatingSystem` stays at Error, and the hosts pass the binding in, [Native ABI](#native-abi)) |
+| `MmoEngine.SimCore.Vehicles.Jolt`, `.Rapier` | `MMO1008:interop` | `extern` and `[LibraryImport]` declarations, `NativeLibrary`, `Marshal`, and in the browser build `[JSImport]` declarations with the generator's `JSFunctionBinding` and `JSMarshalerArgument` code and, only in the JSImport generator's own output (the tree whose path ends `Microsoft.Interop.JavaScript.JSImportGenerator/JSImports.g.cs`), its `Unsafe.SkipInit` calls (FR-004: "the interop code their generator emits"); `Unsafe` stays at Error in every other tree; no platform query (`OperatingSystem` stays at Error, and the hosts pass the binding in, [Native ABI](#native-abi)) |
 
-MMO1006 (locks) is never exempt. The analyzer's backstop test compiles each adapter's sources and
-requires zero diagnostics outside its declared exemption, suppressed ones included
-(`AdapterBackstopTests`, `tests/MmoEngine.SimCore.Analyzers.Tests/`). The wasm hosts stay outside the
+MMO1006 (locks) is never exempt. A `[JSImport]` declaration is MMO1008 without the exemption, beside
+`[LibraryImport]` (016 adds `JSImportAttribute` to the platform-path attributes; the core declares none).
+The analyzer's backstop test compiles each adapter's sources and requires zero diagnostics outside its
+declared exemption, suppressed ones included (`AdapterBackstopTests`,
+`tests/MmoEngine.SimCore.Analyzers.Tests/`). It compiles as the build does: against the core (compiled in
+memory from its committed sources) and the adapter's package references (Bepu's two assemblies), with the
+project's options (`AllowUnsafeBlocks` for Jolt and Rapier), and with the interop source generators run,
+so their output is analyzed too. The wasm hosts stay outside the
 analyzer, as 015's host does.

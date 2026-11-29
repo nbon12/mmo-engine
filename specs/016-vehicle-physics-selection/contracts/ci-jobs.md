@@ -78,9 +78,11 @@ test checks it against this contract.
    Emscripten 3.1.56 packs at 10.0.15) and check each `.nupkg.sha512` against `simcore/vehicles/engines/jolt.json`.
 2. Compute each native engine's identity (`simcore vehicles identity --engine jolt`) and the cache key
    `vehicle-engine-jolt-<fingerprint>-<sha256 of the shim's sources>`; restore `actions/cache`.
-3. On a miss, `src/MmoEngine.SimCore.Vehicles.Jolt/native/build.sh` builds, each bounded by
-   `timeout --kill-after=30s 15m` (FR-021), and writes `outcomes.json` with one outcome per build
-   (`Built`, `BuildFailed` or `BuildTimedOut`, the failing step and the last 50 lines) instead of failing
+3. On a miss, `src/MmoEngine.SimCore.Vehicles.Jolt/native/build.sh --out <dir> --fingerprint <the
+   fingerprint of step 2>` builds, each bounded by `timeout --kill-after=30s 15m` (FR-021), and writes
+   `outcomes.json` with one outcome per build (`Built`, `BuildFailed` or `BuildTimedOut`, the failing step
+   and the last 50 lines, with its `seconds`, the `fingerprint` and, for `server` and `evidence-threaded`,
+   the `compiler` line, [selection-report.md](selection-report.md#build-outcome-files)) instead of failing
    the job:
    - `server`: fetch Jolt by commit and check the tree hash, CMake with the pinned options, the `.so`
      with the version script; `nm -D --undefined-only` must show no pthread lock function and no
@@ -140,7 +142,8 @@ Bepu winner) and fails on any failed check: the winner's checks are a real test 
 
 1. Checkout, set up .NET and Node, download the `vehicle-engines` artifact.
 2. Publish, in this order, each bounded by `timeout 15m` and writing `<host>/<mode>/outcome.json` through
-   `tools/vehicles/ci/publish-host.sh` (a failure or timeout is a recorded outcome, FR-021):
+   `tools/vehicles/ci/publish-host.sh` (a failure or timeout is a recorded outcome, FR-021), each engine
+   host with `--fingerprint` from `simcore vehicles identity --engine <engine>` (`Core` with none):
    1. the prebuilt build of 015's `MmoEngine.SimCore.Wasm` (the download baseline) and of each host
       (`Fixture`, `Bepu`, `Jolt`), with `-p:UsingBrowserRuntimeWorkload=false`;
    2. `dotnet workload install wasm-tools` (continue on error; a failure makes both later modes

@@ -20,7 +20,9 @@ mode, and the skipped phases are listed.
    Rapier's `license` entry, so its blocked components are LicenseNotAllowed reasons too.
 2. **Build outcomes**: the native builds from the `vehicle-engines` artifact's outcome files and each host
    publish's outcome, per target and mode (`Built`, `BuildFailed`, `BuildTimedOut`, with the build, the
-   failing step and the last 50 lines).
+   failing step and the last 50 lines), each with its `seconds`. Every `Built` outcome's recorded
+   `fingerprint` is compared with the one `simcore vehicles identity --engine <engine>` prints for the
+   build's engine, which is its pin file with no `--fault` ([Build outcome files](#build-outcome-files)).
 3. **License scan** per target ([license-scan.md](license-scan.md)). Rapier's is criterion (c)'s scan from
    phase 1, not a second scan.
 4. **Server checks**, in a child process per candidate with the candidate's environment (Bepu's vector
@@ -60,6 +62,31 @@ holds one input per FR-037 row, and the run skips two of them. The `FitCheckFail
 because the fit check is Rapier's own phase 1. The `TakesLock` input is skipped because no fixture under
 the analyzer can take a lock (data-model.md). The committed report shows both rows through Rapier's real
 fit check and every candidate's lock test.
+
+### Build outcome files
+
+`src/MmoEngine.SimCore.Vehicles.Jolt/native/build.sh --out <dir> --fingerprint <fingerprint>` writes
+`<dir>/<engine>/outcomes.json`, one entry per native build, and `tools/vehicles/ci/publish-host.sh <host>
+<mode> <dir> --fingerprint <fingerprint>` writes `<dir>/<host>/<mode>/outcome.json`, one entry. The caller
+passes the third field of `simcore vehicles identity --engine <engine>`. `Core`, 015's host, takes no
+`--fingerprint` and records `null`, because it is the download baseline and no candidate's build.
+
+```json
+{ "build": "server", "outcome": "Built", "step": null, "lastLines": [], "seconds": 41.2,
+  "fingerprint": "c0ffee0123456789", "compiler": "Ubuntu clang version 18.1.3 (1ubuntu1)" }
+```
+
+`seconds` is the build's wall time, from its first step to its last. `compiler` is the first line of
+`clang --version`, on the native `server` and `evidence-threaded` builds only. `build.sh` fails such a
+build at step `compiler` when that line does not contain the pin file's `toolchains.nativeCompiler`, and
+its `lastLines` name both versions (research R19). The selection compares only `Built` outcomes. Every
+fixture build, `fixture-perturbed`'s and the status inputs' included, is checked against `fixture`'s
+identity, because a fault enters only at run time. A status input that replaces outcome files holds
+failed or timed-out ones only. A `Built` outcome whose `fingerprint` differs, or is missing, is recorded
+as `BuildFailed` with step `fingerprint` and `lastLines` `["recorded <fingerprint or none>; the pin
+file's is <fingerprint>"]`. That is FR-037's failed-build row, so the build's modes are NotBuilt and an
+artifact built from other inputs, a stale cache hit for example, is never evaluated under the pinned
+identity.
 
 ## Example (abridged)
 
@@ -162,9 +189,9 @@ The numbers above are placeholders that show the shape, not results.
 | `candidates` | exactly `bepu`, `jolt`, `rapier`, in this order (the order Bepu, Jolt, Rapier of FR-026) |
 | `fixtures` | exactly `fixture` and `fixture-perturbed`, the same shape as a candidate |
 | `fingerprint` | the decision record's fingerprint inputs as they were when the run started, computed by `InputFingerprint.Compute` over the repository: `engines` (`bepu`, `jolt`, `rapier`, each its `EngineIdentityFingerprint`), `vehicleRulesRevision`, `vehicleConfig`, `selectionConfig`, and `streams`, every `simcore/vehicles/streams/*/*.mmrs` by path with its trailer checksum, in path order. Its `vehicleRulesRevision`, `vehicleConfig` and `selectionConfig` equal the top-level `vehicleRulesRevision`, `vehicleConfigFingerprint` and `selectionConfigFingerprint`, and each engine's equals that candidate's `identity.fingerprint`. The record copies it ([decision-record.md](decision-record.md#record)) |
-| `identity` | from the candidate's pin file; every artifact's recorded fingerprint must equal it |
+| `identity` | from the candidate's pin file; every `Built` artifact's recorded fingerprint must equal its engine's, else the build is `BuildFailed` at step `fingerprint` ([Build outcome files](#build-outcome-files)) |
 | `fitCheck` | null except for Rapier: `{ order: ["c","b","d","f","a","e"], criteria: { "a": {verdict, notEvaluated, evidence}, … } }` |
-| `builds[]` | one per target (`server`, `browser-module` for native engines, `browser-host` per mode); a build that did not run is `BuildNotRun` with its reason |
+| `builds[]` | one per target (`server`, `browser-module` for native engines, `browser-host` per mode), with `outcome` and `seconds` from its outcome file (`BuildFailed` for a fingerprint mismatch); a build that did not run is `BuildNotRun` with its reason and `seconds` null |
 | `license` | per target; `blocked[]` items `{component, version, expression, reason}`; for Rapier, criterion (c)'s scan of both targets, written by the fit check |
 | `checks[]` | exactly one per US1 scenario 1 to 12, in scenario order (`US1.1` to `US1.12`). A check that ran has `verdict` `Pass` or `Fail`, the stream, the measured values and the bounds; a check that did not run has `verdict` `NotRun` and its `reason`, for example a candidate NotTested or NotBuilt in every mode |
 | `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`, a `NotRun` with its `reason`) with the streams compared on that build (`streams: {named, generated}`, both 0 for `NotRun`; SC-001), and the browser reset result per required build |
@@ -250,6 +277,7 @@ report with every divergence result is larger than a measurement report. It chec
 - exactly one `checks[]` entry per US1 scenario 1 to 12 for every candidate and fixture, each with a
   verdict, and a `reason` when it is `NotRun` (`candidates[i].checks: missing US1.n`);
 - `streams` on every required build's result;
+- a non-negative `seconds` on every `builds[]` entry that ran, and null on one that did not;
 - `fingerprint` present, consistent with the top-level fingerprints and each candidate's identity, its
   streams in path order;
 - `fixtureInputs[]` in name order, each with one status per mode;

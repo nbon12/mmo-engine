@@ -643,7 +643,9 @@ might drop foldhash, and a bump is a new identity anyway.
   ([contracts/engine-adapter.md](contracts/engine-adapter.md#native-abi)): `veh_abi_version`,
   `veh_identity`, `veh_load(in, inLen, out, outCap)` and `veh_step(in, inLen, out, outCap)`, each
   returning an `int32` length or a negative code. Bodies cross as 56-byte little-endian records (ID and
-  13 floats as raw bits); the load call carries the static triangles and the engine settings.
+  13 floats as raw bits); the load call carries the static triangles and the engine settings, as
+  `{u16 id, u32 bits}` entries numbered per engine ([contracts/engine-adapter.md](contracts/engine-adapter.md#engine-settings),
+  added in the pre-implementation analysis), which the shim applies without hardcoding any.
 - **One C# adapter per engine**, a plain `net10.0` class library under the analyzer
   (`src/MmoEngine.SimCore.Vehicles.Jolt/`, `.Rapier/`) holding: an internal engine-call interface; a
   `[LibraryImport]` binding for the server; a `[SupportedOSPlatform("browser")]` `[JSImport]` binding;
@@ -957,6 +959,13 @@ provenance note).
   the vehicle jobs; the lock file's `contentHash` is an identity input.
 - **Caching**: CI caches each native build under `vehicle-engine-<engine>-<fingerprint>-<shim sources
   hash>`, so changed shim code rebuilds without changing the identity.
+- *Pre-implementation analysis:* every build outcome records the fingerprint its script was given
+  (`build.sh` and `publish-host.sh --fingerprint`, from `simcore vehicles identity`), its `seconds` and,
+  for the native server and threaded builds, the `clang --version` line, which `build.sh` checks against
+  `toolchains.nativeCompiler`. The selection compares each `Built` outcome's fingerprint with the pin
+  file's and records a mismatch as `BuildFailed` at step `fingerprint`, so a stale cache hit is NotBuilt
+  rather than evaluated under the pinned identity
+  ([contracts/selection-report.md](contracts/selection-report.md#build-outcome-files)).
 
 **Rationale**:
 

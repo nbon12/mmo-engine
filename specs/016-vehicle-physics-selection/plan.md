@@ -316,12 +316,12 @@ src/MmoEngine.SimCore.Analyzers/               # + the per-assembly exemption (b
 src/MmoEngine.SimCore.Vehicles.Fixture/        # FixtureEngine, FaultTable model (analyzed, no exemption)
 src/MmoEngine.SimCore.Vehicles.Bepu/           # BepuEngine, callbacks, no-op refinement scheduler (analyzed, MMO1001),
 │                                              #   BepuEvidenceEngineFactory (FR-027's threaded evidence run only)
-src/MmoEngine.SimCore.Vehicles.Jolt/           # IVehicleEngineCalls (its own), JoltEngine, JoltNativeCalls, JoltJsCalls,
-│                                              #   JoltNative, JoltJs (MMO1008 interop)
+src/MmoEngine.SimCore.Vehicles.Jolt/           # IVehicleEngineCalls (its own), JoltEngine, JoltSettings, JoltNativeCalls,
+│                                              #   JoltJsCalls, JoltNative, JoltJs (MMO1008 interop)
 │   └── native/                                # CMakeLists.txt, build.sh, src/*.cpp (shim, ExactTriangleGridShape, arena),
 │                                              #   include/Jolt/Core/PlatformBlue.h, exports.map, glue/jolt-glue.mjs, tests/
-src/MmoEngine.SimCore.Vehicles.Rapier/         # IVehicleEngineCalls (its own), RapierEngine and bindings over the shared ABI
-│                                              #   (analyzed, MMO1008 interop)
+src/MmoEngine.SimCore.Vehicles.Rapier/         # IVehicleEngineCalls (its own), RapierEngine, RapierSettings and bindings
+│                                              #   over the shared ABI (analyzed, MMO1008 interop)
 │   └── native/                                # Cargo.toml, Cargo.lock, rust-toolchain.toml, src/lib.rs (empty): manifest only
 src/MmoEngine.SimCore.Vehicles.Fixture.Wasm/   # browser hosts (not analyzed, as 015's host): VehicleExports, Program.cs
 src/MmoEngine.SimCore.Vehicles.Bepu.Wasm/
@@ -343,9 +343,11 @@ tests/MmoEngine.SimCore.Vehicles.Tests/        # fixture checks and faults, Bepu
 │                                              #   vehicles.runsettings (DOTNET_PreferredVectorBitWidth=128)
 tests/MmoEngine.SimCore.Vehicles.Wasm.Tests/   # the hosts' exports called as plain methods (coverage)
 tests/MmoEngine.SimCore.Vehicles.Native.Tests/ # outside MmoEngine.sln; real Jolt, lock-counter self-test (vehicle-engines job)
-tests/MmoEngine.SimCore.Analyzers.Tests/       # + AdapterBackstopTests, exemption Theories
+tests/MmoEngine.SimCore.Analyzers.Tests/       # + AdapterBackstopTests, exemption Theories; the harness gains the exemption
+│                                              #   option, the interop generators and in-memory core and Bepu references
 tests/workflows/test_simcore_workflow.py       # + the vehicle jobs; fixtures/simcore-015-jobs.json
-tests/workflows/test_jolt_build.py             # build.sh's recorded failure and timeout outcomes (stub tools)
+tests/workflows/test_jolt_build.py             # build.sh's recorded outcomes: failure, timeout, fingerprint, seconds,
+│                                              #   compiler (stub tools)
 benchmarks/MmoEngine.SimCore.Vehicles.Benchmarks/  # world steps at 1, 16, 64, 256 vehicles per engine
 tools/agreement/                               # runtime.mjs, server.mjs, node/agreement.test.mjs, specs/worker.spec.mjs
 │                                              #   (additive changes), lib/measure-vehicles.mjs (new)
@@ -533,7 +535,11 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
    `simcore.yml` (015's `agreement` and `measure` jobs, through `src/MmoEngine.SimCore*/**`, `simcore/**`,
    `tools/agreement/**` and `Directory.Packages.props`) and `harness.yml` (`src/**`), and every one must
    pass, so 015's tests that used stream version 2 as the unknown version move to version 3 in Phase 2,
-   beside the decoder change that makes version 2 decode (tasks.md T029a, T043a). **CI time budget**:
+   beside the decoder change that makes version 2 decode (tasks.md T029a, T043a), and 015's rows that used
+   manifest version 2 as the unknown version move to version 3 in Phase 4 beside T091 (T082a). The pull
+   request is expected to change more than 300 files, which `auto-merge.yml` declines, so the session
+   squash-merges it itself through the REST API once merge-policy rules 1 to 4 and 6 hold (tasks.md
+   T143). **CI time budget**:
    the `.NET` job's `timeout-minutes` is 30 and it takes about 21 minutes on `main` (19 in its test step),
    so slice 1 adds at most 6 minutes of test time on 4 cores, measured and recorded in the PR body by
    tasks.md T133a, which also lists the ways to cut time without dropping a test. If the budget cannot be
@@ -557,7 +563,7 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
 | **Analyzer exemption: MMO1001 in the Bepu adapter** (FR-004) for the `System.Numerics` vector types | Bepu's API and its callbacks (`INarrowPhaseCallbacks`, `IPoseIntegratorCallbacks`) take and return `Vector3`, `Quaternion` and `Vector<float>`-wide bundles; the adapter cannot call Bepu without them | Converting at the core boundary still needs the types in the adapter; a reflection wrapper breaks MMO1008. Every other rule, MMO1006 included, stays at Error, the backstop compiles the adapter with only this exemption, and a member allowlist test bans Bepu's vendor-dependent and double-trig members (R7) |
-| **Analyzer exemption: MMO1008's native-interop members in the Jolt and Rapier adapters** (FR-004) | The adapters must call native code (`[LibraryImport]`, `NativeLibrary`) on the server and `[JSImport]` in the browser; the hosts choose the binding and pass it in, so no platform query is admitted | Putting the interop in an unanalyzed assembly would move the marshalling, which must be deterministic, outside every rule. The exemption admits only the interop members; time, randomness, hash order, `double`, FMA and locks stay at Error |
+| **Analyzer exemption: MMO1008's native-interop members in the Jolt and Rapier adapters** (FR-004) | The adapters must call native code (`[LibraryImport]`, `NativeLibrary`) on the server and `[JSImport]` in the browser; the hosts choose the binding and pass it in, so no platform query is admitted. The JSImport generator's own output calls `Unsafe.SkipInit`, which is admitted in that generated tree only | Putting the interop in an unanalyzed assembly would move the marshalling, which must be deterministic, outside every rule. The exemption admits only the interop members; time, randomness, hash order, `double`, FMA and locks stay at Error |
 | **Native engine code on the tick path is not analyzed** (Principle II asks gameplay assemblies to enforce the no-lock rule mechanically) | Jolt is C++ and no Roslyn analyzer can read it | The mechanical check is the lock test (FR-034): an interposer counts every pthread lock, condition-variable, semaphore and futex call from the engine library over 1,000 steps, its own count is tested on a library that takes one mutex per step, and the shipped library's imported lock symbols must be none. Bepu's assemblies are checked the same way, by instrumented execution (R16) |
 | **Jolt built for a single-threaded platform (`JPH_PLATFORM_BLUE` with our no-op lock header)** | Stock Jolt takes 31 uncontended locks per step in `PhysicsSystem::Update` whatever the job system, which Principle II forbids (R10) | Patching Jolt changes its sources and identity; accepting Failed (`TakesLock`) would remove the fallback engine on a technicality the header removes; interposing no-op locks would hide locks from the test. The header is Jolt's documented hook, recorded in the identity, and the lock test plus the linked-symbol check prove it |
 | **Licensing: the platform-runtime reading of Principle VII** | Every `.so` the system linker builds contains GCC's `crtbeginS.o`/`crtendS.o` and glibc's startup objects, and the Jolt shim contains header-instantiated libstdc++ code (`GPL-3.0-or-later WITH GCC-exception-3.1`); the core-only .NET server already loads those libraries (R18) | A file-level reading would make every native candidate LicenseBlocked by the platform's own linker, which the spec rejects as "None by construction". A static libc++ build (Apache-2.0 WITH LLVM-exception) would remove the libstdc++ header code but not the startup objects, and is unverified. The component-level reading is the spec's; it decides nothing about Principle VII, and the question goes to the maintainer as patch-notes follow-up 1 |
@@ -776,3 +782,77 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `StatusTableTests.ASkippedAgreementPhaseAddsNoReason`. Running every phase for every status was the
   alternative. It was not taken, because each LicenseBlocked or Failed status input would then also run
   eight browser builds.
+- **Pre-implementation analysis**: every build outcome records `seconds` and the fingerprint its script
+  was given. `build.sh` and `publish-host.sh` take `--fingerprint` from their caller, the CI identity step
+  or `simcore vehicles identity`, and do not compute it, so neither script needs .NET and their stub-tool
+  tests stay fast; `Core`, the download baseline, records null. The selection compares only `Built`
+  outcomes, each against its engine's pin file with no `--fault`, which for every fixture build is
+  `fixture`'s, because a fault enters only at run time. A mismatch, or a missing fingerprint, is
+  `BuildFailed` at step `fingerprint`. That is FR-037's failed-build row, so FR-037's table gains no row
+  and the spec's text is unchanged. A status input that replaces outcome files holds failed or timed-out
+  ones only, so no committed input goes stale when the fixture's identity changes. Re-checking found a
+  second gap of the same kind: research R19 says the native build records `clang --version` and fails on
+  a version other than the pin file's, and no task did. T151 now records it as `compiler` and fails the
+  `server` and `evidence-threaded` builds at step `compiler`, and T149a tests it. New:
+  `SelectionRunInputTests.AnArtifactWithAnotherFingerprintIsNotBuilt`, validator rows for `seconds`, two
+  outcome tests in each script's test file, and a workflow test that the CI steps pass the fingerprint.
+- **Pre-implementation analysis**: `RecordedStream.FormatVersion` is 2, as the contract says, and the
+  version 1 encoder writes a new `FormatVersionV1 = 1`. The decoder checks `SupportedVersions`, so no
+  version 1 write reads `FormatVersion`. `RecordedStreamV2Tests.TheVersion1EncoderWritesVersion1` and
+  `StreamsVersionTests.StreamsRecordWithoutEngineStillWritesVersion1` pin it. Re-checking found three
+  more 015 rows that use version 2 as the unknown version, this time of the manifest:
+  `AgreementCommandTests`' `manifest-format`, `manifest-format-reshaped` and `manifest-format-and-rules`.
+  T091 makes manifest version 2 readable, so they move to version 3 in the new T082a, in Phase 4 beside
+  T091, as T029a does for streams in Phase 2. `compare` checks each manifest's formats against its own
+  version, `{1, 1, 1}` for version 1 and the five formats for version 2. So 015's
+  `recorded-stream-format` row keeps its text, and any other manifest version names `versions 1 and 2`
+  (`AgreementPrepareVehicleTests.CompareChecksEachManifestAgainstItsOwnVersionsFormats`).
+- **Pre-implementation analysis**: the engine settings have one numbered table per native engine
+  (contracts/engine-adapter.md#engine-settings, IDs, pin-file names, types and `u32` encodings). The
+  review did not say how the values reach the adapter, whose factory takes no pin file and whose browser
+  host has none to read. So each adapter holds the table and values as constants (`JoltSettings`,
+  `RapierSettings`, never shared), and `SettingsAreTheTableAndEqualThePinFile` holds them equal to the
+  committed pin file, which stays the identity input. Passing the pin file's settings into the factory
+  was the alternative. It was not taken because the Jolt browser host would need the pin file embedded.
+  Jolt's table also has `collisionSteps`, `motionQuality` and `allowSleeping`, which the Adapters table
+  already listed as pin-file settings but the example omitted, so the shim hardcodes none of them. The
+  chassis convex radius, `CreateBodyWithID` and the no-lock body interface are the history-free mode's
+  code, covered by `adapterRevision`. The evidence run's thread count is entry 100. Only
+  `JoltEngineFactory.ForEvidence` writes it, and every build but `evidence-threaded` refuses it with −3.
+- **Pre-implementation analysis**: a probe on SDK 10.0.115 confirmed the MMO1008 gap. With today's
+  analyzer, the JSImport generator's `JSImports.g.cs` for two `[JSImport]` partials reports MMO1008 at
+  seven `Unsafe.SkipInit` calls, while `LibraryImports.g.cs` reports only its `__PInvoke` extern, which
+  the exemption admits. T030 admits `Unsafe.SkipInit` only in the tree whose path ends
+  `Microsoft.Interop.JavaScript.JSImportGenerator/JSImports.g.cs`, and the backstop asserts that no
+  committed source has that path segment. FR-004 already admits "the interop code their generator emits",
+  so the spec needed no change. The same probe showed that 015's analyzer does not report a `[JSImport]`
+  declaration at all, although T013 expected MMO1008 on one when no exemption is declared. FR-004 lists
+  `[JSImport]` declarations among MMO1008's interop members, so T030 adds `JSImportAttribute` to the
+  platform-path attributes and notes it in 015's analyzer-rules.md. The core declares none, so 015's
+  results do not change. New: `ExemptionTests.InteropGeneratorOutputIsAdmittedOnlyUnderTheExemption`.
+- **Pre-implementation analysis**: the analyzer harness gains the exemption option, the two interop
+  generators and adapter compilations in a new test-support task, T012a, in Phase 2, because T013 needs
+  them before T066. The core is compiled in memory from its committed sources and referenced through
+  `ToMetadataReference()`, not through a project reference, so the backstop still reads no build output.
+  Bepu comes through package references on the analyzer test project, and T002's comment now says so.
+  The generators are loaded from the reference pack of the running runtime. Each backstop row also
+  requires zero compiler errors, so a missing reference cannot pass as a clean analysis.
+- **Pre-implementation analysis**: this session's GitHub access refuses GraphQL, so every PR step uses
+  REST: T139, T142 and T143, and slice 2's T197 and T202, which re-checking found had the same
+  commands. That covers creating the PR, reading its body, polling check runs, reading review threads,
+  marking it ready and the squash merge through `PUT .../merge` or the GitHub MCP tool. Slice 1 is
+  expected to change more than 300 files, which `auto-merge.yml` declines, so Phase 10's goal and T143
+  now expect the session to merge it itself after re-checking rules 1 to 4 and 6.
+- **Pre-implementation analysis**: where `docker info` fails, T133 runs `dotnet test` on each test
+  project but `tests/MmoEngine.Harness.Tests` (014's Testcontainers tests) and records the exclusion,
+  its reason and the PR's `harness` run in the PR body, as merge-policy rule 1 asks. It starts `dockerd`
+  first where the session may. The Phase 2 checkpoint, the Phase 10 and 19 Independent Tests and the
+  quickstart's prerequisites say the same. The coverage gate is unaffected, because slice 1 changes no
+  file that only those tests cover.
+- **Pre-implementation analysis**: the root filesystem had 2.7 GB free when this was written. The new
+  T001a checks for 4 GB before the first build. When short, it removes only what the session made and no
+  task reads (its own earlier scratch outputs, and `bin/` and `obj/` under `src/`, `tests/` and
+  `benchmarks/`), never a toolchain or package cache. T133's coverage goes into the scratchpad and is
+  deleted after T134's last gate run. This docs-only pass deleted nothing. The Rust 1.97.0 toolchain that
+  an earlier probe installed stays, and T118 runs `cargo generate-lockfile` under the toolchain file, so
+  that toolchain writes the lock file and nothing more is downloaded.

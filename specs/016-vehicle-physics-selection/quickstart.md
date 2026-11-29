@@ -18,6 +18,9 @@ known and every script is executable, as 015's quickstart test does.
 - Every process that steps Bepu on the server needs `DOTNET_PreferredVectorBitWidth=128`; the vehicles
   test project sets it through its run settings, and a `simcore` command without it exits 2 naming the
   variable.
+- `tests/MmoEngine.Harness.Tests` (014's) needs a running Docker daemon for its Testcontainers. Without
+  one, every test in it fails in setup; run the other test projects one by one instead (tasks.md T133),
+  and CI's `harness` workflow runs that project.
 
 ## Build and test
 
@@ -90,13 +93,16 @@ and bound, and exit 0. The fixture engine with no fault passes every check (SC-0
 
 ```bash
 NATIVE="$(mktemp -d)"
-src/MmoEngine.SimCore.Vehicles.Jolt/native/build.sh --out "$NATIVE"
+JOLT_FP="$(dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles identity --engine jolt | cut -d' ' -f3)"
+src/MmoEngine.SimCore.Vehicles.Jolt/native/build.sh --out "$NATIVE" --fingerprint "$JOLT_FP"
 cat "$NATIVE/jolt/outcomes.json"
 tools/vehicles/lockcount/build.sh --out "$NATIVE/lockcount"
 ```
 
 Expected: `build.sh` exits 0 and `outcomes.json` lists `server`, `browser-module` and
-`evidence-threaded`, each `Built` with its seconds. `$NATIVE/jolt/server/libmmo_vehicles_jolt.so` and
+`evidence-threaded`, each `Built` with its seconds and the fingerprint it was given (the selection
+refuses a `Built` artifact whose fingerprint is not the pin file's), `server` and `evidence-threaded`
+also with the `clang --version` line. `$NATIVE/jolt/server/libmmo_vehicles_jolt.so` and
 `$NATIVE/jolt/browser/` (`jolt-engine.mjs`, `jolt-engine.wasm`, `jolt-glue.mjs`, `jolt-engine.sha256`)
 exist. A build that fails or passes 15 minutes is recorded as `BuildFailed` or `BuildTimedOut` with its
 last 50 lines, and the script still exits 0.
@@ -159,10 +165,12 @@ publishes records the other two modes as NotBuilt (`ModeNotProduced`).
 PUBLISH="$(mktemp -d)"
 SELECT="$(mktemp -d)"
 OUT="$(mktemp -d)"
+FIXTURE_FP="$(dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles identity --engine fixture | cut -d' ' -f3)"
+BEPU_FP="$(dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles identity --engine bepu | cut -d' ' -f3)"
 tools/vehicles/ci/publish-host.sh Core interp-prebuilt "$PUBLISH"
-tools/vehicles/ci/publish-host.sh Fixture interp-prebuilt "$PUBLISH"
-tools/vehicles/ci/publish-host.sh Bepu interp-prebuilt "$PUBLISH"
-MMO_VEHICLE_NATIVE_DIR="$NATIVE" tools/vehicles/ci/publish-host.sh Jolt interp-prebuilt "$PUBLISH"
+tools/vehicles/ci/publish-host.sh Fixture interp-prebuilt "$PUBLISH" --fingerprint "$FIXTURE_FP"
+tools/vehicles/ci/publish-host.sh Bepu interp-prebuilt "$PUBLISH" --fingerprint "$BEPU_FP"
+MMO_VEHICLE_NATIVE_DIR="$NATIVE" tools/vehicles/ci/publish-host.sh Jolt interp-prebuilt "$PUBLISH" --fingerprint "$JOLT_FP"
 MMO_RUNNER_CLASS=local-dev dotnet run --project src/MmoEngine.SimCore.Cli -c Release -- \
   vehicles select run --work "$SELECT" --engines "$NATIVE" --publish "$PUBLISH" --out "$OUT/report.json"
 dotnet run --project src/MmoEngine.SimCore.Cli -c Release -- vehicles select validate-report "$OUT/report.json"
