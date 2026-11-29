@@ -111,6 +111,15 @@ then `f32` gravity, mass, the three inertia diagonals, the three half-extents, `
 `u32 triangleCount`; then each triangle as 9 `f32` and a `u8` kind. With the vehicle world (about 98,000
 triangles) the payload is about 3.6 MB.
 
+**Engine calls**: each native adapter declares its own binding interface, `IVehicleEngineCalls`, in its
+own namespace (`MmoEngine.SimCore.Vehicles.Jolt`, `MmoEngine.SimCore.Vehicles.Rapier`), never a shared
+one, so no adapter references another (fit-check criterion (d), `RapierIsolationTests`). It has one member
+per export, over byte spans: `int AbiVersion()`, `int Identity(Span<byte> output)`,
+`int Load(ReadOnlySpan<byte> input, Span<byte> output)`, `int Begin(ReadOnlySpan<byte> input,
+Span<byte> output)` and `int Step(ReadOnlySpan<byte> input, Span<byte> output)`. It is public because the
+factory's public constructor takes it and two hosts outside the adapter build the factory. The adapter's
+native and browser bindings implement it, and so do its tests' fakes.
+
 **Server binding**: `JoltNative` (`[LibraryImport("libmmo_vehicles_jolt")]`, `SetLastError = false`,
 pointers from `fixed` spans), resolved by `NativeLibrary.SetDllImportResolver` from the directory the
 engine catalog is given (`MMO_VEHICLE_NATIVE_DIR` in CI). `JoltEngine.Create` checks `veh_abi_version()`
@@ -126,7 +135,9 @@ internal static partial int Step([JSMarshalAs<JSType.MemoryView>] Span<byte> inp
 
 and the same for `load`, `begin`, `abiVersion` and `identity`. The glue
 (`src/MmoEngine.SimCore.Vehicles.Jolt/native/glue/jolt-glue.mjs`, shipped as `wwwroot/engine/jolt-glue.mjs`)
-exports `async function instantiate(baseUrl, expectedSha256)`, which fetches and checks the module files,
+exports `async function instantiate(baseUrl, expectedSha256)`, which fetches the module files, checks
+`jolt-engine.wasm`'s SHA-256 against `expectedSha256` (the runtime reads it from the host's
+`engine/jolt-engine.sha256`, [Runners](#runners)) and refuses a mismatch,
 instantiates the module with fixed input and output areas (8 MiB and 1 MiB, no memory growth), and
 returns `{ load, begin, step, abiVersion, identity }`. Each function copies `inView` into the input area
 with `inView.copyTo(...)`, calls the export, and copies the result back with `outView.set(...)` before it
@@ -150,7 +161,7 @@ One host per engine, each a `Microsoft.NET.Sdk.WebAssembly` project with 015's s
 | --- | --- |
 | `src/MmoEngine.SimCore.Vehicles.Fixture.Wasm/` | none |
 | `src/MmoEngine.SimCore.Vehicles.Bepu.Wasm/` | none (Bepu's assemblies are in `_framework/`) |
-| `src/MmoEngine.SimCore.Vehicles.Jolt.Wasm/` | `jolt-engine.mjs`, `jolt-engine.wasm`, `jolt-glue.mjs`, `jolt-engine.sha256` (copied from the `vehicle-engines` artifact by an MSBuild item; a missing file fails the publish) |
+| `src/MmoEngine.SimCore.Vehicles.Jolt.Wasm/` | `jolt-engine.mjs`, `jolt-engine.wasm`, `jolt-glue.mjs`, `jolt-engine.sha256` (copied from the `vehicle-engines` artifact by an MSBuild item; a missing file fails the publish). `build.sh` writes all four into `<out>/jolt/browser/`. Emscripten writes the module and its loader (`-o jolt-engine.mjs`). The glue is copied from `native/glue/jolt-glue.mjs`. `jolt-engine.sha256` holds the 64 lowercase hex digits of `jolt-engine.wasm`'s SHA-256 and a newline |
 
 Each host's exports, `VehicleExports`, are one-line delegations to a `BatchStepper` built with the
 host's engine factory (`new BatchStepper(32, factory)`) and to `StreamRunner`:
@@ -187,7 +198,7 @@ Additive changes in `tools/agreement/` (research R15):
 
 | File | Change |
 | --- | --- |
-| `lib/runtime.mjs` | `bootRuntime(url, { jiterpreter, assembly, exportsPath, engineGlue })`; the defaults are 015's assembly and exports path and no glue; with `engineGlue`, it imports the glue, awaits `instantiate`, and calls `runtime.setModuleImports('mmo-vehicle-engine', imports)` before returning; `readRecords(bytes, layout = 1)` reads layout 2 records too |
+| `lib/runtime.mjs` | `bootRuntime(url, { jiterpreter, assembly, exportsPath, engineGlue, engineSha256 })`; the defaults are 015's assembly and exports path and no glue; with `engineGlue`, it reads the hash file `engineSha256` names (the manifest's `host.engineSha256`), imports the glue, awaits `instantiate(baseUrl, <that hash>)`, and calls `runtime.setModuleImports('mmo-vehicle-engine', imports)` before returning; no engine's file name is written in the runner; `readRecords(bytes, layout = 1)` reads layout 2 records too |
 | `lib/server.mjs` | `GET /engine/*` from `<app>/engine/`; `WORKER_BUILDS` adds `chromium-worker-relinked` and `chromium-worker-aot`; the PUT rule also accepts `<stream>.windows` and `<stream>.windows.error.txt` |
 | `node/agreement.test.mjs` | `NODE_BUILDS` adds `node-interp-relinked-nojit`; with a manifest version 2 it boots the manifest's host assembly and glue, runs `RunStream` per stream, the batch check, the perturbation check, the refusal checks and the windowed runs (`<build>/<stream>.windows`), passing the manifest's `injectedFault` step as `perturbStep` to `RunStream` for `browser-perturb-step-15` and to `RunWindow` for `browser-hidden-accumulator`, and `-1` otherwise |
 | `specs/worker.spec.mjs` | the Worker build name is `chromium-worker`, `chromium-worker-relinked` or `chromium-worker-aot` from `AGREEMENT_MODE` (`interp-prebuilt` when unset); with a manifest version 2, the same checks as Node |
@@ -249,6 +260,10 @@ settings.
 **Fingerprint** (`EngineIdentityFingerprint.Compute`, `src/MmoEngine.SimCore.Vehicles.Server/`):
 XxHash64 (seed 0) over the pin file's canonical JSON (members in file order, no whitespace, LF) followed,
 for each path in `identityInputs` in order, by the path's UTF-8 bytes, a zero byte and the file's SHA-256.
+For the fixture, the canonical JSON leaves out the pin file's `fault` member. The fault in effect follows,
+as its code's UTF-8 bytes and a zero byte, unless it is `none` or identity-preserving. The fault in effect
+is `--fault` when given, else that member. So a model fault changes the fixture's identity, while
+`fixture-perturbed` keeps `fixture`'s identity and its streams.
 `simcore vehicles identity --engine <engine>` prints `<engine> <release> <fingerprint>`; CI uses it as
 the cache key and the selection checks every built artifact's recorded fingerprint against it.
 

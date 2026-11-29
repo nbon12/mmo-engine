@@ -71,7 +71,7 @@ reads only this.
 | --- | --- | --- |
 | `Engine` | `u8` code | 1 Bepu, 2 Jolt, 3 Rapier, 255 Fixture |
 | `Release` | ASCII, ≤ 32 bytes | the pinned release, for example `2.5.0-beta.33`, `v5.7.0`, `0.36.1`, `fixture-1` |
-| `Fingerprint` | `u64` | XxHash64 over the pin file and its listed build inputs ([contracts/engine-adapter.md](contracts/engine-adapter.md#engine-identity)); for the fixture, over its pin file and its fault code unless the fault is identity-preserving |
+| `Fingerprint` | `u64` | XxHash64 over the pin file and its listed build inputs ([contracts/engine-adapter.md](contracts/engine-adapter.md#engine-identity)); for the fixture, over its pin file without its `fault` member, then the fault in effect (`--fault` or that member) unless it is `none` or identity-preserving |
 
 Two identities are equal when all three fields are. Every vehicle stream carries the identity it was
 recorded with; a stream whose identity differs from the build's is NotComparable (FR-014).
@@ -259,7 +259,8 @@ side), kept out of every stream (FR-036). Shape and rules: [contracts/selection-
 
 `FixtureEngine` (`src/MmoEngine.SimCore.Vehicles.Fixture/`) implements `IVehicleEngine` with the model in
 research R22. Its configuration is the vehicle configuration plus `fault` (a fault code or `none`), read
-from `simcore/vehicles/engines/fixture.json`. The fault table, `simcore/vehicles/fixtures/fault-table.json`:
+from `simcore/vehicles/engines/fixture.json`, or from `--fault` on the commands that take it
+([contracts/vehicles-cli.md](contracts/vehicles-cli.md), Faults). The fault table, `simcore/vehicles/fixtures/fault-table.json`:
 
 | Code | Kind | Targets | Status | Reason code: expected detail |
 | --- | --- | --- | --- | --- |
@@ -309,9 +310,10 @@ mode, one result: Match, Diverged or NotRun.
 | `aot` | `node-aot`, `chromium-worker-aot` |
 
 **Candidate result** (one per candidate in the selection report): identity; fit check (Rapier); build
-outcomes per target and mode; license per target; behavior checks (one verdict per US1 scenario 1 to 12,
-with the measured value and bound); reproducibility; server reset; coverage; per mode the status,
-reasons, per-build results and reset results; divergence results; server costs; browser costs, startup
+outcomes per target and mode; license per target (for Rapier, criterion (c)'s scan); behavior checks
+(exactly one entry per US1 scenario 1 to 12: a verdict with the measured value and bound, or `NotRun`
+with its reason); reproducibility; server reset; coverage; per mode the status, reasons, per-build
+results with the named and generated streams compared on each build, and reset results; divergence results; server costs; browser costs, startup
 and download per mode; lock evidence; parallel-phase evidence; the vector pin (Bepu). The JSON shape is
 [contracts/selection-report.md](contracts/selection-report.md).
 
@@ -329,8 +331,10 @@ their expressions and reasons, the boundary components with their evidence, and 
 ## Selection report
 
 `simcore/vehicles/selection/report.json` (committed) and the `vehicle-selection` artifact: the format
-version, runner class, commit, CI run, the selection configuration's fingerprint, every candidate result,
-and the fixture pair's results in a separate `fixtures` member. Validated by
+version, runner class, commit, CI run, the selection configuration's fingerprint, the decision record's
+input `fingerprint` computed when the run started (which the record copies), every candidate result,
+the fixture pair's results in a separate `fixtures` member, and each status input's results in
+`fixtureInputs` (the fixture engine on the status-row inputs, through the same runners; never decided). Validated by
 `simcore vehicles select validate-report`; a candidate or mode missing without a reason fails validation.
 
 ## Decision record
@@ -346,7 +350,7 @@ and the fixture pair's results in a separate `fixtures` member. Validated by
 | `candidates` | every candidate's status and reasons per mode |
 | `decidingNumbers` | per mode: browser costs, added Brotli bytes, divergence maxima |
 | `provenance` | each engine's identity, the runner class, the commit and the CI run measured |
-| `fingerprint` | the input fingerprint (FR-028) |
+| `fingerprint` | the input fingerprint (FR-028), copied from the report |
 | `evidence` | server reset equivalence of the winner; parallel-phase evidence per engine; Bepu's vector pin effect |
 | `provisional` | for NonExact: the flag and its exact condition text |
 | `gate9` | whether the record meets gate 9's vehicle exit criterion, and why not |

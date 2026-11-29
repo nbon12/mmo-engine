@@ -150,16 +150,19 @@ Bepu winner) and fails on any failed check: the winner's checks are a real test 
 3. `npm ci` and `npx playwright install --with-deps chromium` in `tools/agreement`.
 4. `simcore vehicles select run --work "$RUNNER_TEMP/selection" --engines <artifact> --publish
    "$RUNNER_TEMP/vehicle-publish" --out "$RUNNER_TEMP/vehicle-selection/report.json"`, bounded by
-   `timeout 100m`.
+   `timeout 100m`. Its default `--status-inputs` runs the fixture engine on each committed status-row
+   input of `simcore/vehicles/fixtures/statuses/` through the same runners, after the fixture pair
+   ([selection-report.md](selection-report.md#how-the-report-is-produced)).
 5. `simcore vehicles select validate-report` and `simcore vehicles select check-fixtures` on the report;
-   either failing fails the job.
+   either failing fails the job. `check-fixtures` also requires every status input to have ended as its
+   `expected.json` states (the US2 Independent Test's denial scenarios through the real harness).
 6. `simcore vehicles decide --report … --out "$RUNNER_TEMP/vehicle-selection/decision.json"`, and both
    files shown in the job log and summary.
 7. Upload the `vehicle-selection` artifact (the report, the decision and the run's `report/`
    directories), also after a failed step, when the report exists.
 
 No measured number is compared with a threshold. The job fails only when the report is invalid, the
-fixture self-check fails or a step cannot run; every candidate's own failure is a status in the report
+fixture self-check (the pair and the status inputs) fails or a step cannot run; every candidate's own failure is a status in the report
 (FR-037).
 
 ## After the selection run

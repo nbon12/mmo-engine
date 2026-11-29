@@ -16,11 +16,13 @@ below for each candidate (`bepu`, `jolt`, `rapier`) and for the fixture pair (`f
 next candidate (FR-021); a phase is skipped only when an earlier phase's status already decides every
 mode, and the skipped phases are listed.
 
-1. **Fit check** (Rapier only, FR-030; [Fit check](#fit-check)).
+1. **Fit check** (Rapier only, FR-030; [Fit check](#fit-check)). Criterion (c)'s scan is written to
+   Rapier's `license` entry, so its blocked components are LicenseNotAllowed reasons too.
 2. **Build outcomes**: the native builds from the `vehicle-engines` artifact's outcome files and each host
    publish's outcome, per target and mode (`Built`, `BuildFailed`, `BuildTimedOut`, with the build, the
    failing step and the last 50 lines).
-3. **License scan** per target ([license-scan.md](license-scan.md)).
+3. **License scan** per target ([license-scan.md](license-scan.md)). Rapier's is criterion (c)'s scan from
+   phase 1, not a second scan.
 4. **Server checks**, in a child process per candidate with the candidate's environment (Bepu's vector
    pin), each check on a fresh engine instance (research R22): US1 scenarios 1 to 7 on the committed
    streams; scenario 8 by `simcore streams verify --engine <engine>` in two more child processes;
@@ -42,6 +44,23 @@ mode, and the skipped phases are listed.
     reason.
 11. **Statuses**: FR-037's table, per candidate and mode.
 
+Before phase 1, the run computes the report's `fingerprint` with `InputFingerprint.Compute` over the
+repository it runs in, the same computation the staleness check makes
+([decision-record.md](decision-record.md#staleness-check)), so `vehicles decide` copies the record's
+fingerprint from the report and never reads the repository.
+
+After the fixture pair, the run evaluates the fixture engine once per **status input** in
+`--status-inputs` (default `simcore/vehicles/fixtures/statuses/`), through the same phase runners as every
+candidate: child-process server phases, the real collectors and, from slice 2, `NodeAndPlaywrightRunner`.
+A model-fault input first records the fixture's streams with `streams record --engine fixture --fault
+<code>` into its work directory, and its server phases read them. An input's agreement phase runs
+`flat-accel-30hz` only, because the fixture pair has already run every stream through every build. Each
+result goes into `fixtureInputs[]`, which the decision never reads (US2 Independent Test). The folder
+holds one input per FR-037 row, and the run skips two of them. The `FitCheckFailed` input is skipped
+because the fit check is Rapier's own phase 1. The `TakesLock` input is skipped because no fixture under
+the analyzer can take a lock (data-model.md). The committed report shows both rows through Rapier's real
+fit check and every candidate's lock test.
+
 ## Example (abridged)
 
 ```json
@@ -54,6 +73,13 @@ mode, and the skipped phases are listed.
   "selectionConfigFingerprint": "3c1f0e9a7b2d4856",
   "vehicleConfigFingerprint": "9a0b1c2d3e4f5061",
   "modes": ["interp-prebuilt", "interp-relinked", "aot"],
+  "fingerprint": {
+    "engines": [ { "engine": "bepu", "fingerprint": "…" }, { "engine": "jolt", "fingerprint": "c0ffee0123456789" }, { "engine": "rapier", "fingerprint": "…" } ],
+    "vehicleRulesRevision": 1,
+    "vehicleConfig": "9a0b1c2d3e4f5061",
+    "selectionConfig": "3c1f0e9a7b2d4856",
+    "streams": [ { "path": "simcore/vehicles/streams/jolt/flat-accel-30hz.mmrs", "checksum": "…" } ]
+  },
   "candidates": [
     {
       "candidate": "jolt",
@@ -80,9 +106,9 @@ mode, and the skipped phases are listed.
         {
           "mode": "interp-prebuilt", "status": "Qualified", "reasons": [],
           "builds": [
-            { "build": "node-interp", "result": "Match" },
-            { "build": "node-interp-nojit", "result": "Match" },
-            { "build": "chromium-worker", "result": "Match" }
+            { "build": "node-interp", "result": "Match", "streams": { "named": 14, "generated": 50 } },
+            { "build": "node-interp-nojit", "result": "Match", "streams": { "named": 14, "generated": 50 } },
+            { "build": "chromium-worker", "result": "Match", "streams": { "named": 14, "generated": 50 } }
           ],
           "reset": [ { "build": "chromium-worker", "result": "Match" } ]
         }
@@ -115,7 +141,11 @@ mode, and the skipped phases are listed.
       "vectorPin": null
     }
   ],
-  "fixtures": [ ]
+  "fixtures": [ ],
+  "fixtureInputs": [
+    { "input": "license-gpl-transitive", "statuses": [ { "mode": "interp-prebuilt", "status": "LicenseBlocked", "reasons": [ { "code": "LicenseNotAllowed", "details": { "component": "…", "version": "…", "expression": "GPL-3.0-only" } } ],
+      "builds": [ { "build": "node-interp", "result": "NotRun", "reason": "skipped: LicenseBlocked decides every mode", "streams": { "named": 0, "generated": 0 } } ], "reset": [ ] } ] }
+  ]
 }
 ```
 
@@ -131,17 +161,19 @@ The numbers above are placeholders that show the shape, not results.
 | `modes` | exactly the three modes, in this order |
 | `candidates` | exactly `bepu`, `jolt`, `rapier`, in this order (the order Bepu, Jolt, Rapier of FR-026) |
 | `fixtures` | exactly `fixture` and `fixture-perturbed`, the same shape as a candidate |
+| `fingerprint` | the decision record's fingerprint inputs as they were when the run started, computed by `InputFingerprint.Compute` over the repository: `engines` (`bepu`, `jolt`, `rapier`, each its `EngineIdentityFingerprint`), `vehicleRulesRevision`, `vehicleConfig`, `selectionConfig`, and `streams`, every `simcore/vehicles/streams/*/*.mmrs` by path with its trailer checksum, in path order. Its `vehicleRulesRevision`, `vehicleConfig` and `selectionConfig` equal the top-level `vehicleRulesRevision`, `vehicleConfigFingerprint` and `selectionConfigFingerprint`, and each engine's equals that candidate's `identity.fingerprint`. The record copies it ([decision-record.md](decision-record.md#record)) |
 | `identity` | from the candidate's pin file; every artifact's recorded fingerprint must equal it |
 | `fitCheck` | null except for Rapier: `{ order: ["c","b","d","f","a","e"], criteria: { "a": {verdict, notEvaluated, evidence}, … } }` |
 | `builds[]` | one per target (`server`, `browser-module` for native engines, `browser-host` per mode); a build that did not run is `BuildNotRun` with its reason |
-| `license` | per target; `blocked[]` items `{component, version, expression, reason}` |
-| `checks[]` | one per US1 scenario 1 to 12 that ran, each with `verdict` (`Pass` or `Fail`), the stream, the measured values and the bounds; a check not run lists its reason |
-| `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`) and the browser reset result per required build |
+| `license` | per target; `blocked[]` items `{component, version, expression, reason}`; for Rapier, criterion (c)'s scan of both targets, written by the fit check |
+| `checks[]` | exactly one per US1 scenario 1 to 12, in scenario order (`US1.1` to `US1.12`). A check that ran has `verdict` `Pass` or `Fail`, the stream, the measured values and the bounds; a check that did not run has `verdict` `NotRun` and its `reason`, for example a candidate NotTested or NotBuilt in every mode |
+| `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`, a `NotRun` with its `reason`) with the streams compared on that build (`streams: {named, generated}`, both 0 for `NotRun`; SC-001), and the browser reset result per required build |
 | `divergence[]` | per mode, required build and stream: maxima, p99s, their step and vehicle, the window in steps, and the verdict |
 | `server` | the benchmarks at 1, 16, 64 and 256 vehicles, `label: "measurement"`; Bepu's carries `vectorPin` |
 | `browser[]` | per mode: `produced` and its `reason`; download added (raw, Brotli, gzip); startup over 10 cold starts; step cost in `node` and `chromium-worker` at 1, 16 and 64 vehicles, `meanMicros` and `p99Micros` with three decimals |
 | `parallelEvidence` | FR-027's evidence, for every candidate and fixture: `documented` (with its `citation`), `made`, and when made `threads` [1, 4] and `sameHashes`, else the `reason` it was not made; the record copies it into `evidence.parallelPhases` |
 | `vectorPin` | Bepu only: the setting from its pin file and its server-wide effect (research R8); null for every other candidate and the fixtures; the record copies it into `evidence.bepuVectorPin` |
+| `fixtureInputs[]` | one per status input the run evaluated, in name order: `{input, statuses}`, `statuses` shaped as a candidate's; empty when the run was given none. `vehicles select check-fixtures` compares each with its input's `expected.json`; the decision never reads it |
 
 Reason details, per code (FR-037): `FitCheckFailed` `{criterion}`; `BuildFailed`/`BuildTimedOut`
 `{build, step, lastLines}`; `ModeNotProduced`/`BuildNotRun` `{build, reason}`; `LicenseNotAllowed`
@@ -158,7 +190,9 @@ reason, and the status is the first of NotTested, NotBuilt, LicenseBlocked, Fail
 order, else Qualified. A server-side condition (fit check, license, US1 checks, coverage, reproducibility,
 server reset, lock, step faults) holds in every mode; a build, agreement or browser-reset condition holds
 only in its mode. A required build that did not run is `NotRun` and makes the mode NotBuilt
-(`BuildNotRun`).
+(`BuildNotRun`), except when the agreement phase was skipped because an earlier status already decided
+every mode: then each result is `NotRun` with the reason `skipped: <status> decides every mode` and
+adds no reason, so a LicenseBlocked or Failed candidate keeps its status (US2 scenario 10).
 
 ## Measurements
 
@@ -190,7 +224,9 @@ true when it could not be evaluated without linking a component (c) rejected, an
 | (e) | each build within 15 minutes, and `flat-accel-30hz` run to completion on the server build and the `interp-prebuilt` browser build |
 
 Rapier is a full candidate only when all six pass. Otherwise it is NotTested (`FitCheckFailed`) in every
-mode, with every failed criterion listed and the first one in the order as the status's criterion. The
+mode, with every failed criterion listed and the first one in the order as the status's criterion.
+Criterion (c)'s scan of both targets is Rapier's `license` entry, so each component it blocks also adds a
+`LicenseNotAllowed` reason, and the decision record lists it in `amendmentCandidates` (FR-031). The
 committed fit-check fixtures in `simcore/vehicles/fixtures/fitcheck/` (one failing per criterion, one all
 passing) drive the orchestration in tests (US6 scenarios 2 and 3); with all passing, the orchestrator's
 plan schedules Rapier for every phase Bepu and Jolt get, and its report entry has their shape.
@@ -211,6 +247,12 @@ report with every divergence result is larger than a measurement report. It chec
   measurement has a reason (US4 scenario 5);
 - every reason's details present for its code;
 - the fit check present for Rapier with six criteria;
+- exactly one `checks[]` entry per US1 scenario 1 to 12 for every candidate and fixture, each with a
+  verdict, and a `reason` when it is `NotRun` (`candidates[i].checks: missing US1.n`);
+- `streams` on every required build's result;
+- `fingerprint` present, consistent with the top-level fingerprints and each candidate's identity, its
+  streams in path order;
+- `fixtureInputs[]` in name order, each with one status per mode;
 - no absolute path and no clock time in any string.
 
 ## Tests
@@ -218,4 +260,7 @@ report with every divergence result is larger than a measurement report. It chec
 In `tests/MmoEngine.SimCore.Vehicles.Tests/Selection/`: a valid fixture report passing; one Theory row per
 rule failing on a fixture with that defect; `StatusTable` over a fixture input for every row of FR-037
 and for combined rows (US2 scenario 11); the orchestration on fixture inputs for every fault and input
-fault (US1 scenario 13, US2 scenarios 9 to 11, US6 scenarios 2 and 3), each exiting 0.
+fault (US1 scenario 13, US2 scenarios 9 to 11, US6 scenarios 2 and 3), each exiting 0. On the committed
+report, `CommittedReportFixtureTests` checks that the status inputs went through the real harness and ended
+as their `expected.json` states (US2 Independent Test). It also checks that every built candidate has one
+verdict per check and the stream counts SC-001 names (US1 Independent Test).

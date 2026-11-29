@@ -316,10 +316,12 @@ src/MmoEngine.SimCore.Analyzers/               # + the per-assembly exemption (b
 src/MmoEngine.SimCore.Vehicles.Fixture/        # FixtureEngine, FaultTable model (analyzed, no exemption)
 src/MmoEngine.SimCore.Vehicles.Bepu/           # BepuEngine, callbacks, no-op refinement scheduler (analyzed, MMO1001),
 │                                              #   BepuEvidenceEngineFactory (FR-027's threaded evidence run only)
-src/MmoEngine.SimCore.Vehicles.Jolt/           # JoltEngine, JoltNativeCalls, JoltJsCalls, JoltNative, JoltJs (MMO1008 interop)
+src/MmoEngine.SimCore.Vehicles.Jolt/           # IVehicleEngineCalls (its own), JoltEngine, JoltNativeCalls, JoltJsCalls,
+│                                              #   JoltNative, JoltJs (MMO1008 interop)
 │   └── native/                                # CMakeLists.txt, build.sh, src/*.cpp (shim, ExactTriangleGridShape, arena),
 │                                              #   include/Jolt/Core/PlatformBlue.h, exports.map, glue/jolt-glue.mjs, tests/
-src/MmoEngine.SimCore.Vehicles.Rapier/         # RapierEngine and bindings over the shared ABI (analyzed, MMO1008 interop)
+src/MmoEngine.SimCore.Vehicles.Rapier/         # IVehicleEngineCalls (its own), RapierEngine and bindings over the shared ABI
+│                                              #   (analyzed, MMO1008 interop)
 │   └── native/                                # Cargo.toml, Cargo.lock, rust-toolchain.toml, src/lib.rs (empty): manifest only
 src/MmoEngine.SimCore.Vehicles.Fixture.Wasm/   # browser hosts (not analyzed, as 015's host): VehicleExports, Program.cs
 src/MmoEngine.SimCore.Vehicles.Bepu.Wasm/
@@ -330,7 +332,7 @@ src/MmoEngine.SimCore.Vehicles.Server/         # server-only: EngineCatalog, Vec
 │                                              #   Checks/ (oracles, US1.1-11), DivergenceMeasurement, Coverage
 src/MmoEngine.SimCore.Vehicles.Selection/      # Config/ (SelectionConfig, validator, WindowCheck), License/, FitCheck/,
 │                                              #   Locks/ (BepuLockSites via Mono.Cecil), Orchestration/ (SelectionRun,
-│                                              #   StatusTable), Report/ (model, validator), Decision/ (rule, record,
+│                                              #   StatusTable), Report/ (model, validator, InputFingerprint), Decision/ (rule, record,
 │                                              #   staleness, gate plan)
 src/MmoEngine.SimCore.Cli/Commands/            # + VehiclesCommand and sub-commands; --engine on streams and agreement
 src/MmoEngine.SimCore.Cli/Agreement/           # BuildNames.VehicleRequired; manifest v2 + modes; windows compare
@@ -343,6 +345,7 @@ tests/MmoEngine.SimCore.Vehicles.Wasm.Tests/   # the hosts' exports called as pl
 tests/MmoEngine.SimCore.Vehicles.Native.Tests/ # outside MmoEngine.sln; real Jolt, lock-counter self-test (vehicle-engines job)
 tests/MmoEngine.SimCore.Analyzers.Tests/       # + AdapterBackstopTests, exemption Theories
 tests/workflows/test_simcore_workflow.py       # + the vehicle jobs; fixtures/simcore-015-jobs.json
+tests/workflows/test_jolt_build.py             # build.sh's recorded failure and timeout outcomes (stub tools)
 benchmarks/MmoEngine.SimCore.Vehicles.Benchmarks/  # world steps at 1, 16, 64, 256 vehicles per engine
 tools/agreement/                               # runtime.mjs, server.mjs, node/agreement.test.mjs, specs/worker.spec.mjs
 │                                              #   (additive changes), lib/measure-vehicles.mjs (new)
@@ -361,7 +364,8 @@ simcore/vehicles/
 ├── engines/{bepu,jolt,rapier,fixture}.json    # pin files (engine identity)
 ├── streams/{fixture,bepu,jolt}/*.mmrs, REGENERATIONS.md
 ├── license/                                   # boundary.json, overrides.json, emscripten-3.1.56.json
-├── fixtures/                                  # fault-table.json, decision/, fitcheck/, license/, statuses/,
+├── fixtures/                                  # fault-table.json, decision/, fitcheck/, license/, statuses/ (one
+│                                              #   folder per FR-037 row input with its expected.json),
 │                                              #   divergence/ (record pairs with known offsets, US5)
 └── selection/                                 # report.json, decision.json (slice 2)
 .github/workflows/simcore.yml                  # + six vehicle jobs, workflow_dispatch (slice 2)
@@ -485,6 +489,12 @@ the workflow test.
   would fail Bepu by construction. The spec's FR-034 managed bullet and its "Adapters under the
   analyzer" assumption take the reworded text in slice 1 (tasks.md T137), with the instrumentation's
   self-test named and Mono.Cecil 0.11.6 (MIT, tooling only) listed under Licensing.
+- **FR-037, `BuildNotRun`**: "a required build of it did not run" means a build the run tried and could
+  not run. A required build that the agreement phase never started, because an earlier status already
+  decided every mode, is `NotRun` with the reason `skipped: <status> decides every mode` and adds no
+  reason (contracts/selection-report.md, Statuses). Otherwise every LicenseBlocked or Failed candidate
+  whose agreement phase is skipped would become NotBuilt, against US2 scenario 10. FR-037 gains that
+  sentence in slice 1 (tasks.md T137), tested by `StatusTableTests.ASkippedAgreementPhaseAddsNoReason`.
 
 **Follow-ups for the patch notes** (the spec's four, plus what the research found; none blocks a
 merge). Each is stated once (Principle XIII): slice 1's entry carries 1, 5, 6 and 7, which are known
@@ -682,3 +692,87 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   windowed runs are perturbed, at step 16, the first step after the restart at step 15. That is what an
   accumulator kept outside the canonical state shows from outside: full runs match and a restarted run
   differs.
+- **Pre-implementation analysis**: Rapier's criterion (c) scan is its report `license` entry for both
+  targets. The fit check writes it (T119 from the fixture input, T175 from `CargoCollector`), so
+  `StatusTable` adds a `LicenseNotAllowed` reason for each blocked component beside `FitCheckFailed`. The
+  status stays NotTested, and `amendmentCandidates`, read from every `LicenseNotAllowed` reason whatever
+  the status, lists foldhash with `neededBy` `rapier`. Without this, the contract's rule that a phase is
+  skipped once an earlier status decides every mode would skip Rapier's license phase, and FR-031's
+  amendment candidate would be lost. The license phase does not scan Rapier a second time. New:
+  `FitCheckOrchestrationTests.CriterionCsBlockedComponentsAreRapiersLicenseResult`, a
+  `StatusTableTests` row, and a 24th decision fixture, `nottested-license-blocked`.
+- **Pre-implementation analysis**: the report half of the US1 Independent Test and SC-001's stream counts
+  now have a validator rule and a committed-report proof. `checks[]` holds exactly one entry per US1
+  scenario 1 to 12. A check that did not run is `NotRun` with its reason. The contract used to say "one
+  per scenario that ran", and a validator cannot find a missing entry under that rule. Each required
+  build's result gains `streams: {named, generated}`, because the report held no stream count and SC-001
+  could not be asserted on it. `SelectionReportValidatorTests` gains the rows.
+  `CommittedReportFixtureTests.EveryBuiltCandidateHasOneVerdictPerCheckAndItsStreamCounts` asserts 12
+  verdicts, coverage, the lock evidence, and 14 named plus 50 generated streams per required build.
+  Those are the catalog's exact counts, which meet SC-001's "at least 12".
+- **Pre-implementation analysis**: `build.sh`'s recorded failure and timeout outcomes have their own
+  test, `tests/workflows/test_jolt_build.py`. It is T149a, next to T149 in Phase 12, because T151 makes it
+  pass. It puts stub `git`, `cmake`, `emcmake` and `emcc` on `PATH` and lowers the bound through
+  `MMO_NATIVE_BUILD_TIMEOUT`, as `test_publish_host.py` does with `MMO_PUBLISH_TIMEOUT`. The failing case
+  asserts exactly the last 50 of 120 lines.
+- **Pre-implementation analysis**: the US2 Independent Test's denial scenarios 10 and 11 run through the
+  real harness in the `vehicle-selection` job, which is the review's second option. After the fixture
+  pair, `vehicles select run` takes the fixture engine through each committed status-row input with the
+  production runners. The results go into a new report member, `fixtureInputs[]`, which the decision
+  never reads, and `check-fixtures` holds each input to its `expected.json`.
+  `CommittedReportFixtureTests.EveryStatusInputEndedAsExpectedThroughTheRealHarness` proves it on the
+  committed report. The review's first option was a test that runs `select run` as a child process with
+  the production runners. It was not taken: the `.NET` job has no published hosts or Chromium, and each
+  run would also take Bepu and Jolt through their phases. To bound the job's time, an input's agreement
+  phase runs `flat-accel-30hz` only, since the fixture pair already runs every stream, and most inputs are
+  decided before that phase. The run skips the `FitCheckFailed` input, because the fit check is Rapier's
+  phase, and the `TakesLock` input, because no analyzed fixture can take a lock. The committed report
+  shows both rows through Rapier's real fit check and every candidate's lock test. The machinery lands in
+  slice 1 (T094, T095, `SelectionRunInputTests.StatusInputsLandInFixtureInputsAndNeverInTheDecision`),
+  and the real-harness halves of US2 scenarios 10 and 11 join slice 1's planned section (T137). The
+  quickstart's local selection run now says that `check-fixtures` exits 1 when only the prebuilt mode
+  was published. That was already true of the fixture pair.
+- **Pre-implementation analysis**: the report carries a `fingerprint` member, which
+  `InputFingerprint.Compute` computes over the repository when the run starts. The record copies it. So
+  `vehicles decide` reads only the report, and the committed fixture records do not go stale when a
+  stream is re-recorded. `InputFingerprint` moves from T101 to T094 (`Report/`), because T095's run needs
+  it in Phase 4. The staleness check recomputes the fingerprint with the same code. The top-level
+  `selectionConfigFingerprint`, `vehicleConfigFingerprint` and `vehicleRulesRevision` stay, and the
+  validator requires `fingerprint` to agree with them and with each candidate's identity. New tests:
+  `SelectionRunInputTests.TheReportCarriesTheRepositorysInputFingerprint`,
+  `DecisionRuleTests.TheRecordsFingerprintIsTheReports` and a validator row.
+- **Pre-implementation analysis**: `--fault <code>` (fixture only, any fault-table code) is on `streams
+  record`, `streams verify`, `vehicles checks` and `vehicles lockcount`. `agreement prepare --fault`
+  stays limited to the two identity-preserving browser faults. The fixture's fingerprint leaves the pin
+  file's `fault` member out of the canonical JSON, then appends the fault in effect unless it is `none` or
+  identity-preserving. So a model fault gives the same new identity whether it comes from the pin file or
+  from `--fault`, and `fixture-perturbed` keeps `fixture`'s identity and streams. Because a model fault
+  changes the identity, a faulted `vehicles checks` reads streams recorded with the same `--fault` into a
+  temporary directory (T068). The status inputs run their model faults the same way. New:
+  `EngineIdentityFingerprintTests.AModelFaultChangesTheFixtureFingerprintAndAnIdentityPreservingOneDoesNot`
+  and `VehiclesChecksCommandTests.FaultOnAnotherEngineOrAnUnknownCodeExitsTwo`.
+- **Pre-implementation analysis**: each native adapter declares its own `IVehicleEngineCalls` in its own
+  namespace: T118 for Rapier, and T150 adds Jolt's. Its members are `AbiVersion`, `Identity`, `Load`,
+  `Begin` and `Step`, over byte spans. There is no shared interface, so `RapierIsolationTests` and
+  fit-check criterion (d) hold. It is public, not internal as the review proposed, because
+  `JoltEngineFactory`'s public constructor takes it and two hosts outside the adapter (`EngineCatalog`
+  and the Jolt browser host) build the factory. An internal interface would need `InternalsVisibleTo` for
+  both hosts and two test projects. Moving it into the core was not taken either: it is a detail of the
+  native bindings, and the core references no adapter.
+- **Pre-implementation analysis**: `build.sh` writes all four browser files into `<out>/jolt/browser/`.
+  Emscripten's `-o jolt-engine.mjs` gives the module and its loader, the glue is copied, and
+  `jolt-engine.sha256` holds the module's 64 hex digits. `JoltNativeTests.BrowserModuleShipsItsFourFilesAndTheirHash`
+  checks them. The runner gets the hash through a new manifest member, `host.engineSha256`, and a new
+  `bootRuntime` option, `engineSha256`. The review proposed reading `engine/jolt-engine.sha256` by name,
+  which was not taken: that would write an engine's file name into the shared runner (FR-003's engine
+  neutrality). The hash comes from the build, not from a pin-file member as research R14 first said,
+  because the module is a build output. New: `'bootRuntime passes the host engineSha256 to instantiate'`.
+- **Pre-implementation analysis**: the status inputs exposed a contradiction in the selection-report
+  contract. A phase is skipped once an earlier status decides every mode, but a required build that did
+  not run made the mode NotBuilt. Read together, a LicenseBlocked or Failed candidate whose agreement
+  phase was skipped would end NotBuilt, against US2 scenario 10. The contract now says a build that a
+  skipped phase never started is `NotRun` with the skip as its reason and adds no `BuildNotRun`. This is
+  listed under "Deviations from the spec's text" for FR-037 and tested by
+  `StatusTableTests.ASkippedAgreementPhaseAddsNoReason`. Running every phase for every status was the
+  alternative. It was not taken, because each LicenseBlocked or Failed status input would then also run
+  eight browser builds.

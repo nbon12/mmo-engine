@@ -170,9 +170,12 @@ dotnet run --project src/MmoEngine.SimCore.Cli -c Release -- vehicles select che
 dotnet run --project src/MmoEngine.SimCore.Cli -c Release -- vehicles decide --report "$OUT/report.json" --out "$OUT/decision.json"
 ```
 
-Expected: `select run` prints one status line per candidate and mode and exits 0; Rapier is NotTested
-(`FitCheckFailed`) in every mode; `validate-report` and `check-fixtures` exit 0; `decide` prints one
-outcome per mode and exits 0. These numbers are measurements on this machine only, and the record's
+Expected: `select run` prints one status line per candidate and mode, then one per status input and
+mode, and exits 0. Rapier is NotTested in every mode, with `FitCheckFailed` (criterion c) and
+`LicenseNotAllowed` naming foldhash. `validate-report` exits 0. `check-fixtures` exits 0 only on a run
+that produced every mode, as in CI. Here it exits 1, naming the fixtures and status inputs that are
+NotBuilt (`ModeNotProduced`) in the two modes this run did not publish. `decide` prints one outcome per
+mode and exits 0. These numbers are measurements on this machine only, and the record's
 `provenance.runnerClass` says `local-dev`.
 
 ## Decide from the committed report

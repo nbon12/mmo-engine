@@ -8,7 +8,7 @@ record, `simcore/vehicles/selection/decision.json`, is gate 9's decision for "Ve
 
 ## The rule, per mode
 
-Inputs, for mode m: each real candidate's status in m (the fixtures never take part), its deciding cost
+Inputs, for mode m: each real candidate's status in m (the fixtures and `fixtureInputs` never take part), its deciding cost
 c = `browser[m].stepCost[chromium-worker, vehicles 1].meanMicros`, its added Brotli bytes
 d = `browser[m].download.brotliBytes`, and, for Bepu, its divergence verdicts in m. Values are
 `System.Decimal`; band = `decision.tieBand` from the selection configuration. x **ties** with L when
@@ -102,13 +102,13 @@ The values are placeholders that show the shape. Rules:
 | `candidates[]` | every real candidate, every mode, every reason |
 | `decidingNumbers[]` | per mode, every candidate that had a cost, Brotli bytes or divergence maxima |
 | `provenance` | from the report |
-| `fingerprint` | the inputs below, as they were in the repository the report was made from |
+| `fingerprint` | the report's `fingerprint`, copied member for member ([selection-report.md](selection-report.md#fields)): the inputs below, as the selection run computed them from the repository when it started. `decide` never recomputes it or reads the repository, so the same report gives the same record |
 | `evidence.winnerLoadsExactlyOnServer` | from each winner's US1 scenario 10 check in the report; empty when every mode is None; Phase 2's merge and split callbacks need it |
 | `evidence.parallelPhases` | per candidate, its report `parallelEvidence` (FR-027); a run not made carries its reason |
 | `evidence.bepuVectorPin` | Bepu's report `vectorPin`: the pin and its server-wide effect (research R8) |
 | `provisional` | null, or for any NonExact mode `{ "flag": true, "condition": "vehicle correction distances under the 014 network profiles (harness/profiles/*.json) are not measured against stated bounds", "givesUp": "bit-exact agreement for every world that contains vehicles, including after vehicle–character interaction lands" }` |
 | `gate9` | `vehicleExitCriterionMet` is true only when every mode's outcome is BitExact, whatever each mode's winner, because gate 9's build mode is open. The statement names the modes whose outcome is BitExact, each with its winner, in the report's mode order; when the criterion is not met and some mode is BitExact, it adds that the criterion would be met once gate 9 picks one of those modes. A NonExact mode never meets it by itself, and the statement says so (FR-027); when every mode is None, the statement says gate 9's vehicle exit criterion is not met (US3 scenario 5) |
-| `amendmentCandidates[]` | every `LicenseNotAllowed` component of any candidate, by component |
+| `amendmentCandidates[]` | every `LicenseNotAllowed` component of any candidate, by component, whatever the candidate's status: a NotTested Rapier's come from criterion (c)'s scan, which is its `license` entry |
 
 ## Exit codes and output
 
@@ -121,7 +121,8 @@ report's fixture pair instead of the real candidates, which the selection's fixt
 ## Staleness check
 
 `simcore vehicles decision check-stale [--record simcore/vehicles/selection/decision.json]` recomputes
-the fingerprint from the repository and compares it with the record's:
+the fingerprint from the repository with `InputFingerprint.Compute`, the computation the selection run
+made for the report, and compares it with the record's:
 
 | Input | Recomputed from |
 | --- | --- |
@@ -149,7 +150,7 @@ record yields each mode's own winner in its leg (FR-029).
 
 `simcore/vehicles/fixtures/decision/`, each `<case>.report.json` with its `<case>.expected.json`
 record. `DecisionRuleTests.EachFixtureReportGivesItsExpectedRecord` decides each and compares bytes
-(US3 scenarios 1 to 6, 10 and 11). The folder holds exactly the 23 cases below and no other
+(US3 scenarios 1 to 6, 10 and 11). The folder holds exactly the 24 cases below and no other
 `<case>.report.json`, which `DecisionRuleTests.TheFixtureFolderHoldsExactlyTheNamedCases` checks:
 
 | Case | Covers |
@@ -162,6 +163,7 @@ record. `DecisionRuleTests.EachFixtureReportGivesItsExpectedRecord` decides each
 | `nonexact-bepu` | US3.4, with the provisional flag |
 | `none-bepu-beyond-bound`, `none-bepu-failed`, `none-every-mode` | US3.5 |
 | `none-bepu-notbuilt`, `none-bepu-licenseblocked` | US3.5's "any status but Diverged": no qualifier, Bepu NotBuilt (one required build `BuildNotRun`) or LicenseBlocked (`LicenseNotAllowed`), with `RecordDiverged` reasons and every divergence result `WithinBounds`; the outcome is still None. `none-bepu-licenseblocked`'s `amendmentCandidates` lists that component with `neededBy` `bepu` |
+| `nottested-license-blocked` | FR-031's amendment candidate for a candidate that is not LicenseBlocked: Rapier NotTested in every mode with `FitCheckFailed` `{criterion: "c"}` and `LicenseNotAllowed` `{foldhash, 0.2.0, Zlib}`, Jolt Qualified; Jolt wins BitExact, and `amendmentCandidates` lists foldhash with `neededBy` `rapier` |
 | `mixed-mode` | US3.6: no qualifier; Bepu within bounds in `aot` only (NonExact in `aot`, None in the interpreted modes: the outcomes differ) |
 | `mixed-winners` | US3.6 with different winners and one outcome: Bepu BitExact in `interp-prebuilt` and `interp-relinked`, Jolt BitExact in `aot`; `conditional` true with its `conditionalOn`, `gate9.vehicleExitCriterionMet` true, and the statement names each mode with its winner |
 | `partial-bitexact` | the `gate9` rule: Jolt BitExact in `interp-prebuilt` and `interp-relinked`, None in `aot` (no qualifier, Bepu beyond a bound); `conditional` true, `vehicleExitCriterionMet` false, and the statement names the two BitExact modes with their winner |
@@ -172,6 +174,9 @@ The `simcore/vehicles/fixtures/decision/evidence/` cases (`evidence-made`, `evid
 `winner-server-reset`, `bepu-vector-pin`) pin the `evidence` block:
 `DecisionRecordEvidenceTests.EvidenceBlockComesFromTheReport` decides each and requires every
 `evidence` member to equal the report's values it is copied from (FR-027).
+
+`DecisionRuleTests.TheRecordsFingerprintIsTheReports` decides a copy of each fixture report whose
+`fingerprint` names values no repository has, and requires the record's `fingerprint` to equal the copy's.
 
 `DecisionRuleTests.TheCommittedRecordComesFromTheCommittedReport` decides
 `simcore/vehicles/selection/report.json` and compares with `decision.json` byte for byte, and

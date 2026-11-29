@@ -651,7 +651,10 @@ might drop foldhash, and a bump is a new identity anyway.
   *Revised in the pre-implementation analysis (plan.md, Decisions made during implementation):* the
   choice moves to the hosts, which pass the binding into the adapter's factory (the server's
   `EngineCatalog` the native one, the browser host the `[JSImport]` one), so the adapter makes no
-  platform query and MMO1008's exemption stays at FR-004's interop members.
+  platform query and MMO1008's exemption stays at FR-004's interop members. Because the factory's
+  public constructor takes the binding from two hosts outside the adapter, each adapter's engine-call
+  interface, `IVehicleEngineCalls`, is public in the adapter's own namespace, one per adapter and never
+  shared, so no adapter references another (fit-check criterion (d)).
 - **Server**: `[LibraryImport]` with blittable pointers from `fixed` spans, and
   `NativeLibrary.SetDllImportResolver` resolving the engine library from the directory the engine
   registry is given.
@@ -684,8 +687,11 @@ per step).
   follow-up module is a raw-export `wasm32-unknown-unknown` cdylib with zero imports and its own glue.
 - **Loading**: the runner boots .NET, imports `engine/<engine>-glue.mjs`, which instantiates the module
   and returns its functions, and calls `runtime.setModuleImports('mmo-vehicle-engine', imports)` before
-  any export can reach the adapter. Engine files are checked against their SHA-256 in the engine
-  identity before instantiation, because the runtime does not integrity-check them.
+  any export can reach the adapter. Engine files are checked against their SHA-256 before
+  instantiation, because the runtime does not integrity-check them. *Revised in the pre-implementation
+  analysis:* the hash is the one `build.sh` writes beside the module, `jolt-engine.sha256`, not a pin
+  file member, because the module is a build output. The runner reads the file the manifest's
+  `host.engineSha256` names and passes the hash to the glue's `instantiate`.
 - **Crossing**: one `[JSImport]` per engine call, with two `[JSMarshalAs<JSType.MemoryView>]
   Span<byte>` parameters (input and output). The glue copies the input with `inView.copyTo(inArea)` and
   the output with `outView.set(outArea.subarray(0, n), 0)` into fixed areas of the engine's memory,
@@ -746,8 +752,8 @@ writable input buffer; a MemoryView is valid only during the call, so the glue c
     `chromium-worker-aot`.
   - `worker.spec.mjs` derives the Worker build name from `AGREEMENT_MODE` (unset is `interp-prebuilt`,
     so 015's runs are unchanged).
-  - `runtime.mjs`'s `bootRuntime` gains optional `assembly`, `exportsPath` and `engineGlue` parameters
-    whose defaults are 015's values.
+  - `runtime.mjs`'s `bootRuntime` gains optional `assembly`, `exportsPath`, `engineGlue` and
+    `engineSha256` parameters whose defaults are 015's values (no glue, no hash).
   - `server.mjs` gains a `GET /engine/*` route served from `<app>/engine/`; 015's host has no such
     folder and answers 404 there.
   - `agreement compare` prints, for a 015 work directory (manifest version 1), exactly 015's seven
@@ -1062,7 +1068,9 @@ its checksum and re-records every vehicle stream, with a reason.
 - **The committed fault table** `simcore/vehicles/fixtures/fault-table.json` lists one fault per check
   of US1 scenarios 1 to 11 and one per FR-037 status row a vehicle model can cause, each with its target
   check, status, reason code and expected measured value. Model faults are selected by the fixture's
-  configuration (`fault`), and enter the fixture's identity unless marked `identityPreserving`;
+  configuration (`fault`), or by `--fault` on `streams record`, `streams verify`, `vehicles checks` and
+  `vehicles lockcount`. They enter the fixture's identity unless marked `identityPreserving`, so a faulted
+  run reads streams recorded with the same fault;
   **input faults** are committed inputs (a stream with a stale expected hash, a stream from another
   identity, a license inventory, a fit-check result, a build log) for the status rows no deterministic
   model under the analyzer can cause. The faults ([data-model.md](data-model.md#fixture-engine-and-fault-table)):
@@ -1081,7 +1089,11 @@ its checksum and re-records every vehicle stream, with a reason.
 - **In CI**, the selection run includes the fixture pair `fixture` (no fault) and `fixture-perturbed`
   through the real harness (builds, runners, compare), and checks that they end Qualified and Diverged
   (`RecordDiverged` at step 15, `vehicles[0].position.x`) and that the fixture-only decision picks
-  `fixture` with BitExact (US2 scenario 9).
+  `fixture` with BitExact (US2 scenario 9). *Added in the pre-implementation analysis:* the same run then
+  takes the fixture engine through each committed status-row input with the same runners, on
+  `flat-accel-30hz` only, into the report's `fixtureInputs[]`, and `check-fixtures` holds each input to its
+  `expected.json`. Those are the US2 Independent Test's denial scenarios 10 and 11 through the real
+  harness ([contracts/selection-report.md](contracts/selection-report.md#how-the-report-is-produced)).
 
 **Rationale**: FR-035 needs known outcomes for the checks, the statuses, the divergence measurement and
 the orchestration, independent of which real engine passes. A sc8 ("the server build missed a committed
@@ -1174,6 +1186,8 @@ the 10% tie band absorbs noise only partly, and the record shows the numbers.
 - **Fingerprint inputs** (FR-028): each engine's identity fingerprint, `SimCoreVersion.VehicleRulesRevision`,
   the vehicle configuration (XxHash64 of its canonical config block), the selection configuration
   (XxHash64 of its canonical JSON), and each committed vehicle stream (its XxHash64 trailer, by path).
+  The selection run computes them from the repository when it starts and writes them into the report
+  (`InputFingerprint.Compute`), and the record copies the report's, so `decide` reads only the report.
   The staleness check recomputes them and names each one that changed; it prints the provisional flag
   when set.
 

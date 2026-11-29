@@ -20,15 +20,26 @@ from `--native-dir`, default `$MMO_VEHICLE_NATIVE_DIR`. A Bepu command checks th
 while its fit check fails (research R12): a command that would step it exits 2 with
 `rapier: not built; its fit check failed criterion (c), see the selection report`.
 
+**Faults.** `streams record`, `streams verify`, `vehicles checks` and `vehicles lockcount` take
+`--fault <code>` with `--engine fixture` only. The code is any code of
+`simcore/vehicles/fixtures/fault-table.json`, and it replaces `fixture.json`'s `fault`. A model fault enters
+the fixture's identity ([engine-adapter.md](engine-adapter.md#engine-identity)). So a faulted run reads
+streams recorded with the same `--fault`: for example, `streams record --engine fixture --fault weak-brake
+--all --reason "<why>" --out <tmp>`, then `vehicles checks --engine fixture --fault weak-brake --streams
+<tmp>`. An identity-preserving fault keeps the fixture's identity and is inert on the server.
+`agreement prepare --fault` takes only the identity-preserving browser faults, which it writes as
+`injectedFault`. `--fault` with another engine, or with a code the table does not hold, is a usage error
+(exit 2).
+
 ## Changed 015 commands
 
 | Command | Change |
 | --- | --- |
 | `config check <file>` | also validates the optional `vehicles` section ([vehicle-config.md](vehicle-config.md)) |
 | `golden write [--dir simcore/golden]` | also writes the version 2 stream cases; 015's `unsupported-version` now writes version 3 ([vehicle-formats.md](vehicle-formats.md#golden-fixtures)) |
-| `streams record --engine <engine> (--scenario <name> \| --all) --reason "<why>" [--out simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--config simcore/vehicles/config/default.json]` | records the engine's vehicle streams (FR-017) from `VehicleScenarioCatalog`, with the engine's identity and `VehicleRulesRevision` in each header; appends to `<out>/REGENERATIONS.md`; without `--engine`, exactly 015's behavior |
-| `streams verify --engine <engine> [--dir simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content]` | runs the engine's committed streams and checks both expected hashes per step; NotComparable for another identity or vehicle rules revision (exit 2); without `--engine`, 015's |
-| `agreement prepare --engine <engine> --work <dir> [--modes interp-prebuilt,interp-relinked,aot] [--seeds 1-50] [--streams simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--config simcore/vehicles/config/default.json] [--selection-config simcore/vehicles/selection.json] [--fault <code>]` | writes a [vehicle work directory](#vehicle-work-directory) with manifest version 2 and its `modes` (default all three; a mode not in the list, a repeated mode or one out of order is a usage error, exit 2): the committed streams, generated streams `vseed-<nnn>`, server records (layout 2), server windows, batch inputs, refusals; `--fault` (fixture only, an identity-preserving browser fault) writes `injectedFault`; without `--engine`, 015's |
+| `streams record --engine <engine> (--scenario <name> \| --all) --reason "<why>" [--out simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--config simcore/vehicles/config/default.json] [--fault <code>]` | records the engine's vehicle streams (FR-017) from `VehicleScenarioCatalog`, with the engine's identity and `VehicleRulesRevision` in each header; appends to `<out>/REGENERATIONS.md`; without `--engine`, exactly 015's behavior |
+| `streams verify --engine <engine> [--dir simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--fault <code>]` | runs the engine's committed streams and checks both expected hashes per step; NotComparable for another identity or vehicle rules revision (exit 2); without `--engine`, 015's |
+| `agreement prepare --engine <engine> --work <dir> [--modes interp-prebuilt,interp-relinked,aot] [--seeds 1-50] [--streams simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--config simcore/vehicles/config/default.json] [--selection-config simcore/vehicles/selection.json] [--fault <code>]` | writes a [vehicle work directory](#vehicle-work-directory) with manifest version 2 and its `modes` (default all three; a mode not in the list, a repeated mode or one out of order is a usage error, exit 2): the committed streams, generated streams `vseed-<nnn>`, server records (layout 2), server windows, batch inputs, refusals; `--fault` (fixture only, an identity-preserving browser fault, as Faults above says) writes `injectedFault`; without `--engine`, 015's |
 | `agreement compare --work <dir> [--require <builds>] [--summary <file>] [--compare full\|v1-part]` | reads manifest version 1 or 2; `--compare v1-part` (version 2 only) compares only the version 1 part bytes and `v1PartHash` per step (the NonExact gate, FR-029); for version 2 it also compares each build's `.windows` file with the server's records (US2 scenario 4) |
 
 `streams record` with `--engine` prints 015's line shapes. `turning-circle`, `brake-to-stop` and
@@ -93,7 +104,7 @@ plus:
 | `modes` | the build modes whose required builds `compare` reports, from `agreement prepare --modes`: a non-empty subset of `interp-prebuilt`, `interp-relinked`, `aot`, in that order |
 | `vehicleRulesRevision` | `SimCoreVersion.VehicleRulesRevision`; compare refuses a mismatch as NotComparable |
 | `engine` | `{ "engine": "jolt", "release": "v5.7.0", "fingerprint": "…" }`; a build that reports another identity through `EngineIdentity()` writes `<stream>.error.txt` |
-| `host` | `{ "assembly": "MmoEngine.SimCore.Vehicles.Jolt.Wasm.dll", "exportsPath": "MmoEngine.SimCore.Vehicles.Jolt.Wasm.VehicleExports", "engineGlue": "engine/jolt-glue.mjs" }` (null glue for managed engines) |
+| `host` | `{ "assembly": "MmoEngine.SimCore.Vehicles.Jolt.Wasm.dll", "exportsPath": "MmoEngine.SimCore.Vehicles.Jolt.Wasm.VehicleExports", "engineGlue": "engine/jolt-glue.mjs", "engineSha256": "engine/jolt-engine.sha256" }` (null glue and null `engineSha256` for managed engines); the runners pass both to `bootRuntime` ([engine-adapter.md](engine-adapter.md#runners)) |
 | `recordLayout` | 2 |
 | `windows` | `{ "seconds": 0.5 }`; each stream entry gains `windowSteps` |
 | `perturbation` | `{ "stream": "flat-accel-30hz", "step": 15, "field": "vehicles[0].position.x" }` |
@@ -110,15 +121,15 @@ rules revision <c>` and `engine <identity> in the work directory; this build is 
 | `vehicles content generate [--out simcore/vehicles/content/vehicle-world.mmcd]` | writes the vehicle test world (FR-007); output `<path>: <bytes> bytes, checksum <hash>` | 0; 2 |
 | `vehicles identity --engine <engine>` | prints `<engine> <release> <fingerprint>` from the pin file and its inputs | 0; 2 |
 | `vehicles selection-config check [<file>] [--profiles harness/profiles]` | validates the selection configuration and runs the window check | 0 valid; 1 invalid or a profile not covered; 2 |
-| `vehicles checks --engine <engine> [--streams simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--selection-config simcore/vehicles/selection.json] [--seeds 1-50] [--out <file>]` | runs US1 scenarios 1 to 11 and the coverage check on the engine's server build, each check on a fresh engine instance, with two exceptions: scenario 9 loads one instance twice, from the stream's initial state each time (so state kept across `Load` fails it); scenario 8 runs `simcore streams verify --engine <engine> --dir <its --streams> --content <its --content>` in two child processes, each in its own work directory, and passes when both exit 0 (each `match` line means every step equals the committed expected hashes, so the two runs equal each other); one `<scenario> <stream>: pass\|fail <measured> (bound <bound>)` line each, then a total | 0 every check passed; 1 any failed; 2 cannot run |
-| `vehicles lockcount --engine <engine> [--steps 1000] [--warmup 300] [--vehicles 8]` | steps the steady-state source `steady-<n>` at 30 Hz ([data-model.md](../data-model.md#steady-state-stepping-source)): `--warmup` steps, then exactly `--steps` counted steps of valid commands; reports lock calls counted by the interposer (native) or the instrumented sites (Bepu) as `<engine>: <c> lock calls over <steps> steps of steady-<n> after <warmup> warm-up steps, <r> rejections`, then one line per counted function or site; run by the selection under `LD_PRELOAD` | 0 none taken; 1 a lock taken; 2 the counter is missing, a counted step had a rejection, or it cannot run |
+| `vehicles checks --engine <engine> [--streams simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--selection-config simcore/vehicles/selection.json] [--seeds 1-50] [--out <file>] [--fault <code>]` | runs US1 scenarios 1 to 11 and the coverage check on the engine's server build, each check on a fresh engine instance, with two exceptions: scenario 9 loads one instance twice, from the stream's initial state each time (so state kept across `Load` fails it); scenario 8 runs `simcore streams verify --engine <engine> --dir <its --streams> --content <its --content>` (and its `--fault`) in two child processes, each in its own work directory, and passes when both exit 0 (each `match` line means every step equals the committed expected hashes, so the two runs equal each other); one `<scenario> <stream>: pass\|fail <measured> (bound <bound>)` line each, then a total | 0 every check passed; 1 any failed; 2 cannot run |
+| `vehicles lockcount --engine <engine> [--steps 1000] [--warmup 300] [--vehicles 8] [--fault <code>]` | steps the steady-state source `steady-<n>` at 30 Hz ([data-model.md](../data-model.md#steady-state-stepping-source)): `--warmup` steps, then exactly `--steps` counted steps of valid commands; reports lock calls counted by the interposer (native) or the instrumented sites (Bepu) as `<engine>: <c> lock calls over <steps> steps of steady-<n> after <warmup> warm-up steps, <r> rejections`, then one line per counted function or site; run by the selection under `LD_PRELOAD` | 0 none taken; 1 a lock taken; 2 the counter is missing, a counted step had a rejection, or it cannot run |
 | `vehicles divergence --work <dir> [--require <builds>] [--selection-config simcore/vehicles/selection.json] [--summary <file>]` | measures the windowed errors of every build's `.windows` against the server's (US5); writes `report/divergence.json` | 0 within bounds; 1 beyond a bound; 2 cannot run |
 | `vehicles license scan --engine <engine> --target server\|browser --inputs <dir> --out <inventory>` | runs the collectors on a build's outputs | 0; 2 |
 | `vehicles license classify --inventory <file> [--boundary simcore/vehicles/license/boundary.json]` | classifies an inventory; prints the license result | 0 Pass; 1 Blocked; 2 |
 | `vehicles fitcheck --engine rapier [--out <file>]` | evaluates FR-030's criteria (research R12) | 0 all pass; 1 a criterion failed; 2 cannot run |
-| `vehicles select run --work <dir> --engines <dir> --publish <dir> --out <report>` | the selection run ([selection-report.md](selection-report.md#how-the-report-is-produced)) | 0 every candidate has a status in every mode; 1 the report fails validation; 2 cannot run (FR-037) |
+| `vehicles select run --work <dir> --engines <dir> --publish <dir> --out <report> [--status-inputs simcore/vehicles/fixtures/statuses]` | the selection run ([selection-report.md](selection-report.md#how-the-report-is-produced)) | 0 every candidate has a status in every mode; 1 the report fails validation; 2 cannot run (FR-037) |
 | `vehicles select validate-report <file>` | validates a selection report | 0; 1; 2 |
-| `vehicles select check-fixtures <report>` | the fixture self-check: `fixture` Qualified and `fixture-perturbed` Diverged (`RecordDiverged`, step 15, `vehicles[0].position.x`) in every mode, and `decide --fixtures` giving `fixture` with BitExact | 0; 1 a fixture ended otherwise; 2 |
+| `vehicles select check-fixtures <report> [--status-inputs simcore/vehicles/fixtures/statuses]` | the fixture self-check: `fixture` Qualified and `fixture-perturbed` Diverged (`RecordDiverged`, step 15, `vehicles[0].position.x`) in every mode, `decide --fixtures` giving `fixture` with BitExact, and one `fixtureInputs[]` entry per status input of the folder that the run does not skip ([selection-report.md](selection-report.md#how-the-report-is-produced)), each equal to that input's `expected.json` (status, reason codes and details per mode) | 0; 1 a fixture or status input ended otherwise or is missing, naming it and what it ended as; 2 |
 | `vehicles decide --report <file> --out <file> [--fixtures]` | the decision ([decision-record.md](decision-record.md)) | 0 every outcome; 1 the report fails validation; 2 usage or unreadable |
 | `vehicles decision check-stale [--record simcore/vehicles/selection/decision.json]` | the staleness check (FR-028); with no `--record` and no file at the default path, `decision record: none` ([decision-record.md](decision-record.md#staleness-check)) | 0 current, or no record at the default path; 1 stale; 2 a named record missing, or an invalid record |
 | `vehicles decision gate-plan [--record simcore/vehicles/selection/decision.json]` | the vehicle agreement job's plan as one JSON line | 0; 2 |
@@ -136,8 +147,13 @@ rules revision <c>` and `engine <identity> in the work directory; this build is 
 - The browser runners are `node --test tools/agreement/node/agreement.test.mjs` and `npx playwright test
   --project chromium` in `tools/agreement`, with `AGREEMENT_APP`, `AGREEMENT_WORK`, `AGREEMENT_BUILD` and
   `AGREEMENT_MODE` set per build.
-- Output: one line per candidate and mode, `<candidate> <mode>: <status> <first reason>`, then
-  `selection: <n> candidates, report <path>`.
+- After the fixture pair, the fixture engine runs once per status input of `--status-inputs`, through the
+  same phase runners, into the report's `fixtureInputs[]`
+  ([selection-report.md](selection-report.md#how-the-report-is-produced)). Each input is a folder
+  `<input>/` holding the files it replaces and its `expected.json`.
+- Output: one line per candidate and mode, `<candidate> <mode>: <status> <first reason>`, then one line
+  per status input and mode, `input <input> <mode>: <status> <first reason>`, then
+  `selection: <n> candidates, <m> status inputs, report <path>`.
 - `MMO_RUNNER_CLASS` is required (exit 2 without it).
 
 ## Tests
@@ -146,7 +162,8 @@ In `tests/MmoEngine.SimCore.Tests/Cli/` and `tests/MmoEngine.SimCore.Vehicles.Te
 options and exit codes; `streams record --engine fixture` on a temporary copy appending to its
 `REGENERATIONS.md`; `streams verify --engine fixture` in two child processes, each in its own work
 directory (US1 scenario 8); `vehicles checks` with `state-survives-reload` failing only US1 scenario 9;
-`vehicles lockcount` counting exactly `--steps` steps of `steady-<n>` with no rejection;
+`vehicles lockcount` counting exactly `--steps` steps of `steady-<n>` with no rejection; `--fault` with a
+model fault recording and checking a faulted fixture, and refused with another engine or an unknown code;
 `agreement prepare --engine fixture` writing manifest version 2; `agreement compare` on records from
 `StreamRunner.Run(…, perturbStep: 15)` exiting 1 and naming step 15 and `vehicles[0].position.x` (US2
 Independent Test, SC-004); `agreement compare` on a 015 work directory printing exactly 015's seven
