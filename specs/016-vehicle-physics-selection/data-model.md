@@ -380,5 +380,5 @@ replacement.
 | Outcome | `BitExact`, `NonExact`, `None` |
 | License failure | `LicenseNotAllowed`, `NoLicense`, `UnparseableExpression` |
 | Build outcome | `Built`, `BuildFailed`, `BuildTimedOut` |
-| Step fault (added) | `VehicleOutOfBounds`, `EngineFault` |
+| Step fault (added) | `VehicleOutOfBounds` = 3, `EngineFault` = 4, after 015's `None` = 0, `NonFinite` = 1 and `QueryCapacityExceeded` = 2 |
 | Engine result (adapter) | `Ok`, `Faulted` (with the engine's code), `LoadRefused` |

@@ -14,6 +14,12 @@ public static class StepRecord
     /// <summary>The record's bytes besides the state: <c>step</c>, <c>stateLength</c> and <c>hash</c>.</summary>
     public const int OverheadLength = 16;
 
+    /// <summary>
+    /// The bytes a version 2 record (016) adds to its state: <c>u32 step</c>, <c>u32 stateLength</c>,
+    /// <c>u64 hash</c> and <c>u64 v1PartHash</c> (contracts/vehicle-formats.md#step-record-version-2).
+    /// </summary>
+    public const int OverheadLengthV2 = 24;
+
     private const int StateOffset = 8;
 
     /// <summary>

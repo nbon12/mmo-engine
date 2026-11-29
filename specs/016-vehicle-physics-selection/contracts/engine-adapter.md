@@ -66,7 +66,12 @@ public enum EngineResultCode : byte { Ok = 0, Faulted = 1, LoadRefused = 2 }
   printed as one word; otherwise `ArgumentException` (`ArgumentNullException` for null). `default(EngineIdentity)`,
   which a version 1 stream decodes with, has a null release.
 - **Faults.** `Step` returning `Faulted` stops the world step with `StepFault { EngineFault }`, the
-  detail as the engine's code; the core still applies its own non-finite check to the bodies read back.
+  detail as the engine's code (`StepFault.EngineDetail`; the fault's `Path` is `engine`, so
+  `StepFaultException` reads `step <n> faulted: EngineFault at engine (detail <code>)`); the core still applies
+  its own non-finite check to the bodies read back, after every call. A `Load` that is not `Ok` makes the
+  world's constructor throw `InvalidOperationException`; a `Begin` that is not `Ok` makes `Reset` throw it, the
+  world keeping its state, and a later step with vehicles faults with `EngineFault` and Begin's detail. A world
+  with no vehicle makes no `Step` call.
 - **The core's use** (data-model.md, World step order V2–V3): per substep, after the wheel model updates
   the velocities, one `Step` call for all vehicles. K = 1 is one call per world step.
 - **Ownership.** An engine instance belongs to one world; its world is its only caller (Principle II).

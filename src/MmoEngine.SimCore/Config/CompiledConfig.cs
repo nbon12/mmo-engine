@@ -251,6 +251,21 @@ public sealed class CompiledConfig
     public int MaxStepRecordLength { get; }
 
     /// <summary>
+    /// The longest canonical state version 2 (016) with <paramref name="maxVehicles"/> vehicles,
+    /// <c>StateSerializer.MaxLengthV2(maxCharacters, maxProjectiles, weaponSlots, MaxShotsPerStepMax, maxVehicles)</c>,
+    /// which sizes the state buffer of a world with vehicles (contracts/vehicle-formats.md#maximum-length).
+    /// <see cref="MaxStateLength"/> stays version 1's, because a compiled configuration holds no vehicle
+    /// configuration.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxVehicles"/> is negative.</exception>
+    public int MaxStateLengthV2(int maxVehicles) =>
+        StateSerializer.MaxLengthV2(MaxCharacters, MaxProjectiles, WeaponSlots, MaxShotsPerStepMax, maxVehicles);
+
+    /// <summary><see cref="MaxStateLengthV2"/> + 24, which sizes a fixed-capacity version 2 step record buffer.</summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxVehicles"/> is negative.</exception>
+    public int MaxStepRecordLengthV2(int maxVehicles) => checked(MaxStateLengthV2(maxVehicles) + StepRecord.OverheadLengthV2);
+
+    /// <summary>
     /// Runs <see cref="ConfigGuard.Check"/> on <paramref name="config"/> and, when it finds no error,
     /// compiles a deep copy of it.
     /// </summary>

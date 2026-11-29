@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Collections.Immutable;
 using MmoEngine.SimCore.Movement;
 using MmoEngine.SimCore.Projectiles;
+using MmoEngine.SimCore.Vehicles;
 using MmoEngine.SimCore.Weapons;
 using MmoEngine.SimCore.World;
 
@@ -73,4 +74,15 @@ public sealed class StateSnapshot
 
     /// <summary>The movement outcome events; always empty from <see cref="StateSerializer.ReadLoaded"/>.</summary>
     public IReadOnlyList<MovementOutcomeEvent> MovementOutcomes { get; }
+
+    /// <summary>
+    /// The vehicles in ascending ID (016, canonical state version 2); empty for a version 1 state.
+    /// </summary>
+    public IReadOnlyList<VehicleState> Vehicles { get; internal init; } = ImmutableArray<VehicleState>.Empty;
+
+    /// <summary>The vehicle contact events, in ascending pair (016); empty for a version 1 state and for a loaded state.</summary>
+    public IReadOnlyList<VehicleContactEvent> VehicleContacts { get; internal init; } = ImmutableArray<VehicleContactEvent>.Empty;
+
+    /// <summary>The vehicle input-rejection events, in ascending vehicle ID (016); empty for a version 1 state and for a loaded state.</summary>
+    public IReadOnlyList<VehicleInputRejectionEvent> VehicleInputRejections { get; internal init; } = ImmutableArray<VehicleInputRejectionEvent>.Empty;
 }

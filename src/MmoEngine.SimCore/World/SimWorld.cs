@@ -8,6 +8,7 @@ using MmoEngine.SimCore.Hitboxes;
 using MmoEngine.SimCore.Inputs;
 using MmoEngine.SimCore.Movement;
 using MmoEngine.SimCore.Projectiles;
+using MmoEngine.SimCore.Vehicles;
 using MmoEngine.SimCore.Weapons;
 
 namespace MmoEngine.SimCore.World;
@@ -21,11 +22,19 @@ namespace MmoEngine.SimCore.World;
 /// (FR-032, SC-005).
 /// </summary>
 /// <remarks>
+/// <para>
 /// The world has one writer, its caller, and takes no locks. Characters join and leave only through
 /// <see cref="Reset(ReadOnlySpan{byte}, ulong)"/>. Stage 1 validates the inputs, stage 2 steps movement,
 /// stage 3 steps weapons, spawning each shot's projectile at the shooter's eye, stage 4 poses the hitboxes
 /// from the post-movement characters, and stage 5 sweeps every projectile, the step's new ones included,
 /// against the collision world and those hitboxes with <see cref="ProjectileStep.Step"/>.
+/// </para>
+/// <para>
+/// A world created with a vehicle configuration and an engine (016,
+/// specs/016-vehicle-physics-selection/data-model.md, World step order) also holds vehicles: after stages 1 to 5,
+/// unchanged, it runs the vehicle stages V1 to V5 (<see cref="VehicleStep"/>), and its canonical state is
+/// version 2, version 1's bytes followed by the vehicle part. A world created without them is 015's.
+/// </para>
 /// </remarks>
 public sealed class SimWorld
 {
@@ -91,6 +100,15 @@ public sealed class SimWorld
     // Stage 6: the canonical serialisation that is hashed and reported.
     private readonly byte[] _stateBuffer;
 
+    // 016: the vehicle stages, the committed and next vehicles in ascending ID, and the engine's state.
+    private readonly VehicleStep? _vehicleStep;
+    private readonly uint[] _vehicleIds;
+    private VehicleState[] _vehicles;
+    private VehicleState[] _nextVehicles;
+    private int _vehicleCount;
+    private bool _engineBegun;
+    private int _beginDetail;
+
     /// <summary>
     /// A world over <paramref name="collision"/> with <paramref name="config"/>, every buffer allocated from
     /// the maxima: the current and next characters, weapons (<c>maxCharacters × weaponSlots</c>) and
@@ -115,6 +133,28 @@ public sealed class SimWorld
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The capacity is negative.</exception>
     internal SimWorld(CompiledConfig config, CollisionWorld collision, int candidateCapacity)
+        : this(config, collision, candidateCapacity, null, null)
+    {
+    }
+
+    /// <summary>
+    /// A world with vehicles (016, data-model.md#world-step-order-extends-015) over <paramref name="collision"/>
+    /// with <paramref name="config"/>, <paramref name="vehicleConfig"/> and <paramref name="engine"/>, the one
+    /// engine instance it steps: every buffer of the public constructor, the vehicle stages' buffers from
+    /// <c>vehicles.maxVehicles</c>, and the <c>byte[MaxStateLengthV2(maxVehicles)]</c> state buffer. It calls the
+    /// engine's <see cref="IVehicleEngine.Load"/> once, here, with every kept static triangle of the collision
+    /// world (<see cref="CollisionWorld.CopyStaticTriangles"/>) and the compiled vehicle configuration. It
+    /// starts empty: step 0, no characters, no vehicles.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">An argument is null.</exception>
+    /// <exception cref="ArgumentException">The vehicle configuration was compiled at another step rate.</exception>
+    /// <exception cref="InvalidOperationException">The engine's <c>Load</c> did not return <see cref="EngineResultCode.Ok"/>.</exception>
+    public SimWorld(CompiledConfig config, CollisionWorld collision, CompiledVehicleConfig vehicleConfig, IVehicleEngine engine)
+        : this(config, collision, WidestBoxCandidates(config, collision), vehicleConfig ?? throw new ArgumentNullException(nameof(vehicleConfig)), engine ?? throw new ArgumentNullException(nameof(engine)))
+    {
+    }
+
+    private SimWorld(CompiledConfig config, CollisionWorld collision, int candidateCapacity, CompiledVehicleConfig? vehicleConfig, IVehicleEngine? engine)
     {
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(collision);
@@ -144,8 +184,40 @@ public sealed class SimWorld
         _inputRejections = new InputRejectionEvent[maxCharacters];
         _fireBlocks = new FireBlockEvent[maxCharacters];
         _movementOutcomes = new MovementOutcomeEvent[maxCharacters];
-        _stateBuffer = new byte[config.MaxStateLength];
         _nextProjectileId = 1;
+        if (vehicleConfig is null || engine is null)
+        {
+            _stateBuffer = new byte[config.MaxStateLength];
+            _vehicleIds = [];
+            _vehicles = [];
+            _nextVehicles = [];
+            return;
+        }
+
+        if (vehicleConfig.StepRateHz != config.StepRateHz)
+        {
+            throw new ArgumentException(
+                FormattableString.Invariant($"The vehicle configuration was compiled at {vehicleConfig.StepRateHz} Hz, the world steps at {config.StepRateHz} Hz."),
+                nameof(vehicleConfig));
+        }
+
+        var maxVehicles = vehicleConfig.MaxVehicles;
+        VehicleConfig = vehicleConfig;
+        Engine = engine;
+        _stateBuffer = new byte[config.MaxStateLengthV2(maxVehicles)];
+        _vehicleStep = new VehicleStep(vehicleConfig, collision, engine, _weaponSlots);
+        _vehicleIds = new uint[maxVehicles];
+        _vehicles = new VehicleState[maxVehicles];
+        _nextVehicles = new VehicleState[maxVehicles];
+
+        var triangles = new StaticTriangle[collision.StaticTriangleCount];
+        collision.CopyStaticTriangles(triangles);
+        var load = engine.Load(triangles, vehicleConfig);
+        if (load.Code != EngineResultCode.Ok)
+        {
+            throw new InvalidOperationException(FormattableString.Invariant(
+                $"Engine {engine.Identity.Engine} {engine.Identity.Release} refused Load with {load.Code}, detail {load.EngineDetail}."));
+        }
     }
 
     /// <summary>The compiled configuration, fixed for the world's life.</summary>
@@ -153,6 +225,15 @@ public sealed class SimWorld
 
     /// <summary>The collision world, fixed for the world's life.</summary>
     public CollisionWorld Collision { get; }
+
+    /// <summary>The compiled vehicle configuration of a world with vehicles (016); null for 015's world.</summary>
+    public CompiledVehicleConfig? VehicleConfig { get; }
+
+    /// <summary>The engine a world with vehicles steps (016); null for 015's world.</summary>
+    public IVehicleEngine? Engine { get; }
+
+    /// <summary>The canonical state version the world reads and writes: 2 with vehicles (016), else 1.</summary>
+    public int StateVersion => _vehicleStep is null ? 1 : 2;
 
     /// <summary>The match salt set with the state at <see cref="Reset(ReadOnlySpan{byte}, ulong)"/>; an input to every shot's spread.</summary>
     public ulong MatchSalt { get; private set; }
@@ -168,6 +249,9 @@ public sealed class SimWorld
 
     /// <summary>The committed projectiles in ascending ID order.</summary>
     internal ReadOnlySpan<Projectile> CommittedProjectiles => _projectiles.AsSpan(0, _projectileCount);
+
+    /// <summary>The committed vehicles in ascending ID order (016); empty for 015's world.</summary>
+    internal ReadOnlySpan<VehicleState> CommittedVehicles => _vehicles.AsSpan(0, _vehicleCount);
 
     /// <summary>The candidate buffer's capacity.</summary>
     internal int CandidateCapacity => _candidates.Length;
@@ -196,10 +280,17 @@ public sealed class SimWorld
     /// <summary>
     /// Loads a canonical state with no events, and the match salt that travels beside it
     /// (contracts/state-serialization.md#loading-a-state). It runs the byte-only checks
-    /// (<see cref="StateSerializer.ReadLoaded"/>, format <c>state</c>), then the checks that need the
-    /// configuration and the collision world, and only then copies the state in.
+    /// (<see cref="StateSerializer.ReadLoaded(ReadOnlySpan{byte}, in StateErrorContext)"/>, format <c>state</c>),
+    /// then the checks that need the configuration and the collision world, and only then copies the state in.
+    /// A world with vehicles (016) reads canonical state version 2, with the vehicle part's checks of
+    /// contracts/vehicle-formats.md#canonicalisation-hashes-and-loading, and then calls the engine's
+    /// <see cref="IVehicleEngine.Begin"/> with the vehicle IDs in ascending order.
     /// </summary>
     /// <exception cref="CoreFormatException">The state is refused; the world keeps what it had.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The engine's <c>Begin</c> did not return <see cref="EngineResultCode.Ok"/>; the world keeps what it had,
+    /// and a later step with vehicles is refused with <see cref="StepFaultCode.EngineFault"/> and Begin's detail.
+    /// </exception>
     public void Reset(ReadOnlySpan<byte> canonicalState, ulong matchSalt) =>
         Reset(canonicalState, matchSalt, StateErrorContext.State);
 
@@ -211,8 +302,15 @@ public sealed class SimWorld
     /// <exception cref="CoreFormatException">The state is refused; the world keeps what it had.</exception>
     internal void Reset(ReadOnlySpan<byte> canonicalState, ulong matchSalt, in StateErrorContext context)
     {
-        var snapshot = StateSerializer.ReadLoaded(canonicalState, context);
+        var snapshot = _vehicleStep is null
+            ? StateSerializer.ReadLoaded(canonicalState, context)
+            : StateSerializer.ReadLoaded(canonicalState, context, 2);
         CheckFits(snapshot, context);
+        if (_vehicleStep is not null)
+        {
+            CheckVehicleFits(snapshot, StateSerializer.V1PartLength(canonicalState), context);
+            BeginEngine(snapshot);
+        }
 
         var characters = snapshot.Characters;
         var weapons = snapshot.Weapons;
@@ -233,8 +331,15 @@ public sealed class SimWorld
             _projectiles[j] = projectiles[j];
         }
 
+        var vehicles = snapshot.Vehicles;
+        for (var v = 0; v < vehicles.Count; v++)
+        {
+            _vehicles[v] = vehicles[v];
+        }
+
         _characterCount = characters.Count;
         _projectileCount = projectiles.Count;
+        _vehicleCount = vehicles.Count;
         _nextProjectileId = snapshot.NextProjectileId;
         _step = snapshot.Step;
         MatchSalt = matchSalt;
@@ -248,10 +353,22 @@ public sealed class SimWorld
     /// checks, serialises and hashes the next state, and stage 7 commits it. A fault (a collision query
     /// that overflows the candidate buffer in stage 2, or a non-finite float in stage 6) commits nothing
     /// and reports hash 0 with the previous step. It allocates nothing and throws nothing for any commands.
+    /// For a world with vehicles it is <see cref="Step(ReadOnlySpan{CharacterCommand}, ReadOnlySpan{VehicleCommand})"/>
+    /// with no vehicle command.
     /// </summary>
-    public StepReport Step(ReadOnlySpan<CharacterCommand> commands)
+    public StepReport Step(ReadOnlySpan<CharacterCommand> commands) => Step(commands, []);
+
+    /// <summary>
+    /// <see cref="Step(ReadOnlySpan{CharacterCommand})"/> with <paramref name="vehicleCommands"/> (016, ascending
+    /// vehicle index, at most one per vehicle) for a world with vehicles: after 015's stages 1 to 5, unchanged,
+    /// the vehicle stages V1 to V5 (<see cref="VehicleStep"/>) run, and stage 6 covers canonical state version 2.
+    /// A fault at any stage, an engine fault included, commits nothing. A world without vehicles ignores the
+    /// vehicle commands and steps exactly as 015's. The step length is always the configured rate's: no
+    /// overload takes a measured frame time (FR-009).
+    /// </summary>
+    public StepReport Step(ReadOnlySpan<CharacterCommand> commands, ReadOnlySpan<VehicleCommand> vehicleCommands)
     {
-        var fault = RunStagesOneToFive(commands);
+        var fault = RunStages(commands, vehicleCommands);
         return fault.Code == StepFaultCode.None ? SerialiseAndCommit(unchecked(_step + 1u)) : Refused(fault);
     }
 
@@ -265,7 +382,7 @@ public sealed class SimWorld
     internal StepReport StepWithInjectedBits(ReadOnlySpan<CharacterCommand> commands, int fieldOrdinal, int elementIndex, uint bits)
     {
         CheckInjectable(fieldOrdinal, elementIndex);
-        var fault = RunStagesOneToFive(commands);
+        var fault = RunStages(commands, []);
         if (fault.Code != StepFaultCode.None)
         {
             return Refused(fault);
@@ -295,6 +412,7 @@ public sealed class SimWorld
         _characters.AsSpan(0, _characterCount).CopyTo(_nextCharacters);
         _weapons.AsSpan(0, _characterCount * _weaponSlots).CopyTo(_nextWeapons);
         _projectiles.AsSpan(0, _projectileCount).CopyTo(_nextProjectiles);
+        _vehicles.AsSpan(0, _vehicleCount).CopyTo(_nextVehicles);
         _nextProjectileCount = _projectileCount;
         _nextNextProjectileId = _nextProjectileId;
         ref var first = ref _nextCharacters[0];
@@ -311,6 +429,27 @@ public sealed class SimWorld
     }
 
     // ---------------------------------------------------------------- the stages
+
+    /// <summary>
+    /// Stages 1 to 5, then, for a world with vehicles, V1 to V5. A stage that faults stops the step there and
+    /// returns its fault. A world whose engine's <c>Begin</c> was refused faults a step with vehicles with
+    /// <see cref="StepFaultCode.EngineFault"/> and Begin's detail.
+    /// </summary>
+    private StepFault RunStages(ReadOnlySpan<CharacterCommand> commands, ReadOnlySpan<VehicleCommand> vehicleCommands)
+    {
+        var fault = RunStagesOneToFive(commands);
+        if (fault.Code != StepFaultCode.None || _vehicleStep is null)
+        {
+            return fault;
+        }
+
+        if (_vehicleCount > 0 && !_engineBegun)
+        {
+            return StepFault.Engine(_beginDetail);
+        }
+
+        return _vehicleStep.Run(_vehicles.AsSpan(0, _vehicleCount), _nextVehicles, vehicleCommands);
+    }
 
     /// <summary>Stages 1 to 5. A stage that faults stops the step there and returns its fault.</summary>
     private StepFault RunStagesOneToFive(ReadOnlySpan<CharacterCommand> commands)
@@ -544,6 +683,11 @@ public sealed class SimWorld
     /// </summary>
     private StepReport SerialiseAndCommit(uint step)
     {
+        if (_vehicleStep is not null)
+        {
+            return SerialiseAndCommitVehicles(step, _vehicleStep);
+        }
+
         var fault = StateSerializer.Write(
             step,
             _nextNextProjectileId,
@@ -582,6 +726,63 @@ public sealed class SimWorld
             _inputRejections.AsSpan(0, _inputRejectionCount),
             _fireBlocks.AsSpan(0, _fireBlockCount),
             _movementOutcomes.AsSpan(0, _movementOutcomeCount));
+        return new StepReport(step, default, hash, state, events, Counters());
+    }
+
+    /// <summary>
+    /// Stages 6 and 7 for a world with vehicles: canonical state version 2, version 1's part from the next
+    /// characters, weapons, projectiles and their events, then the next vehicles and the vehicle events, every
+    /// float canonicalised and checked in layout order; then the commit, which also swaps the vehicles in.
+    /// </summary>
+    private StepReport SerialiseAndCommitVehicles(uint step, VehicleStep vehicleStep)
+    {
+        var contacts = vehicleStep.Contacts;
+        var rejections = vehicleStep.Rejections;
+        var fault = StateSerializer.Write(
+            step,
+            _nextNextProjectileId,
+            _weaponSlots,
+            _nextCharacters.AsSpan(0, _characterCount),
+            _nextWeapons.AsSpan(0, _characterCount * _weaponSlots),
+            _nextProjectiles.AsSpan(0, _nextProjectileCount),
+            _shots.AsSpan(0, _shotCount),
+            _hits.AsSpan(0, _hitCount),
+            _expiries.AsSpan(0, _expiryCount),
+            _inputRejections.AsSpan(0, _inputRejectionCount),
+            _fireBlocks.AsSpan(0, _fireBlockCount),
+            _movementOutcomes.AsSpan(0, _movementOutcomeCount),
+            _nextVehicles.AsSpan(0, _vehicleCount),
+            contacts,
+            rejections,
+            _stateBuffer,
+            out var length,
+            out _);
+        if (fault.Code != StepFaultCode.None)
+        {
+            return Refused(fault);
+        }
+
+        var state = new ReadOnlySpan<byte>(_stateBuffer, 0, length);
+        var hash = StateHash.Compute(state);
+
+        // Stage 7: commit.
+        (_characters, _nextCharacters) = (_nextCharacters, _characters);
+        (_weapons, _nextWeapons) = (_nextWeapons, _weapons);
+        (_projectiles, _nextProjectiles) = (_nextProjectiles, _projectiles);
+        (_vehicles, _nextVehicles) = (_nextVehicles, _vehicles);
+        _projectileCount = _nextProjectileCount;
+        _nextProjectileId = _nextNextProjectileId;
+        _step = step;
+
+        var events = new StepEvents(
+            _shots.AsSpan(0, _shotCount),
+            _hits.AsSpan(0, _hitCount),
+            _expiries.AsSpan(0, _expiryCount),
+            _inputRejections.AsSpan(0, _inputRejectionCount),
+            _fireBlocks.AsSpan(0, _fireBlockCount),
+            _movementOutcomes.AsSpan(0, _movementOutcomeCount),
+            contacts,
+            rejections);
         return new StepReport(step, default, hash, state, events, Counters());
     }
 
@@ -681,6 +882,87 @@ public sealed class SimWorld
 
             offset += StateSerializer.ProjectileLength;
         }
+    }
+
+    /// <summary>
+    /// The vehicle part's checks of contracts/vehicle-formats.md#canonicalisation-hashes-and-loading that need the
+    /// vehicle configuration and the collision world, in layout order (016): <c>vehicleCount</c> against
+    /// <c>vehicles.maxVehicles</c> (<c>Oversized</c>); then each vehicle's position inside the playable area, x
+    /// then z, and each wheel's <c>steeringAngle</c> within ±<c>MaxSteerAngle</c> (0 on the rear wheels) and its
+    /// <c>compression</c> at most <c>suspensionTravel</c> (<c>OutOfRange</c>). <paramref name="v1PartLength"/> is P,
+    /// where the vehicle part starts.
+    /// </summary>
+    private void CheckVehicleFits(StateSnapshot snapshot, int v1PartLength, in StateErrorContext context)
+    {
+        var vehicleConfig = VehicleConfig!;
+        var vehicles = snapshot.Vehicles;
+        if (vehicles.Count > vehicleConfig.MaxVehicles)
+        {
+            throw Refusal(context, FormatErrorCode.Oversized, StateSerializer.VehicleCountField, 0, v1PartLength, Text($"{vehicles.Count} is above vehicles.maxVehicles {vehicleConfig.MaxVehicles}"));
+        }
+
+        var heightfield = Collision.Heightfield;
+        var maxSteer = vehicleConfig.MaxSteerAngle;
+        var travel = vehicleConfig.SuspensionTravel;
+        for (var v = 0; v < vehicles.Count; v++)
+        {
+            var vehicle = vehicles[v];
+            var record = v1PartLength + 2 + (StateSerializer.VehicleLength * v);
+            var position = vehicle.Position;
+            if (position.X < heightfield.MinX || position.X > heightfield.MaxX)
+            {
+                throw OutsideArea(context, StateSerializer.VehiclePositionXField, v, record + 4, position.X, heightfield.MinX, heightfield.MaxX);
+            }
+
+            if (position.Z < heightfield.MinZ || position.Z > heightfield.MaxZ)
+            {
+                throw OutsideArea(context, StateSerializer.VehiclePositionXField + 2, v, record + 12, position.Z, heightfield.MinZ, heightfield.MaxZ);
+            }
+
+            var wheels = vehicle.Wheels;
+            for (var w = 0; w < VehicleWheels.WheelCount; w++)
+            {
+                var wheel = wheels[w];
+                var element = (v * VehicleWheels.WheelCount) + w;
+                var wheelRecord = record + StateSerializer.VehicleWheelsOffset + (StateSerializer.WheelLength * w);
+                var limit = w < 2 ? maxSteer : 0f;
+                if (wheel.SteeringAngle < -limit || wheel.SteeringAngle > limit)
+                {
+                    throw OutsideArea(context, StateSerializer.SteeringAngleField, element, wheelRecord, wheel.SteeringAngle, -limit, limit);
+                }
+
+                if (wheel.Compression > travel)
+                {
+                    throw OutsideArea(context, StateSerializer.CompressionField, element, wheelRecord + 8, wheel.Compression, 0f, travel);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// Calls the engine's <c>Begin</c> with the loaded vehicles' IDs, ascending. A refusal leaves the world as it
+    /// was, except that a step with vehicles then faults with <see cref="StepFaultCode.EngineFault"/>.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">Begin did not return <see cref="EngineResultCode.Ok"/>.</exception>
+    private void BeginEngine(StateSnapshot snapshot)
+    {
+        var vehicles = snapshot.Vehicles;
+        for (var v = 0; v < vehicles.Count; v++)
+        {
+            _vehicleIds[v] = vehicles[v].Id;
+        }
+
+        _engineBegun = false;
+        var engine = Engine!;
+        var begin = engine.Begin(_vehicleIds.AsSpan(0, vehicles.Count));
+        if (begin.Code != EngineResultCode.Ok)
+        {
+            _beginDetail = begin.EngineDetail;
+            throw new InvalidOperationException(FormattableString.Invariant(
+                $"Engine {engine.Identity.Engine} {engine.Identity.Release} refused Begin with {begin.Code}, detail {begin.EngineDetail}."));
+        }
+
+        _engineBegun = true;
     }
 
     /// <summary>

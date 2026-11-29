@@ -591,7 +591,7 @@ public sealed class StateSerializerV2Tests
                 (uint)((2 * k) + 1),
                 (60f + (4f * f), 0.85f, 260f + f),
                 (0f, 0f, 0f, 1f),
-                (0.5f * f, 0f, -0.25f * f),
+                (0.5f * f, 0f, 0f - (0.25f * f)),
                 (0f, 0.125f * f, 0f),
                 [new(0.01f * f, f, 0.109f, 1), new(0.01f * f, f + 0.5f, 0.109f, 1), new(0f, f + 1f, 0.1f, 1), new(0f, f + 1.5f, 0.1f, 1)],
                 (uint)k);

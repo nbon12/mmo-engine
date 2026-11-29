@@ -73,13 +73,39 @@ public record struct MovementOutcomeEvent
 }
 
 /// <summary>
-/// Typed read-only views of one step's six event lists, in serialisation order
-/// (specs/015-shared-simulation-core/data-model.md#stepreport). The views are over the world's event
-/// buffers and stay valid until the next call on the same world.
+/// A vehicle contact that began this step (016), one element of <c>events.vehicleContacts</c>, in ascending
+/// pair (specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#vehicle-events): the two chassis'
+/// oriented-box separation is at most <c>vehicles.contactTolerance</c> at the end of the step and was above it
+/// at the end of the step before.
+/// </summary>
+public record struct VehicleContactEvent
+{
+    /// <summary>The pair's lower vehicle ID.</summary>
+    public uint LowerId { get; set; }
+
+    /// <summary>The pair's higher vehicle ID.</summary>
+    public uint HigherId { get; set; }
+}
+
+/// <summary>A rejected vehicle command (016), one element of <c>events.vehicleInputRejections</c>, in ascending vehicle ID.</summary>
+public record struct VehicleInputRejectionEvent
+{
+    /// <summary>The vehicle whose command was rejected.</summary>
+    public uint VehicleId { get; set; }
+
+    /// <summary>The first of 015's validation rules the command failed; never None.</summary>
+    public InputRejection Reason { get; set; }
+}
+
+/// <summary>
+/// Typed read-only views of one step's event lists, in serialisation order
+/// (specs/015-shared-simulation-core/data-model.md#stepreport): 015's six, then, for a world with vehicles,
+/// the two vehicle lists (016). The views are over the world's event buffers and stay valid until the next
+/// call on the same world.
 /// </summary>
 public readonly ref struct StepEvents
 {
-    /// <summary>The six lists in serialisation order.</summary>
+    /// <summary>015's six lists in serialisation order; the two vehicle lists are empty.</summary>
     public StepEvents(
         ReadOnlySpan<ShotEvent> shots,
         ReadOnlySpan<ProjectileHit> hits,
@@ -87,6 +113,20 @@ public readonly ref struct StepEvents
         ReadOnlySpan<InputRejectionEvent> inputRejections,
         ReadOnlySpan<FireBlockEvent> fireBlocks,
         ReadOnlySpan<MovementOutcomeEvent> movementOutcomes)
+        : this(shots, hits, expiries, inputRejections, fireBlocks, movementOutcomes, [], [])
+    {
+    }
+
+    /// <summary>The eight lists in serialisation order: 015's six, then the vehicle contacts and the vehicle input rejections.</summary>
+    public StepEvents(
+        ReadOnlySpan<ShotEvent> shots,
+        ReadOnlySpan<ProjectileHit> hits,
+        ReadOnlySpan<ExpiryEvent> expiries,
+        ReadOnlySpan<InputRejectionEvent> inputRejections,
+        ReadOnlySpan<FireBlockEvent> fireBlocks,
+        ReadOnlySpan<MovementOutcomeEvent> movementOutcomes,
+        ReadOnlySpan<VehicleContactEvent> vehicleContacts,
+        ReadOnlySpan<VehicleInputRejectionEvent> vehicleInputRejections)
     {
         Shots = shots;
         Hits = hits;
@@ -94,6 +134,8 @@ public readonly ref struct StepEvents
         InputRejections = inputRejections;
         FireBlocks = fireBlocks;
         MovementOutcomes = movementOutcomes;
+        VehicleContacts = vehicleContacts;
+        VehicleInputRejections = vehicleInputRejections;
     }
 
     /// <summary>1: the shots, in ascending character ID, then firing order.</summary>
@@ -113,4 +155,10 @@ public readonly ref struct StepEvents
 
     /// <summary>6: the movement outcomes, in ascending character ID, only for non-zero flags.</summary>
     public ReadOnlySpan<MovementOutcomeEvent> MovementOutcomes { get; }
+
+    /// <summary>7 (016): the vehicle contacts that began this step, in ascending pair (lower ID, higher ID).</summary>
+    public ReadOnlySpan<VehicleContactEvent> VehicleContacts { get; }
+
+    /// <summary>8 (016): the vehicle input rejections, in ascending vehicle ID.</summary>
+    public ReadOnlySpan<VehicleInputRejectionEvent> VehicleInputRejections { get; }
 }

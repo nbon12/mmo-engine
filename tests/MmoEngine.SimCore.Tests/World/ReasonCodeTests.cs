@@ -12,7 +12,8 @@ using MmoEngine.SimCore.World;
 namespace MmoEngine.SimCore.Tests.World;
 
 /// <summary>
-/// Every reason and outcome code has the value data-model.md#reason-and-outcome-codes gives it, and
+/// Every reason and outcome code has the value data-model.md#reason-and-outcome-codes gives it (with the
+/// two step faults specs/016-vehicle-physics-selection/data-model.md#reason-and-outcome-codes adds), and
 /// each enum has exactly the contract's members and underlying type. A value never changes meaning:
 /// the codes are written into the hashed state, the formats and the config block, so a renumbered or
 /// added member fails here first.
@@ -63,6 +64,8 @@ public sealed class ReasonCodeTests
     [InlineData(typeof(StepFaultCode), "None", 0L)]
     [InlineData(typeof(StepFaultCode), "NonFinite", 1L)]
     [InlineData(typeof(StepFaultCode), "QueryCapacityExceeded", 2L)]
+    [InlineData(typeof(StepFaultCode), "VehicleOutOfBounds", 3L)]
+    [InlineData(typeof(StepFaultCode), "EngineFault", 4L)]
     [InlineData(typeof(FormatErrorCode), "None", 0L)]
     [InlineData(typeof(FormatErrorCode), "UnknownMagic", 1L)]
     [InlineData(typeof(FormatErrorCode), "UnsupportedVersion", 2L)]
@@ -116,7 +119,7 @@ public sealed class ReasonCodeTests
     [InlineData(typeof(Stance), 2, typeof(byte), false)]
     [InlineData(typeof(CharacterFlags), 2, typeof(byte), true)]
     [InlineData(typeof(WeaponFlags), 1, typeof(byte), true)]
-    [InlineData(typeof(StepFaultCode), 3, typeof(byte), false)]
+    [InlineData(typeof(StepFaultCode), 5, typeof(byte), false)]
     [InlineData(typeof(FormatErrorCode), 11, typeof(byte), false)]
     [InlineData(typeof(Buttons), 10, typeof(ushort), true)]
     public void EveryEnumHasExactlyTheContractMembersAndUnderlyingType(Type enumType, int memberCount, Type underlyingType, bool isFlags)

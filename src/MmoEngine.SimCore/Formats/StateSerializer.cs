@@ -8,6 +8,7 @@ using MmoEngine.SimCore.Hitboxes;
 using MmoEngine.SimCore.Inputs;
 using MmoEngine.SimCore.Movement;
 using MmoEngine.SimCore.Projectiles;
+using MmoEngine.SimCore.Vehicles;
 using MmoEngine.SimCore.Weapons;
 using MmoEngine.SimCore.World;
 
@@ -63,6 +64,27 @@ public enum StateRecordKind : byte
 
     /// <summary><c>events.movementOutcomes[k]</c>, 5 bytes.</summary>
     MovementOutcome = 15,
+
+    /// <summary><c>vehicleCount</c>, the version 2 vehicle part's first field (016).</summary>
+    VehicleCount = 16,
+
+    /// <summary><c>vehicles[v]</c>, 112 bytes with its four wheels (016).</summary>
+    Vehicle = 17,
+
+    /// <summary><c>vehicles[v].wheels[w]</c>, 13 bytes at offset 56 + 13·w of its vehicle (016).</summary>
+    Wheel = 18,
+
+    /// <summary><c>events.vehicleContacts.count</c> (016).</summary>
+    VehicleContactCount = 19,
+
+    /// <summary><c>events.vehicleContacts[k]</c>, 8 bytes (016).</summary>
+    VehicleContact = 20,
+
+    /// <summary><c>events.vehicleInputRejections.count</c> (016).</summary>
+    VehicleInputRejectionCount = 21,
+
+    /// <summary><c>events.vehicleInputRejections[k]</c>, 5 bytes (016).</summary>
+    VehicleInputRejection = 22,
 }
 
 /// <summary>The little-endian type of a field of the canonical state.</summary>
@@ -130,7 +152,9 @@ public readonly struct StateField
 
 /// <summary>
 /// The canonical state, serialisation version 1 (FR-016, FR-017,
-/// specs/015-shared-simulation-core/contracts/state-serialization.md). It holds the layout as data,
+/// specs/015-shared-simulation-core/contracts/state-serialization.md), and version 2, version 1's bytes followed
+/// by the vehicle part (016, specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#canonical-state-version-2).
+/// It holds the layout as data,
 /// <see cref="Layout"/>, which the writer's fault paths, the readers' refusals and the divergence report
 /// all name fields through, so they cannot disagree.
 /// </summary>
@@ -141,7 +165,7 @@ public readonly struct StateField
 /// <see cref="Write"/> is the world's stage 6: it canonicalises, checks and serialises without allocating.
 /// The readers allocate and are not on the tick path.
 /// </remarks>
-public static class StateSerializer
+public static partial class StateSerializer
 {
     /// <summary>The header: <c>step</c>, <c>characterCount</c>, <c>projectileCount</c>, <c>nextProjectileId</c>.</summary>
     public const int HeaderLength = 12;
@@ -249,6 +273,24 @@ public static class StateSerializer
     internal const int MovementOutcomeCharacterIdField = 72;
     internal const int MovementOutcomeFlagsField = 73;
 
+    internal const int VehicleCountField = 74;
+    internal const int VehicleIdField = 75;
+    internal const int VehiclePositionXField = 76;
+    internal const int OrientationXField = 79;
+    internal const int LinearVelocityXField = 83;
+    internal const int AngularVelocityXField = 86;
+    internal const int SteeringAngleField = 89;
+    internal const int SpinField = 90;
+    internal const int CompressionField = 91;
+    internal const int ContactField = 92;
+    internal const int VehicleLastSequenceField = 93;
+    internal const int VehicleContactCountField = 94;
+    internal const int VehicleContactLowerIdField = 95;
+    internal const int VehicleContactHigherIdField = 96;
+    internal const int VehicleInputRejectionCountField = 97;
+    internal const int VehicleInputRejectionVehicleIdField = 98;
+    internal const int VehicleInputRejectionReasonField = 99;
+
     /// <summary>The path a refusal of trailing bytes names.</summary>
     internal const string LengthPath = "length";
 
@@ -260,8 +302,10 @@ public static class StateSerializer
     private const string LoadedStateHasEvents = "a loaded state has no events, found ";
 
     /// <summary>
-    /// The layout table, one row per field in layout order (74 rows): the header, the character record,
-    /// the weapon record, the projectile record, then each event list's count and record.
+    /// The layout table, one row per field in layout order (100 rows): version 1's 74, the header, the
+    /// character record, the weapon record, the projectile record, then each event list's count and record;
+    /// then version 2's 26 (016): <c>vehicleCount</c>, the vehicle record, the wheel record, the vehicle
+    /// record's <c>lastSequence</c>, and each vehicle event list's count and record.
     /// </summary>
     public static ImmutableArray<StateField> Layout { get; } = BuildLayout();
 
@@ -298,8 +342,11 @@ public static class StateSerializer
     /// <summary>
     /// The path of a field: <c>step</c>, <c>characters[3].velocity.y</c>,
     /// <c>characters[0].weapons[1].fireWait</c>, <c>projectiles[0].position.x</c>,
-    /// <c>events.shots.count</c> or <c>events.hits[2].t</c>. <paramref name="elementIndex"/> is ignored
-    /// for a header or count field; for a weapon field it is the character index × 8 + the slot.
+    /// <c>events.shots.count</c> or <c>events.hits[2].t</c>, and in version 2 <c>vehicleCount</c>,
+    /// <c>vehicles[1].angularVelocity.y</c>, <c>vehicles[2].wheels[3].spin</c> or
+    /// <c>events.vehicleContacts.count</c>. <paramref name="elementIndex"/> is ignored for a header or count
+    /// field; for a weapon field it is the character index × 8 + the slot, and for a wheel field the vehicle
+    /// index × 4 + the wheel.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The ordinal is not a row of <see cref="Layout"/>, or the index is negative.</exception>
     public static string FieldPath(int fieldOrdinal, int elementIndex)
@@ -317,6 +364,11 @@ public static class StateSerializer
                 string.Concat("characters[", Index(elementIndex / MaxWeaponCount), "].weapons["),
                 string.Concat(Index(elementIndex % MaxWeaponCount), "].", name)),
             StateRecordKind.Projectile => string.Concat("projectiles[", Index(elementIndex), "].", name),
+            StateRecordKind.VehicleCount => name,
+            StateRecordKind.Vehicle => string.Concat("vehicles[", Index(elementIndex), "].", name),
+            StateRecordKind.Wheel => string.Concat(
+                string.Concat("vehicles[", Index(elementIndex / VehicleWheels.WheelCount), "].wheels["),
+                string.Concat(Index(elementIndex % VehicleWheels.WheelCount), "].", name)),
             _ when IsCount(field.Record) => string.Concat("events.", ListName(field.Record), ".count"),
             _ => string.Concat(string.Concat("events.", ListName(field.Record), "["), Index(elementIndex), "].", name),
         };
@@ -324,7 +376,8 @@ public static class StateSerializer
 
     /// <summary>
     /// Finds the field a path names, the inverse of <see cref="FieldPath"/>. False for a path that names no
-    /// field, has an index that is not a canonical non-negative decimal, or a weapon slot of 8 or more.
+    /// field, has an index that is not a canonical non-negative decimal, a weapon slot of 8 or more, or a
+    /// wheel of 4 or more.
     /// </summary>
     public static bool TryFindField(string path, out int fieldOrdinal, out int elementIndex)
     {
@@ -351,12 +404,13 @@ public static class StateSerializer
                     elementIndex = first;
                     break;
                 default:
-                    if (second >= MaxWeaponCount || first > (int.MaxValue - MaxWeaponCount) / MaxWeaponCount)
+                    var stride = field.Record == StateRecordKind.Wheel ? VehicleWheels.WheelCount : MaxWeaponCount;
+                    if (second >= stride || first > (int.MaxValue - stride) / stride)
                     {
                         return false;
                     }
 
-                    elementIndex = (first * MaxWeaponCount) + second;
+                    elementIndex = (first * stride) + second;
                     break;
             }
 
@@ -625,7 +679,7 @@ public static class StateSerializer
 
     private static ImmutableArray<StateField> BuildLayout()
     {
-        var rows = new List<StateField>(74);
+        var rows = new List<StateField>(VehicleInputRejectionReasonField + 1);
 
         void Add(int ordinal, StateRecordKind record, int offset, StateFieldType type, string name)
         {
@@ -709,6 +763,28 @@ public static class StateSerializer
         Add(MovementOutcomeCharacterIdField, StateRecordKind.MovementOutcome, 0, StateFieldType.U32, "characterId");
         Add(MovementOutcomeFlagsField, StateRecordKind.MovementOutcome, 4, StateFieldType.U8, "flags");
 
+        // Version 2's vehicle part (016, contracts/vehicle-formats.md#field-paths), in byte order.
+        Add(VehicleCountField, StateRecordKind.VehicleCount, 0, StateFieldType.U16, "vehicleCount");
+        Add(VehicleIdField, StateRecordKind.Vehicle, 0, StateFieldType.U32, "id");
+        AddVector(VehiclePositionXField, StateRecordKind.Vehicle, 4, "position");
+        Add(OrientationXField, StateRecordKind.Vehicle, 16, StateFieldType.F32, "orientation.x");
+        Add(OrientationXField + 1, StateRecordKind.Vehicle, 20, StateFieldType.F32, "orientation.y");
+        Add(OrientationXField + 2, StateRecordKind.Vehicle, 24, StateFieldType.F32, "orientation.z");
+        Add(OrientationXField + 3, StateRecordKind.Vehicle, 28, StateFieldType.F32, "orientation.w");
+        AddVector(LinearVelocityXField, StateRecordKind.Vehicle, 32, "linearVelocity");
+        AddVector(AngularVelocityXField, StateRecordKind.Vehicle, 44, "angularVelocity");
+        Add(SteeringAngleField, StateRecordKind.Wheel, 0, StateFieldType.F32, "steeringAngle");
+        Add(SpinField, StateRecordKind.Wheel, 4, StateFieldType.F32, "spin");
+        Add(CompressionField, StateRecordKind.Wheel, 8, StateFieldType.F32, "compression");
+        Add(ContactField, StateRecordKind.Wheel, 12, StateFieldType.U8, "contact");
+        Add(VehicleLastSequenceField, StateRecordKind.Vehicle, VehicleLastSequenceOffset, StateFieldType.U32, "lastSequence");
+        Add(VehicleContactCountField, StateRecordKind.VehicleContactCount, 0, StateFieldType.U16, "count");
+        Add(VehicleContactLowerIdField, StateRecordKind.VehicleContact, 0, StateFieldType.U32, "lowerId");
+        Add(VehicleContactHigherIdField, StateRecordKind.VehicleContact, 4, StateFieldType.U32, "higherId");
+        Add(VehicleInputRejectionCountField, StateRecordKind.VehicleInputRejectionCount, 0, StateFieldType.U16, "count");
+        Add(VehicleInputRejectionVehicleIdField, StateRecordKind.VehicleInputRejection, 0, StateFieldType.U32, "vehicleId");
+        Add(VehicleInputRejectionReasonField, StateRecordKind.VehicleInputRejection, 4, StateFieldType.U8, "reason");
+
         return [.. rows];
     }
 
@@ -717,7 +793,9 @@ public static class StateSerializer
         or StateRecordKind.ExpiryCount
         or StateRecordKind.InputRejectionCount
         or StateRecordKind.FireBlockCount
-        or StateRecordKind.MovementOutcomeCount;
+        or StateRecordKind.MovementOutcomeCount
+        or StateRecordKind.VehicleContactCount
+        or StateRecordKind.VehicleInputRejectionCount;
 
     private static string ListName(StateRecordKind record) => record switch
     {
@@ -727,6 +805,8 @@ public static class StateSerializer
         StateRecordKind.InputRejectionCount or StateRecordKind.InputRejection => "inputRejections",
         StateRecordKind.FireBlockCount or StateRecordKind.FireBlock => "fireBlocks",
         StateRecordKind.MovementOutcomeCount or StateRecordKind.MovementOutcome => "movementOutcomes",
+        StateRecordKind.VehicleContactCount or StateRecordKind.VehicleContact => "vehicleContacts",
+        StateRecordKind.VehicleInputRejectionCount or StateRecordKind.VehicleInputRejection => "vehicleInputRejections",
         _ => throw new ArgumentOutOfRangeException(nameof(record), record, "Not an event list."),
     };
 
@@ -737,6 +817,9 @@ public static class StateSerializer
         StateRecordKind.Character => "characters[]." + field.Name,
         StateRecordKind.Weapon => "characters[].weapons[]." + field.Name,
         StateRecordKind.Projectile => "projectiles[]." + field.Name,
+        StateRecordKind.VehicleCount => field.Name,
+        StateRecordKind.Vehicle => "vehicles[]." + field.Name,
+        StateRecordKind.Wheel => "vehicles[].wheels[]." + field.Name,
         _ when IsCount(field.Record) => string.Concat("events.", ListName(field.Record), ".count"),
         _ => string.Concat("events.", ListName(field.Record), "[].", field.Name),
     };
@@ -921,18 +1004,20 @@ public static class StateSerializer
     /// The readers' cursor: it reads the fields in layout order, each through its row of
     /// <see cref="Layout"/>, and refuses at the first field that breaks a byte-only rule.
     /// </summary>
-    private ref struct Reader
+    private ref partial struct Reader
     {
         private readonly ReadOnlySpan<byte> _bytes;
         private readonly StateErrorContext _context;
         private readonly bool _loaded;
+        private readonly int _version;
         private int _position;
 
-        public Reader(ReadOnlySpan<byte> bytes, in StateErrorContext context, bool loaded)
+        public Reader(ReadOnlySpan<byte> bytes, in StateErrorContext context, bool loaded, int version = 1)
         {
             _bytes = bytes;
             _context = context;
             _loaded = loaded;
+            _version = version;
             _position = 0;
         }
 
@@ -1034,6 +1119,7 @@ public static class StateSerializer
                 });
             }
 
+            var vehiclePart = _version == 2 ? ReadVehiclePart() : VehiclePart.Empty;
             if (_position != _bytes.Length)
             {
                 throw new CoreFormatException(new FormatError(
@@ -1057,7 +1143,12 @@ public static class StateSerializer
                 expiries.DrainToImmutable(),
                 rejections.DrainToImmutable(),
                 fireBlocks.DrainToImmutable(),
-                outcomes.DrainToImmutable());
+                outcomes.DrainToImmutable())
+            {
+                Vehicles = vehiclePart.Vehicles,
+                VehicleContacts = vehiclePart.Contacts,
+                VehicleInputRejections = vehiclePart.Rejections,
+            };
         }
 
         private static string Above(long value, long limit) =>

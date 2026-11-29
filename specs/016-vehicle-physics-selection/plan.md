@@ -1070,3 +1070,31 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   closest, less when two parallel edges are (two upright chassis corner to corner), minus the depth when they
   overlap. vehicle-formats.md now defines it so. An overload also returns the axis of the largest gap, from A
   toward B, for the fixture's box-against-box impulse (T047).
+- T039: research R2 left three details of the wheel model open; `WheelModel` settles them. Every wheel is
+  driven: the drive (or reverse) impulse is `(driveForce · dt) / 4` per wheel in contact, so a wheel off the
+  ground transmits nothing, as the per-wheel brake cap `m·b·dt/4` already assumed. The suspension impulse acts
+  along the hit triangle's normal, turned to face against the ray, at the ray's hit point. The spin is read
+  from the velocities the substep starts from, `((v + ω × r)·rolling) / radius`: with the damper reading the
+  compression change as ṡ, a wheel landing from the air takes a large first impulse (about 30 kN at 60 Hz with
+  the placeholders), and the contact speed after it would make `SpinIsForwardContactSpeedOverRadiusAndHeldWhileAirborne`'s
+  wall-edge row spin 6% to 8% fast, past its 5% band. No force reads the spin, so the choice moves no state but
+  the output itself.
+- T040, T041, T042: T042 ran before T040 in this pass, because T040's capacity fault names its path through
+  T042's layout rows (see T020) and T041's `Reset` and stage 6 read and write canonical state version 2. The
+  version 2 load reader, `StateSerializer.ReadLoaded(state, context, stateVersion)`, which no task named,
+  came with T042's serializer, in the partial file `src/MmoEngine.SimCore/Formats/StateSerializer.Vehicles.cs`;
+  `SimWorld`'s own vehicle checks (count against `maxVehicles`, the playable area, `suspensionTravel` and the
+  steering limits) came with T041. `StateFieldReader`'s table of rows by record kind is now sized by the
+  last vehicle kind, since the new `StateRecordKind` values would have overrun it.
+- T041: engine-adapter.md said only that a faulted `Step` stops the step with `EngineFault`. The fault's
+  `Path` is `engine` and its `EngineDetail` the engine's code, so `StepFaultException` reads `step <n> faulted:
+  EngineFault at engine (detail <code>)`. A `Load` that is not `Ok` makes the world's constructor throw
+  `InvalidOperationException`; a refused `Begin` makes `Reset` throw it, the world keeping its state, and a
+  later step with vehicles then faults with `EngineFault` and Begin's detail. A world with no vehicle makes no
+  engine call, the core checks the bodies read back after every call (so a NaN names the field the engine
+  returned, whatever K), and a vehicle configuration compiled at another rate than the world's is refused
+  with `ArgumentException`. engine-adapter.md's Faults bullet says so.
+- T022: `StateLengthIsPPlusSixPlusTheRecords`' eight-vehicle row gave vehicle 0 a `linearVelocity.z` of
+  `-0.25f * 0`, which is −0: the writer commits it as +0, as the contract says, while the row's independent
+  oracle wrote −0's bits, so the row failed on canonicalisation rather than layout. The row now computes
+  `0f - (0.25f * f)`, the same values with +0 for vehicle 0; `CanonicalisationTests` covers −0.

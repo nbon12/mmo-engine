@@ -189,7 +189,7 @@ public static class StateFieldReader
 
     private static StateField[][] BuildRowsByKind()
     {
-        var lists = new List<StateField>[(int)StateRecordKind.MovementOutcome + 1];
+        var lists = new List<StateField>[(int)StateRecordKind.VehicleInputRejection + 1];
         for (var kind = 0; kind < lists.Length; kind++)
         {
             lists[kind] = [];
