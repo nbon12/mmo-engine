@@ -65,6 +65,13 @@ orientations and the configured half-extents and offset, is ≤ `vehicles.contac
 the step and was > it at the end of the step before (the loaded state's poses for the first step after
 a load). A loaded state has both counts 0.
 
+The separation is `ChassisBox.Separation`'s, in float: the largest gap of the separating-axis test over the
+15 axes in a fixed order (A's three axes, B's three, then the nine cross products A<sub>i</sub> × B<sub>j</sub>,
+one with \|L\|² below 1e-6 skipped as parallel edges), `|T·L| − (rA + rB)` along each unit axis L. It is
+the distance when a face and a vertex, or two crossing edges, are the closest features, less than it when
+two parallel edges are (two upright chassis corner to corner), and minus the penetration depth when the
+boxes overlap.
+
 ### Field paths
 
 015's paths, plus `vehicleCount`, `vehicles[i].id`, `.position.x` … `.position.z`, `.orientation.x` …

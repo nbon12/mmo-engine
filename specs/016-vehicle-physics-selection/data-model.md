@@ -72,7 +72,7 @@ it was compiled at, and `Config`, a deep copy of the configuration for recorders
 | Field | Type | Rule |
 | --- | --- | --- |
 | `Engine` | `u8` code | 1 Bepu, 2 Jolt, 3 Rapier, 255 Fixture |
-| `Release` | ASCII, ≤ 32 bytes | the pinned release, for example `2.5.0-beta.33`, `v5.7.0`, `0.36.1`, `fixture-1` |
+| `Release` | printable ASCII (0x21–0x7E), 1 to 32 bytes | the pinned release, for example `2.5.0-beta.33`, `v5.7.0`, `0.36.1`, `fixture-1`; checked when an identity is constructed, the version 2 header's rule |
 | `Fingerprint` | `u64` | XxHash64 over the pin file and its listed build inputs ([contracts/engine-adapter.md](contracts/engine-adapter.md#engine-identity)); for the fixture, over its pin file without its `fault` member, then the fault in effect (`--fault` or that member) unless it is `none` or identity-preserving |
 
 Two identities are equal when all three fields are. Every vehicle stream carries the identity it was

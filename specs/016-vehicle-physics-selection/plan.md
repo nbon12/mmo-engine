@@ -1059,3 +1059,14 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `ConfigCommandTests.ConfigCheckAlsoValidatesTheVehiclesSection` pins it. `SimConfigLoad` gains
   `VehicleConfig` as a third positional member that defaults to null, so 015's constructions stand;
   `"vehicles": null` reads as no section, and the section's binding errors are keyed under `vehicles.`.
+- T034: T034 and data-model.md gave `EngineIdentity.Release` as "ASCII, ≤ 32 bytes", but the version 2 header
+  carries 1 to 32 printable bytes (0x21–0x7E) and `vehicles identity` prints the release as one word, so an
+  empty or spaced release could be constructed and never recorded. The constructor and `with` check the
+  header's rule and throw `ArgumentException` (`ArgumentNullException` for null); `default(EngineIdentity)`,
+  a version 1 stream's, keeps a null release. T034, data-model.md and engine-adapter.md say so.
+- T037: the contracts called the contact quantity "the oriented-box separation", which reads as the distance.
+  `ChassisBox.Separation` is the separating-axis test's largest gap over the 15 axes (cross products with
+  \|L\|² below 1e-6 skipped as parallel edges): the distance when a face and a vertex or two crossing edges are
+  closest, less when two parallel edges are (two upright chassis corner to corner), minus the depth when they
+  overlap. vehicle-formats.md now defines it so. An overload also returns the axis of the largest gap, from A
+  toward B, for the fixture's box-against-box impulse (T047).

@@ -60,6 +60,11 @@ public enum EngineResultCode : byte { Ok = 0, Faulted = 1, LoadRefused = 2 }
 - **Triangles.** `CollisionWorld.CopyStaticTriangles(Span<StaticTriangle>)` (new, core) gives every kept
   triangle in triangle-ID order: heightfield triangles wound so that (B − A) × (C − A) points up, mesh
   triangles as stored, double-sided. Degenerate triangles are already dropped (FR-006).
+- **Release.** `EngineIdentity` checks `Release` when it is constructed and in `with`: 1 to 32 printable ASCII
+  characters (0x21–0x7E), the version 2 header's `releaseLength` and `release` rule
+  ([vehicle-formats.md](vehicle-formats.md#recorded-stream-version-2)), so every identity can be recorded and
+  printed as one word; otherwise `ArgumentException` (`ArgumentNullException` for null). `default(EngineIdentity)`,
+  which a version 1 stream decodes with, has a null release.
 - **Faults.** `Step` returning `Faulted` stops the world step with `StepFault { EngineFault }`, the
   detail as the engine's code; the core still applies its own non-finite check to the bodies read back.
 - **The core's use** (data-model.md, World step order V2–V3): per substep, after the wheel model updates
