@@ -193,6 +193,15 @@ the vehicle rules: the command mapping, the wheel model, contact derivation and 
 Every flat zone has no mesh within its extent except the one named, so the ideals of US1 scenarios 1 to 3
 are not disturbed by terrain.
 
+The generator settles what the table leaves open (plan.md, T045): 2 m cells (257 × 193 samples) and an 8 m
+grid; ground flat at y = 0 outside the rolling terrain; the thin wall's near face at x = 430 (x ∈ [430, 430.1],
+z ∈ [18, 38]); the ramp centred in its zone (x ∈ [420, 430], z ∈ [87, 93]), a vertical face at its lip; the
+enclosure inside the heightfield along its border, the X sides over the full Z range and the Z sides between
+them, its long faces split into 16 m panels; and the rolling terrain as three sines, along X, Z and the
+diagonal, with wavelengths drawn from the seed in whole metres from 20 to 60 and phases from the seed, faded by
+a smoothstep over the 20 m inside each edge and scaled to a 1.0 m peak, using the core's bit-exact `SimMath.Sin`.
+Mesh IDs: 1 the thin wall, 2 the ramp, 3 to 6 the enclosure sides x = 0, x = 512, z = 0 and z = 384.
+
 ## Vehicle scenarios
 
 `VehicleScenarioCatalog` (`src/MmoEngine.SimCore.Vehicles.Server/`) defines the named streams; each is

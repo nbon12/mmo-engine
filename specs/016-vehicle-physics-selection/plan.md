@@ -1122,3 +1122,30 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   says so, and `golden write` rewrote exactly that case's `.json` and `.bin`. Because the committed case now writes
   version 3, 015's recorded-stream-format.md also changes its `unsupported-version` refusal row, the decode check 2
   row and the first decoding example, beyond the Outcomes edit T043 names, each noting that 016 prevails.
+- T044: `EngineCatalog.Create` throws `EngineNotBuiltException` (an `InvalidOperationException` whose message is
+  the line a command prints before it exits 2) for `rapier` and `jolt` with the contract's texts, and for
+  `fixture` and `bepu`, naming T047 and T075, until those tasks add the factories; T047's text now names the
+  `fixture` entry, as T075's names Bepu's. `PinFile` requires the members T025 checks, keeps every other member
+  (`toolchains`, `vectorPin`, `nativeIdentity`) in the canonical JSON, refuses a repeated top-level member, a
+  repeated or non-relative identity input, and a `fault` member in any pin file but the fixture's, where it is
+  required; a refusal is an `InvalidDataException` reading `<path>: <member>: <reason>`. The identity-preserving
+  faults are `EngineIdentityFingerprint.IdentityPreservingFaults` (the two browser faults), since the fault table
+  lands with T073, which keeps its `identityPreserving` rows equal to that list; `--fault` with another engine, or a
+  code that is not lowercase letters, digits and single hyphens, is `ArgumentException`. The committed pin files'
+  identity inputs are the adapter's project file and, for Bepu, its `packages.lock.json`; changes to the adapter's
+  or the fixture model's code are covered by `adapterRevision`, as the contract says of the shims.
+  `vehicles identity` reads the pin file and inputs under the working directory and, with no pin file (Jolt and
+  Rapier in slice 1), exits 2 with `vehicles identity: <engine>: <reason>`.
+- T045: data-model.md's Vehicle test world left the generator's details open; `VehicleWorldGenerator` settles them
+  and data-model.md now lists them: an 8 m grid; the thin wall's near face at x = 430 (x ∈ [430, 430.1],
+  z ∈ [18, 38]); the ramp centred in its zone (z ∈ [87, 93]); the enclosure inside the heightfield, the X sides
+  over the full Z range and the Z sides between them, split into 16 m panels so no triangle spans a whole side;
+  and the rolling terrain as three sines (along X, Z and the diagonal, wavelengths drawn from the seed in whole
+  metres from 20 to 60, phases from the seed), faded by a smoothstep over the 20 m inside each edge and scaled to
+  a 1.0 m peak. The sines are the core's bit-exact `SimMath.Sin`, so the file is the same on every machine. The
+  committed world is 223,612 bytes, checksum `44e663605077e68c`, with 98,304 heightfield and 696 mesh triangles.
+- T046: selection-config.md names the rules, not their wording; `SelectionConfigValidator` uses the messages T026
+  pins in 015's vocabulary, reports a problem with the whole file at `config`, as 015's configuration does, and
+  stops at binding errors (a missing, unknown, repeated or non-number member) before any rule runs. A rule whose
+  bound names another field runs only when that field passes its own rule. `SelectionConfigValidator.Load(path)`
+  reads a file of at most 1 MiB for the commands that take one. selection-config.md's Rules now say so.

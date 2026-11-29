@@ -1,0 +1,16 @@
+{
+  "formatVersion": 1,
+  "acceleration": {
+    "durationSeconds": 10,
+    "minFractionOfTopSpeed": 0.95,
+    "maxOvershootFraction": 0.02,
+    "maxTiltDeg": 10,
+    "wheelContactAfterSeconds": 1
+  },
+  "braking": { "restSpeed": 0.1, "maxDistanceFraction": 1.2 },
+  "turning": { "targetSpeed": 5, "speedBand": 0.5, "maxSeconds": 15, "maxRadiusError": 0.25 },
+  "landing": { "settleSeconds": 2, "lipAirborneWithinSteps": 3 },
+  "collision": { "withinSteps": 3, "maxClosingSpeedFraction": 0.1 },
+  "divergence": { "windowSeconds": 0.5, "maxPositionErrorMetres": 0.05, "maxOrientationErrorDeg": 1 },
+  "decision": { "tieBand": 0.1 }
+}

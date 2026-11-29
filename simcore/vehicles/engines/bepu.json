@@ -1,0 +1,39 @@
+{
+  "formatVersion": 1,
+  "engine": "bepu",
+  "release": "2.5.0-beta.33",
+  "adapterRevision": 1,
+  "sources": {
+    "repository": "https://github.com/bepu/bepuphysics2",
+    "tag": "2.5.0-beta.33",
+    "commit": "29ed466870534c413aba9eeccd813cf15d135d0b",
+    "packages": [
+      { "id": "BepuPhysics", "version": "2.5.0-beta.33", "sha256": "9c1db047cd7b3597cd808d7b94a1ef6626e0041e305bb3d8fe41aa658c3f1d03" },
+      { "id": "BepuUtilities", "version": "2.5.0-beta.33", "sha256": "d1cf1bb261720fef05d197b4de9f17e06bac6d2a6c7574a6de88bc21122c26ea" }
+    ]
+  },
+  "buildSettings": {
+    "targetFramework": "net10.0",
+    "assemblies": "net8.0",
+    "analyzer": "MMO1001-MMO1009 at Error, exemption MMO1001:system-numerics",
+    "restorePackagesWithLockFile": true
+  },
+  "engineSettings": {
+    "velocityIterations": 4,
+    "substeps": 4,
+    "continuousDetection": "Continuous",
+    "contactSpringFrequency": 30,
+    "contactSpringDampingRatio": 1,
+    "maximumRecoveryVelocity": 2,
+    "angularIntegration": "Nonconserving",
+    "threadDispatcher": "none",
+    "sleepThreshold": -1,
+    "refinementSchedulers": "no-op"
+  },
+  "historyFreeMode": "clear-and-readd-every-substep",
+  "vectorPin": "DOTNET_PreferredVectorBitWidth=128",
+  "identityInputs": [
+    "src/MmoEngine.SimCore.Vehicles.Bepu/packages.lock.json",
+    "src/MmoEngine.SimCore.Vehicles.Bepu/MmoEngine.SimCore.Vehicles.Bepu.csproj"
+  ]
+}

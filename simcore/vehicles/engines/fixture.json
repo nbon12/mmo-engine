@@ -1,0 +1,29 @@
+{
+  "formatVersion": 1,
+  "engine": "fixture",
+  "release": "fixture-1",
+  "adapterRevision": 1,
+  "fault": "none",
+  "sources": {
+    "paths": ["src/MmoEngine.SimCore.Vehicles.Fixture/"],
+    "model": "specs/016-vehicle-physics-selection/research.md R22"
+  },
+  "buildSettings": {
+    "targetFramework": "net10.0",
+    "analyzer": "MMO1001-MMO1009 at Error, no exemption"
+  },
+  "engineSettings": {
+    "integrator": "semi-implicit Euler",
+    "orientationUpdate": "quaternion, normalised",
+    "internalSubsteps": "from the configured top speed and contact tolerance",
+    "maxInternalSubsteps": 64,
+    "staticContacts": "box corners by box query, then a corner segment sweep",
+    "chassisContacts": "oriented-box separating-axis test",
+    "normalImpulse": "inelastic",
+    "friction": "Coulomb at chassisFriction"
+  },
+  "historyFreeMode": "stateless",
+  "identityInputs": [
+    "src/MmoEngine.SimCore.Vehicles.Fixture/MmoEngine.SimCore.Vehicles.Fixture.csproj"
+  ]
+}

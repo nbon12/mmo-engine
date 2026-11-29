@@ -120,6 +120,7 @@ public static class Program
             GoldenCommand.Create(stdout, stderr, logger),
             MeasureCommand.Create(stdout, logger),
             StreamsCommand.Create(stdout, stderr, logger, runStream),
+            VehiclesCommand.Create(stdout, stderr, logger),
         };
     }
 

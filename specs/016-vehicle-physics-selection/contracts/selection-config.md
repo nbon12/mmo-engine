@@ -36,7 +36,14 @@ an estimate, not a measurement.
 
 `SelectionConfigValidator` (FluentValidation, `src/MmoEngine.SimCore.Vehicles.Selection/Config/`)
 refuses an invalid file with one `<path>: <message>` per invalid field (FR-036), in the table's order.
-Every member is required, and unknown members are refused (`is not a known field`).
+Every member is required (`is required`, a missing group named once), and unknown members are refused
+(`is not a known field`). These binding errors, and a member that is repeated or not a number, stop the
+check before any rule runs; a problem with the whole file is reported at `config`. A rule whose bound names
+another field runs only when that field passes its own rule, so one invalid field gives one line. The
+messages are 015's vocabulary: `must be 1`; `must be between a and b` (for "a to b" and "at least a, at most
+b"); `must be greater than 0 and at most b`; `must be an integer between a and b`; `must be between 0 and
+<field> (<its value>)`; and `must be greater than 0 and below <field> (<its value>)`, each value in the
+invariant culture with no trailing zeros.
 
 | Path | Rule |
 | --- | --- |

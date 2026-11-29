@@ -1,0 +1,146 @@
+using System.Collections.Immutable;
+
+namespace MmoEngine.SimCore.Vehicles.Server;
+
+/// <summary>
+/// The server's engine catalog (specs/016-vehicle-physics-selection/contracts/engine-adapter.md and
+/// contracts/vehicles-cli.md, Engines): the one place that maps an engine name (<c>bepu</c>, <c>jolt</c>,
+/// <c>rapier</c>, <c>fixture</c>) to its <see cref="EngineCode"/>, its pin file
+/// <c>simcore/vehicles/engines/&lt;engine&gt;.json</c>, its <see cref="EngineIdentity"/> and its server
+/// factory. Every other shared file stays engine-neutral (FR-003), so this file may name every engine.
+/// </summary>
+/// <remarks>
+/// <para>
+/// An engine that has no server factory is refused with <see cref="EngineNotBuiltException"/>, whose
+/// message a command prints on stderr before it exits 2: Rapier, while its fit check fails (research R12),
+/// with <c>rapier: not built; its fit check failed criterion (c), see the selection report</c>; Jolt, in
+/// slice 1, with <c>jolt: not built in this slice</c>. The fixture's and Bepu's entries are added with their
+/// factories (tasks.md T047 and T075); until then they are refused the same way, naming the task.
+/// </para>
+/// <para>
+/// Names are matched ordinally: <c>Fixture</c> is not <c>fixture</c>.
+/// </para>
+/// </remarks>
+public static class EngineCatalog
+{
+    /// <summary>BepuPhysics2.</summary>
+    public const string Bepu = "bepu";
+
+    /// <summary>Jolt Physics.</summary>
+    public const string Jolt = "jolt";
+
+    /// <summary>Rapier.</summary>
+    public const string Rapier = "rapier";
+
+    /// <summary>The engine-free fixture engine (FR-035).</summary>
+    public const string Fixture = "fixture";
+
+    /// <summary>The refusal of <see cref="Rapier"/> while its fit check fails criterion (c).</summary>
+    public const string RapierNotBuilt = "rapier: not built; its fit check failed criterion (c), see the selection report";
+
+    /// <summary>The refusal of <see cref="Jolt"/> in slice 1.</summary>
+    public const string JoltNotBuilt = "jolt: not built in this slice";
+
+    /// <summary>The engine names <c>--engine</c> takes, in the contract's order.</summary>
+    public static ImmutableArray<string> Names { get; } = [Bepu, Jolt, Rapier, Fixture];
+
+    /// <summary>Whether <paramref name="engine"/> is one of <see cref="Names"/>.</summary>
+    public static bool IsKnown(string? engine) => engine is not null && Names.Contains(engine, StringComparer.Ordinal);
+
+    /// <summary>The stream header's code of <paramref name="engine"/>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="engine"/> is not one of <see cref="Names"/>.</exception>
+    public static EngineCode Code(string engine) => engine switch
+    {
+        Bepu => EngineCode.Bepu,
+        Jolt => EngineCode.Jolt,
+        Rapier => EngineCode.Rapier,
+        Fixture => EngineCode.Fixture,
+        _ => throw Unknown(engine),
+    };
+
+    /// <summary>The path of <paramref name="engine"/>'s pin file under <paramref name="repositoryRoot"/>: <c>simcore/vehicles/engines/&lt;engine&gt;.json</c>.</summary>
+    /// <exception cref="ArgumentException"><paramref name="engine"/> is not one of <see cref="Names"/>, or <paramref name="repositoryRoot"/> is null or empty.</exception>
+    public static string PinFilePath(string engine, string repositoryRoot)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
+        if (!IsKnown(engine))
+        {
+            throw Unknown(engine);
+        }
+
+        return Path.Combine(repositoryRoot, "simcore", "vehicles", "engines", engine + ".json");
+    }
+
+    /// <summary>
+    /// Reads <paramref name="engine"/>'s pin file under <paramref name="repositoryRoot"/> and checks that it
+    /// names that engine.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="engine"/> is not one of <see cref="Names"/>.</exception>
+    /// <exception cref="IOException">The pin file cannot be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">The pin file may not be read.</exception>
+    /// <exception cref="InvalidDataException">The pin file is refused, or names another engine.</exception>
+    public static PinFile ReadPinFile(string engine, string repositoryRoot)
+    {
+        var path = PinFilePath(engine, repositoryRoot);
+        var pin = PinFile.Read(path);
+        if (!string.Equals(pin.Engine, engine, StringComparison.Ordinal))
+        {
+            throw new InvalidDataException($"{path}: engine: \"{pin.Engine}\" is not {engine}, the engine the file is named for");
+        }
+
+        return pin;
+    }
+
+    /// <summary>
+    /// <paramref name="engine"/>'s identity: its code, its pin file's release, and the fingerprint of its pin
+    /// file and identity inputs under <paramref name="repositoryRoot"/> with <paramref name="fault"/> as the
+    /// <c>--fault</c> value (the fixture only), or null for the pin file's own fault.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="engine"/> is not one of <see cref="Names"/>, or <paramref name="fault"/> is refused.</exception>
+    /// <exception cref="IOException">The pin file or an identity input cannot be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">The pin file or an identity input may not be read.</exception>
+    /// <exception cref="InvalidDataException">The pin file is refused, or names another engine.</exception>
+    public static EngineIdentity Identity(string engine, string repositoryRoot, string? fault = null)
+    {
+        var pin = ReadPinFile(engine, repositoryRoot);
+        return new EngineIdentity(Code(engine), pin.Release, EngineIdentityFingerprint.Compute(pin, repositoryRoot, fault));
+    }
+
+    /// <summary>
+    /// The server factory of <paramref name="engine"/>, with the identity <see cref="Identity"/> gives for
+    /// <paramref name="repositoryRoot"/> and <paramref name="fault"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="engine"/> is not one of <see cref="Names"/>, or <paramref name="fault"/> is refused.</exception>
+    /// <exception cref="EngineNotBuiltException">The engine has no server factory; the message says why.</exception>
+    public static IVehicleEngineFactory Create(string engine, string repositoryRoot, string? fault = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
+        return engine switch
+        {
+            Rapier => throw new EngineNotBuiltException(RapierNotBuilt),
+            Jolt => throw new EngineNotBuiltException(JoltNotBuilt),
+
+            // tasks.md T047 builds the fixture's factory and T075 Bepu's, each with Identity(engine, repositoryRoot, fault).
+            Fixture => throw new EngineNotBuiltException($"{Fixture}: its engine factory is not built yet (tasks.md T047)"),
+            Bepu => throw new EngineNotBuiltException($"{Bepu}: its engine factory is not built yet (tasks.md T075)"),
+            _ => throw Unknown(engine),
+        };
+    }
+
+    private static ArgumentException Unknown(string? engine) =>
+        new($"\"{engine}\" is not an engine; --engine takes {string.Join(", ", Names)}.", nameof(engine));
+}
+
+/// <summary>
+/// Thrown by <see cref="EngineCatalog.Create"/> for an engine that has no server factory. Its message is the
+/// line a command prints on stderr before it exits 2, such as
+/// <c>rapier: not built; its fit check failed criterion (c), see the selection report</c>.
+/// </summary>
+public sealed class EngineNotBuiltException : InvalidOperationException
+{
+    /// <summary>An exception whose message is <paramref name="reason"/>.</summary>
+    public EngineNotBuiltException(string reason)
+        : base(reason)
+    {
+    }
+}
