@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The vehicle selection's tests: the fixture engine, the checks, the scenarios, Bepu's server build,
+       allocation, locks, the selection, the license scan, the fit check, the decision and the divergence
+       measurement (specs/016-vehicle-physics-selection/plan.md, Project Structure). -->
+  <PropertyGroup>
+    <!-- DOTNET_PreferredVectorBitWidth=128 for every test run: Bepu's server vector pin (FR-001, research.md R8). -->
+    <RunSettingsFilePath>$(MSBuildProjectDirectory)/vehicles.runsettings</RunSettingsFilePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\MmoEngine.SimCore.Vehicles.Server\MmoEngine.SimCore.Vehicles.Server.csproj" />
+    <ProjectReference Include="..\..\src\MmoEngine.SimCore.Vehicles.Selection\MmoEngine.SimCore.Vehicles.Selection.csproj" />
+    <ProjectReference Include="..\..\src\MmoEngine.SimCore.Cli\MmoEngine.SimCore.Cli.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="xunit.v3" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="CsCheck" />
+    <PackageReference Include="coverlet.collector" />
+    <!-- The in-memory Roslyn compile of tasks.md T060. -->
+    <PackageReference Include="Microsoft.CodeAnalysis.CSharp" />
+    <PackageReference Include="Basic.Reference.Assemblies.Net100" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 015's test helpers, linked so both test projects share one implementation. -->
+    <Compile Include="..\MmoEngine.SimCore.Tests\Support\GlobalUsings.cs" Link="Support\GlobalUsings.cs" />
+    <Compile Include="..\MmoEngine.SimCore.Tests\Support\RepoPaths.cs" Link="Support\RepoPaths.cs" />
+    <Compile Include="..\MmoEngine.SimCore.Tests\Support\TempDirectories.cs" Link="Support\TempDirectories.cs" />
+    <Compile Include="..\MmoEngine.SimCore.Tests\Support\TestRates.cs" Link="Support\TestRates.cs" />
+    <Compile Include="..\MmoEngine.SimCore.Tests\Support\SimcoreCli.cs" Link="Support\SimcoreCli.cs" />
+    <Compile Include="..\MmoEngine.SimCore.Tests\Support\QuickstartSections.cs" Link="Support\QuickstartSections.cs" />
+  </ItemGroup>
+</Project>

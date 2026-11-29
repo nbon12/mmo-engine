@@ -26,5 +26,9 @@
     <!-- Spec 015 (specs/015-shared-simulation-core/research.md R5): the determinism analyzer's Roslyn, pinned to the SDK 10.0.1xx compiler (contracts/analyzer-rules.md#roslyn-pin), and reference assemblies for the analyzer tests. Both MIT. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
     <PackageVersion Include="Basic.Reference.Assemblies.Net100" Version="1.8.14" />
+    <!-- Spec 016 (specs/016-vehicle-physics-selection/research.md R1, R16): Bepu (Apache-2.0), referenced by the Bepu adapter and host and, as metadata for the adapter backstop compile, by the analyzer tests; Mono.Cecil (MIT), referenced only by MmoEngine.SimCore.Vehicles.Selection. -->
+    <PackageVersion Include="BepuPhysics" Version="2.5.0-beta.33" />
+    <PackageVersion Include="BepuUtilities" Version="2.5.0-beta.33" />
+    <PackageVersion Include="Mono.Cecil" Version="0.11.6" />
   </ItemGroup>
 </Project>

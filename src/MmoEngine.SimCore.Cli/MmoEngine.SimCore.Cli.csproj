@@ -7,6 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="..\MmoEngine.SimCore\MmoEngine.SimCore.csproj" />
     <ProjectReference Include="..\MmoEngine.SimCore.Server\MmoEngine.SimCore.Server.csproj" />
+    <ProjectReference Include="..\MmoEngine.SimCore.Vehicles.Selection\MmoEngine.SimCore.Vehicles.Selection.csproj" />
   </ItemGroup>
   <ItemGroup>
     <PackageReference Include="System.CommandLine" />
@@ -15,5 +16,9 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="MmoEngine.SimCore.Tests" />
+    <!-- The linked Support/SimcoreCli.Run calls the internal Program.Run(args, stdout, stderr,
+         environmentName), and the vehicles' quickstart test the internal Program.CreateRootCommand()
+         (specs/016-vehicle-physics-selection/tasks.md T009). -->
+    <InternalsVisibleTo Include="MmoEngine.SimCore.Vehicles.Tests" />
   </ItemGroup>
 </Project>

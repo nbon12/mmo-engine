@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The fixture engine: a deterministic IVehicleEngine with a fault table, used to prove every check
+       and the agreement harness (specs/016-vehicle-physics-selection/plan.md, Structure Decision). It
+       references only the core and is analyzed with every rule at Error and no exemption
+       (specs/016-vehicle-physics-selection/contracts/engine-adapter.md#analyzer). -->
+  <PropertyGroup>
+    <ImplicitUsings>disable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MmoEngine.SimCore\MmoEngine.SimCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 015's wiring (specs/015-shared-simulation-core/contracts/analyzer-rules.md#wiring): an analyzer
+         only, not flowing to consumers. -->
+    <ProjectReference Include="..\MmoEngine.SimCore.Analyzers\MmoEngine.SimCore.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

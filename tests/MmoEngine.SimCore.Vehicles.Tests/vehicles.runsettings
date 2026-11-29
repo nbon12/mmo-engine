@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Every test run of MmoEngine.SimCore.Vehicles.Tests pins the JIT's vector width to 128 bits, as every
+     process that steps Bepu on the server does (FR-001, specs/016-vehicle-physics-selection/research.md R8). -->
+<RunSettings>
+  <RunConfiguration>
+    <EnvironmentVariables>
+      <DOTNET_PreferredVectorBitWidth>128</DOTNET_PreferredVectorBitWidth>
+    </EnvironmentVariables>
+  </RunConfiguration>
+</RunSettings>

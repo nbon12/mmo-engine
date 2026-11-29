@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The server-only vehicle tools sub-spec 5 can reuse: the engine catalog, content, scenarios, checks
+       and the divergence measurement (specs/016-vehicle-physics-selection/plan.md, Structure Decision).
+       Server-only and not analyzed, as 015's MmoEngine.SimCore.Server. The Jolt adapter's reference is
+       added in slice 2 (tasks.md T145). -->
+  <ItemGroup>
+    <ProjectReference Include="..\MmoEngine.SimCore.Server\MmoEngine.SimCore.Server.csproj" />
+    <ProjectReference Include="..\MmoEngine.SimCore.Vehicles.Fixture\MmoEngine.SimCore.Vehicles.Fixture.csproj" />
+    <ProjectReference Include="..\MmoEngine.SimCore.Vehicles.Bepu\MmoEngine.SimCore.Vehicles.Bepu.csproj" />
+    <ProjectReference Include="..\MmoEngine.SimCore.Vehicles.Rapier\MmoEngine.SimCore.Vehicles.Rapier.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="MmoEngine.SimCore.Vehicles.Tests" />
+  </ItemGroup>
+</Project>

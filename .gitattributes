@@ -2,3 +2,6 @@
 *.mmcd binary
 *.mmrs binary
 simcore/golden/**/*.bin binary
+# Recorded step records and window files of the vehicle selection's fixtures (specs/016-vehicle-physics-selection): binary, as above.
+simcore/vehicles/fixtures/**/*.records binary
+simcore/vehicles/fixtures/**/*.windows binary

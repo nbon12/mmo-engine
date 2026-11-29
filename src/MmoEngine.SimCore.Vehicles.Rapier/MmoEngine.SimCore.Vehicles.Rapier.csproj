@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- Rapier's adapter: bindings over the shared native ABI behind IVehicleEngine, analyzed with every
+       rule at Error and one declared exemption, MMO1008 for interop (FR-004,
+       specs/016-vehicle-physics-selection/contracts/engine-adapter.md#analyzer). -->
+  <PropertyGroup>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <!-- The interop code the LibraryImport generator emits is unsafe code. -->
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <MmoDeterminismExemption>MMO1008:interop</MmoDeterminismExemption>
+  </PropertyGroup>
+  <ItemGroup>
+    <CompilerVisibleProperty Include="MmoDeterminismExemption" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\MmoEngine.SimCore\MmoEngine.SimCore.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- 015's wiring (specs/015-shared-simulation-core/contracts/analyzer-rules.md#wiring): an analyzer
+         only, not flowing to consumers. -->
+    <ProjectReference Include="..\MmoEngine.SimCore.Analyzers\MmoEngine.SimCore.Analyzers.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

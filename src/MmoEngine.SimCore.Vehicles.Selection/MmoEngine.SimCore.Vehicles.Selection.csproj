@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- The selection's own server-only machinery: the selection configuration, the license scan, the fit
+       check, the lock sites, the orchestration, the report and the decision
+       (specs/016-vehicle-physics-selection/plan.md, Structure Decision). Mono.Cecil is confined to this
+       project (research.md R16). -->
+  <ItemGroup>
+    <ProjectReference Include="..\MmoEngine.SimCore.Vehicles.Server\MmoEngine.SimCore.Vehicles.Server.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <PackageReference Include="FluentValidation" />
+    <PackageReference Include="Mono.Cecil" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="MmoEngine.SimCore.Vehicles.Tests" />
+  </ItemGroup>
+</Project>
