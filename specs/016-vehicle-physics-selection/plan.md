@@ -1098,3 +1098,27 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `-0.25f * 0`, which is −0: the writer commits it as +0, as the contract says, while the row's independent
   oracle wrote −0's bits, so the row failed on canonicalisation rather than layout. The row now computes
   `0f - (0.25f * f)`, the same values with +0 for vehicle 0; `CanonicalisationTests` covers −0.
+- T043: `RecordedStream.SupportedVersions` is `ImmutableArray<ushort>`, not the contract's `ushort[]`, because
+  the decoder reads it and a public static array can be written by any caller; T023's
+  `Assert.Equal(new ushort[] { 1, 2 }, …)` holds and vehicle-formats.md's API says so. The stream's
+  unknown-version detail is a new two-version template, `FormatDetail.UnsupportedVersions`, from the first and
+  last supported version, built here rather than in T043a because T023's
+  `UnsupportedVersionNamesTheVersionsSupported` needs it; the input, collision and cross-build-table formats keep
+  the one-version template. Decode check 5 refuses both entity counts 0 after the `stepCount` check, the table's
+  order, which the contract now states. Open check 4 names an identity as `<engine> <release> <fingerprint>`, the
+  engine being its `EngineCode` member in lower case, so the core names no engine (FR-003). The contract left
+  `RunWindow`'s arguments open: it opens the stream with all eight checks, the reset from the initial state
+  included, then requires `startStep` to be the initial state's step or a step before the last and `count` to
+  be 1 to the entries left (`ArgumentOutOfRangeException`), resets from the start state as format `state`, and
+  requires that state's own step to be `startStep` (`ArgumentException`); a version 1 stream runs through it too,
+  with layout 1 records. A stream with no vehicle perturbs `characters[0].position.x`, as 015 does; an engine
+  factory given with a version 1 stream is not used; and the version 2 constructor refuses `default(EngineIdentity)`
+  with `ArgumentException`. 015's `ReasonCodeTests` pinned `FormatErrorCode` at 11 members, so it now pins the three
+  new codes and 14 members, and data-model.md's Reason and outcome codes table gains their row.
+- T043a: `GoldenJson` also requires a stream case's `formatVersion` to equal the version of the stream its members
+  build (015's members build version 1), so a `formatVersion` 2 case cannot be encoded as version 1 before T127
+  adds the version 2 shape. The `unsupported-version` case is only its JSON, which `golden write` builds like every
+  case, so no code under `src/MmoEngine.SimCore.Server/Golden/` or in `GoldenCommand.cs` changed; T043a's text now
+  says so, and `golden write` rewrote exactly that case's `.json` and `.bin`. Because the committed case now writes
+  version 3, 015's recorded-stream-format.md also changes its `unsupported-version` refusal row, the decode check 2
+  row and the first decoding example, beyond the Outcomes edit T043 names, each noting that 016 prevails.

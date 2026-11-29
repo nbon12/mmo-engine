@@ -145,10 +145,11 @@ readers of the divergence report, since a state carries no version; `tools/agree
 
 **Perturbation (SC-004).** For a version 2 stream that has vehicles, `StreamRunner.Run(…, perturbStep)`
 applies `MathF.BitIncrement` to `vehicles[0].position.x` after that step commits, then recanonicalises,
-reserialises and rehashes both hashes. The perturbation stream is `flat-accel-30hz`, step 15; its vehicle
-drives along +X at x ≥ 40 m, so the bits rise by exactly 1. `StreamRunner.RunWindow(…, perturbStep)` applies
-the same perturbation after that step commits when the window runs it, and nothing otherwise; the
-`browser-hidden-accumulator` fault uses it at step 16 ([data-model.md](../data-model.md#fixture-engine-and-fault-table)).
+reserialises and rehashes both hashes. A stream with no vehicle, a version 1 stream or a version 2 stream of
+characters only, perturbs `characters[0].position.x` as 015 does. The perturbation stream is
+`flat-accel-30hz`, step 15; its vehicle drives along +X at x ≥ 40 m, so the bits rise by exactly 1.
+`StreamRunner.RunWindow(…, perturbStep)` applies the same perturbation after that step commits when the window
+runs it, and nothing otherwise; the `browser-hidden-accumulator` fault uses it at step 16 ([data-model.md](../data-model.md#fixture-engine-and-fault-table)).
 
 ## Recorded stream version 2
 
@@ -222,7 +223,7 @@ checks unchanged, except that message. A version 2 stream runs, in order:
 | --- | --- | --- | --- | --- |
 | 3 | `headerLength` is 116; at least 116 bytes | `Inconsistent`; `Truncated` | 6; the length | `headerLength`; `header` |
 | 4 | the actual length equals `fileLength` | `Truncated`; `Oversized` | the actual length; `fileLength` | `fileLength` |
-| 5 | limits: `fileLength` ≤ 64 MiB, `configLength` and `vehicleConfigLength` ≤ 65,536, `initialStateLength` ≤ 1 MiB, `characterCount` ≤ 64, `vehicleCount` ≤ 256, `stepCount` in [1, 2²⁰]; both counts 0 | `Oversized`; `OutOfRange` | 108, 92, 96, 100, 18, 20, 64; 18 | that field |
+| 5 | limits: `fileLength` ≤ 64 MiB, `configLength` and `vehicleConfigLength` ≤ 65,536, `initialStateLength` ≤ 1 MiB, `characterCount` ≤ 64, `vehicleCount` ≤ 256, `stepCount` in [1, 2²⁰], in that order; then both counts 0 | `Oversized`; `OutOfRange` | 108, 92, 96, 100, 18, 20, 64; 18 | that field |
 | 6 | the block lengths sum to `fileLength`, in checked `u64` | `Inconsistent` | 108 | `fileLength` |
 | 7 | the trailer's XxHash64 | `ChecksumMismatch` | `fileLength` − 8 | `checksum` |
 | 8 | `stepHz` in [20, 60]; `engine` a known code; `releaseLength` in [1, 32]; each of the first `releaseLength` bytes of `release` printable (0x21–0x7E), every later byte zero | `OutOfRange` (`stepHz`, `engine`, `releaseLength`, and a non-printable `release` byte); `Inconsistent` (a non-zero padding byte) | 16, 22, 23, 24 + k | `stepHz`, `engine`, `releaseLength`, `release` |
@@ -273,7 +274,7 @@ public sealed class RecordedStream
 {
     public const ushort FormatVersion = 2;                       // the newest version: what the version 2 encoder writes
     public const ushort FormatVersionV1 = 1;                     // what the version 1 encoder writes (015's streams)
-    public static readonly ushort[] SupportedVersions = [1, 2];  // what the decoder accepts
+    public static readonly ImmutableArray<ushort> SupportedVersions = [1, 2];  // what the decoder accepts; immutable
     public const int HeaderLengthV2 = 116;
 
     // 015's constructor stays and builds a version 1 stream; a step with a vehicle command or a non-zero
@@ -315,7 +316,11 @@ public static class StreamRunner
     public static byte[] Run(ReadOnlySpan<byte> stream, IReadOnlyList<CollisionWorld> worlds,
                              IVehicleEngineFactory? engines, int perturbStep = -1);
     // The reset and divergence runs (research R23): from a committed record's state at startStep, count steps.
-    // The collision file overload is the hosts' RunWindow, in the same order as Run's.
+    // The collision file overload is the hosts' RunWindow, in the same order as Run's. The stream opens as in
+    // Run (checks 1 to 8); then startStep must be the initial state's step or a step of the stream before its
+    // last, and count between 1 and the entries left after it (else ArgumentOutOfRangeException); the world is
+    // reset from startState, refused as format state, whose own step must be startStep (else ArgumentException).
+    // The records are the stream's layout, 1 for a version 1 stream and 2 for a version 2 stream.
     public static byte[] RunWindow(ReadOnlySpan<byte> stream, ReadOnlySpan<byte> collisionFile,
                                    IVehicleEngineFactory? engines, ReadOnlySpan<byte> startState, uint startStep, int count,
                                    int perturbStep = -1);

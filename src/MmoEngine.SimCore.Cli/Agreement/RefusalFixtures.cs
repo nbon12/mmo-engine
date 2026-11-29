@@ -9,7 +9,9 @@ namespace MmoEngine.SimCore.Cli.Agreement;
 /// The refusal fixtures of the agreement work directory (US2 scenario 5, US6 scenarios 2 and 5;
 /// specs/015-shared-simulation-core/contracts/simcore-cli.md#manifestjson): streams every build must refuse
 /// before step 0, each with the text its error message must contain. <c>unsupported-version</c> is
-/// flat-run-30hz with its <c>u16 version</c> set to one past the reader's; <c>rules-revision</c> is
+/// flat-run-30hz with its <c>u16 version</c> set to one past the newest the reader supports (3 since 016, which
+/// made version 2 decode; specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures,
+/// "Moved"); <c>rules-revision</c> is
 /// flat-run-30hz with its <c>u32 rulesRevision</c> raised by one and its trailer rewritten, so it decodes
 /// and is refused when opened; <c>collision-missing</c> pairs flat-run-30hz with
 /// <see cref="SmallCollisionFile"/>, whose checksum it does not name.
@@ -37,16 +39,25 @@ internal static class RefusalFixtures
 
     private const int TrailerLength = 8;
 
-    /// <summary>What a build's refusal of <c>unsupported-version</c> must contain: both versions.</summary>
+    /// <summary>
+    /// What a build's refusal of <c>unsupported-version</c> must contain: the version found and every version
+    /// supported, <c>unsupported version 3; this reader supports versions 1 and 2</c>.
+    /// </summary>
     public static string UnsupportedVersionExpected { get; } = string.Create(
         CultureInfo.InvariantCulture,
-        $"unsupported version {RecordedStream.FormatVersion + 1}; this reader supports version {RecordedStream.FormatVersion}");
+        $"unsupported version {UnsupportedVersionNumber}; this reader supports versions {RecordedStream.SupportedVersions[0]} and {RecordedStream.SupportedVersions[^1]}");
 
-    /// <summary>A copy of <paramref name="stream"/> with its <c>u16 version</c> at offset 4 one past the reader's; the trailer is unchanged.</summary>
+    /// <summary>The version <c>unsupported-version</c> is written with: one past the newest supported.</summary>
+    private static ushort UnsupportedVersionNumber => RecordedStream.FormatVersion + 1;
+
+    /// <summary>
+    /// A copy of <paramref name="stream"/> with its <c>u16 version</c> at offset 4 one past the newest version
+    /// the reader supports; the trailer is unchanged.
+    /// </summary>
     public static byte[] UnsupportedVersion(ReadOnlySpan<byte> stream)
     {
         var copy = stream.ToArray();
-        BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan(VersionOffset), RecordedStream.FormatVersion + 1);
+        BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan(VersionOffset), UnsupportedVersionNumber);
         return copy;
     }
 

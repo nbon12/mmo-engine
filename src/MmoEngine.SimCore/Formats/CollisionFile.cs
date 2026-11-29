@@ -657,6 +657,9 @@ internal static class FrameText
     }
 
     /// <summary><c>headerLength is 40; version 1 has 48</c>.</summary>
-    public static string WrongHeaderLength(ushort actual, int expected) =>
-        string.Create(CultureInfo.InvariantCulture, $"headerLength is {actual}; version 1 has {expected}");
+    public static string WrongHeaderLength(ushort actual, int expected) => WrongHeaderLength(actual, expected, 1);
+
+    /// <summary><c>headerLength is 64; version 2 has 116</c>: a format's header length in its version <paramref name="version"/>.</summary>
+    public static string WrongHeaderLength(ushort actual, int expected, int version) =>
+        string.Create(CultureInfo.InvariantCulture, $"headerLength is {actual}; version {version} has {expected}");
 }

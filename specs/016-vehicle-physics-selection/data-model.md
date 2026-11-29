@@ -381,4 +381,5 @@ replacement.
 | License failure | `LicenseNotAllowed`, `NoLicense`, `UnparseableExpression` |
 | Build outcome | `Built`, `BuildFailed`, `BuildTimedOut` |
 | Step fault (added) | `VehicleOutOfBounds` = 3, `EngineFault` = 4, after 015's `None` = 0, `NonFinite` = 1 and `QueryCapacityExceeded` = 2 |
+| Format error (added) | `VehicleRulesRevisionMismatch` = 11 and `EngineIdentityMismatch` = 12 (NotComparable), `EngineMissing` = 13 (Refused), after 015's ten codes ending with `RulesRevisionMismatch` = 10 ([vehicle-formats.md](contracts/vehicle-formats.md#opening-a-version-2-stream-to-run)) |
 | Engine result (adapter) | `Ok`, `Faulted` (with the engine's code), `LoadRefused` |

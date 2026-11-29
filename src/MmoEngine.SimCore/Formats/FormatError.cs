@@ -23,6 +23,12 @@ internal enum FormatDetail : byte
     /// <summary><c>unsupported version {a}; this reader supports version {b}</c>.</summary>
     UnsupportedVersion,
 
+    /// <summary>
+    /// <c>unsupported version {a}; this reader supports versions {b} and {c}</c>: a reader of two versions,
+    /// the recorded stream's since 016 (specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#decoding).
+    /// </summary>
+    UnsupportedVersions,
+
     /// <summary><c>the file declares {a} bytes, {b} are present</c>.</summary>
     DeclaredLength,
 
@@ -112,6 +118,7 @@ public readonly struct FormatError : IEquatable<FormatError>
         FormatDetail.ExpectedLength => string.Create(CultureInfo.InvariantCulture, $"{_a} bytes expected, got {_b}"),
         FormatDetail.UnknownFormatId => string.Create(CultureInfo.InvariantCulture, $"format identifier 0x{_a:X2} is not 0x{_b:X2}"),
         FormatDetail.UnsupportedVersion => string.Create(CultureInfo.InvariantCulture, $"unsupported version {_a}; this reader supports version {_b}"),
+        FormatDetail.UnsupportedVersions => string.Create(CultureInfo.InvariantCulture, $"unsupported version {_a}; this reader supports versions {_b} and {_c}"),
         FormatDetail.DeclaredLength => string.Create(CultureInfo.InvariantCulture, $"the file declares {_a} bytes, {_b} are present"),
         FormatDetail.CountsNeed => string.Create(CultureInfo.InvariantCulture, $"the counts need {_a} bytes; fileLength is {_b}"),
         FormatDetail.ChecksumMismatch => string.Create(CultureInfo.InvariantCulture, $"the trailer is {_a:x16}, the content hashes to {_b:x16}"),

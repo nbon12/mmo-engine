@@ -5,7 +5,7 @@
   "kind": "refusal",
   "base": "two-steps",
   "mutations": [
-    { "op": "write", "offset": 4, "hex": "0200" }
+    { "op": "write", "offset": 4, "hex": "0300" }
   ],
   "expectedError": { "code": "UnsupportedVersion", "offset": 4, "field": "version" }
 }

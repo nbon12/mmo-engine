@@ -120,16 +120,24 @@ public static class GoldenJson
             throw Problem("$.format", $"\"{format}\" is not the folder's format \"{folderFormat}\"");
         }
 
-        int expectedVersion = format switch
-        {
-            InputFormat => InputCodec.FormatVersion,
-            CollisionFormat => CollisionFile.FormatVersion,
-            _ => RecordedStream.FormatVersion,
-        };
         var version = (int)Integer(Required(root, RootPath, "formatVersion"), "$.formatVersion", 0, ushort.MaxValue);
-        if (version != expectedVersion)
+        if (format == StreamFormat)
         {
-            throw Problem("$.formatVersion", $"{version} is not {expectedVersion}, the {format} format's version");
+            // 016: the stream folder holds version 1 cases (015's) and version 2 cases, the decoder's
+            // RecordedStream.SupportedVersions (contracts/vehicle-formats.md#golden-fixtures, "JSON").
+            var supported = RecordedStream.SupportedVersions;
+            if (!supported.Contains((ushort)version))
+            {
+                throw Problem("$.formatVersion", $"{version} is not {string.Join(", ", supported.Take(supported.Length - 1))} or {supported[^1]}, the {format} format's versions");
+            }
+        }
+        else
+        {
+            int expectedVersion = format == InputFormat ? InputCodec.FormatVersion : CollisionFile.FormatVersion;
+            if (version != expectedVersion)
+            {
+                throw Problem("$.formatVersion", $"{version} is not {expectedVersion}, the {format} format's version");
+            }
         }
 
         var caseName = Text(Required(root, RootPath, "case"), "$.case");
@@ -321,6 +329,12 @@ public static class GoldenJson
         }
 
         var stream = new RecordedStream(rulesRevision, stepHz, seed, matchSalt, collisionChecksum, config, initialState, steps);
+        if (version != stream.Version)
+        {
+            // A case's formatVersion is its stream's version: 015's members describe a version 1 stream.
+            throw Problem("$.formatVersion", $"{version} is not {stream.Version}, the version of a stream case with 015's members");
+        }
+
         if (characterCount != stream.CharacterCount)
         {
             throw Problem("$.characterCount", $"{characterCount} is not the initial state's characterCount, {stream.CharacterCount}");

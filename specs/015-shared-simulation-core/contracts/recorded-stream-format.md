@@ -136,7 +136,7 @@ failure. Steps 1 to 6 read only the header and allocate nothing.
 | # | Check | Code | Offset | Field |
 | --- | --- | --- | --- | --- |
 | 1 | at least 4 bytes; then `magic` is `MMRS` | `Truncated`; `UnknownMagic` | the length; 0 | `magic` |
-| 2 | at least 6 bytes; then `version` is 1 | `Truncated`; `UnsupportedVersion` | the length; 4 | `version` |
+| 2 | at least 6 bytes; then `version` is 1 (016: 1 or 2, [vehicle-formats.md](../../016-vehicle-physics-selection/contracts/vehicle-formats.md#decoding)) | `Truncated`; `UnsupportedVersion` | the length; 4 | `version` |
 | 3 | at least 8 bytes; `headerLength` is 64; at least 64 bytes | `Truncated`; `Inconsistent`; `Truncated` | the length; 6; the length | `headerLength`; `headerLength`; `header` |
 | 4 | the actual length equals `fileLength`: fewer bytes, or more | `Truncated`; `Oversized` | the actual length; `fileLength` | `fileLength` |
 | 5 | limits: `fileLength` ≤ 64 MiB; `configLength` ≤ 65,536; `initialStateLength` ≤ 1 MiB; `characterCount` in [1, 64]; `stepCount` in [1, 2²⁰] | `Oversized` above a limit, `OutOfRange` for a zero count | 56, 44, 48, 14, 16 | that field |
@@ -149,7 +149,9 @@ failure. Steps 1 to 6 read only the header and allocate nothing.
 | 12 | each step entry in order: `step`, `commandCount`, then each command's index and input; the entries fill the block exactly | `Inconsistent` (step number, command count, ascending index, block fill); `OutOfRange` (index); the input codec's codes | the field's offset | `steps[i].<path>` |
 
 - The version is checked before any other field, so a stream from another version is refused as
-  `UnsupportedVersion` naming both versions, whatever its length (US2 scenario 5, US6 scenario 2).
+  `UnsupportedVersion` naming the version found and every version supported, whatever its length (US2
+  scenario 5, US6 scenario 2). Since 016, which prevails, the reader supports versions 1 and 2, so the
+  first example below names version 3.
 - The checksum comes before the values, so a corrupted file is refused as corrupted. A test that
   needs to reach a value check rewrites the trailer first (`fixChecksum`).
 - Decoding does not check the rules revision, the collision data or the configuration's values.
@@ -159,7 +161,7 @@ failure. Steps 1 to 6 read only the header and allocate nothing.
 Messages have the shape `"<format> <field> at offset <n>: <detail>"`, with format `stream`:
 
 ```text
-stream version at offset 4: unsupported version 2; this reader supports version 1
+stream version at offset 4: unsupported version 3; this reader supports versions 1 and 2
 stream fileLength at offset 56: the blocks need 951 bytes; fileLength is 950
 stream config.entries[1].fieldId at offset 72: field 0x0001 is not above 0x0002
 stream config.input.weaponSlots at offset 756: field 0x5001 is missing
@@ -210,8 +212,13 @@ version. A stream the server build refuses fails `agreement prepare` instead
 | --- | --- |
 | Match | every step's record equals the server build's and its hash equals the expected hash |
 | Diverged | some step differs: the report names the stream, the first divergent step, the build and every differing field ([divergence report](state-serialization.md#divergence-report)) |
-| NotComparable | the stream's format version or rules revision differs from the core's; the report names both values |
-| Refused | any other refusal while decoding or opening (a format error, `CollisionDataMissing`, an invalid configuration, an initial state the world refuses), or a step that faults while running (`StepFaultException`) |
+| NotComparable | the stream's format version or rules revision, or (016) its vehicle rules revision or engine identity, differs from the core's; the report names both values |
+| Refused | any other refusal while decoding or opening (a format error, `CollisionDataMissing`, (016) `EngineMissing`, an invalid configuration, an initial state the world refuses), or a step that faults while running (`StepFaultException`) |
+
+016 prevails for these two rows: stream version 2 adds `VehicleRulesRevisionMismatch` and
+`EngineIdentityMismatch` (NotComparable) and `EngineMissing` (Refused, a missing input like
+`CollisionDataMissing`), as its [vehicle-formats.md](../../016-vehicle-physics-selection/contracts/vehicle-formats.md#opening-a-version-2-stream-to-run)
+says.
 
 Only Match passes. The exit codes are in [simcore-cli.md](simcore-cli.md).
 
@@ -326,7 +333,7 @@ a format error, so its JSON holds `expectedConfigErrors`, a list of `{ path, mes
 | Case | Mutations | Code | Offset | Field |
 | --- | --- | --- | --- | --- |
 | `unknown-magic` | `write 0 "4d4d5258"` (`MMRX`) | `UnknownMagic` | 0 | `magic` |
-| `unsupported-version` | `write 4 "0200"` | `UnsupportedVersion` (the suite reports NotComparable) | 4 | `version` |
+| `unsupported-version` | `write 4 "0300"` (016 prevails: version 2 decodes since 016, so the case writes version 3, [vehicle-formats.md](../../016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures)) | `UnsupportedVersion` (the suite reports NotComparable) | 4 | `version` |
 | `header-length` | `write 6 "4800"` (72) | `Inconsistent` | 6 | `headerLength` |
 | `short-header` | `truncate 40` | `Truncated` | 40 | `header` |
 | `truncated` | `truncate 900` | `Truncated` | 900 | `fileLength` |

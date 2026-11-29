@@ -13,7 +13,8 @@ namespace MmoEngine.SimCore.Tests.World;
 
 /// <summary>
 /// Every reason and outcome code has the value data-model.md#reason-and-outcome-codes gives it (with the
-/// two step faults specs/016-vehicle-physics-selection/data-model.md#reason-and-outcome-codes adds), and
+/// two step faults and the three format error codes specs/016-vehicle-physics-selection/data-model.md#reason-and-outcome-codes
+/// adds), and
 /// each enum has exactly the contract's members and underlying type. A value never changes meaning:
 /// the codes are written into the hashed state, the formats and the config block, so a renumbered or
 /// added member fails here first.
@@ -77,6 +78,9 @@ public sealed class ReasonCodeTests
     [InlineData(typeof(FormatErrorCode), "ChecksumMismatch", 8L)]
     [InlineData(typeof(FormatErrorCode), "CollisionDataMissing", 9L)]
     [InlineData(typeof(FormatErrorCode), "RulesRevisionMismatch", 10L)]
+    [InlineData(typeof(FormatErrorCode), "VehicleRulesRevisionMismatch", 11L)]
+    [InlineData(typeof(FormatErrorCode), "EngineIdentityMismatch", 12L)]
+    [InlineData(typeof(FormatErrorCode), "EngineMissing", 13L)]
     [InlineData(typeof(Buttons), "Forward", 0x0001L)]
     [InlineData(typeof(Buttons), "Back", 0x0002L)]
     [InlineData(typeof(Buttons), "Left", 0x0004L)]
@@ -120,7 +124,7 @@ public sealed class ReasonCodeTests
     [InlineData(typeof(CharacterFlags), 2, typeof(byte), true)]
     [InlineData(typeof(WeaponFlags), 1, typeof(byte), true)]
     [InlineData(typeof(StepFaultCode), 5, typeof(byte), false)]
-    [InlineData(typeof(FormatErrorCode), 11, typeof(byte), false)]
+    [InlineData(typeof(FormatErrorCode), 14, typeof(byte), false)]
     [InlineData(typeof(Buttons), 10, typeof(ushort), true)]
     public void EveryEnumHasExactlyTheContractMembersAndUnderlyingType(Type enumType, int memberCount, Type underlyingType, bool isFlags)
     {

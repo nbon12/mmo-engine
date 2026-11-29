@@ -239,7 +239,7 @@ prints it:
 | --- | --- |
 | Match | `<name>: match, <steps> steps, final <hash>` |
 | Diverged | the divergence report against the expected hashes, which starts `DIVERGED stream <name>, build server, first divergent step <n>, against the expected hashes` and gives both hashes |
-| NotComparable | `NOT COMPARABLE stream <name>: ` and both values, for example `rules revision 1 in the stream; this core implements rules revision 2`, or `unsupported version 2; this reader supports version 1` |
+| NotComparable | `NOT COMPARABLE stream <name>: ` and both values, for example `rules revision 1 in the stream; this core implements rules revision 2`, or `unsupported version 3; this reader supports versions 1 and 2` (016 prevails: it made stream version 2 decode, so the unknown version is one past the newest supported, [vehicle-formats.md](../../016-vehicle-physics-selection/contracts/vehicle-formats.md#decoding)) |
 | Refused | `REFUSED stream <name>: ` and the error's message, for example `stream collisionChecksum at offset 36: collision data 9224e3fa3b3fca9c was not supplied` when the named collision file is not in `--content`; for an invalid configuration, `REFUSED stream <name>: the configuration is invalid` followed by one `  <path>: <message>` line per error, indented two spaces; for a step that faults while running, `REFUSED stream <name>: step <n> faulted: <code> at <path>` (the `StepFaultException`'s message) |
 
 The last line is `streams verify: <n> streams, <m> match, <d> diverged, <c> not comparable, <r> refused`.
@@ -577,7 +577,7 @@ Playwright spec asserts `inWorker` and `crossOriginIsolated`
       "name": "unsupported-version",
       "stream": "refusals/unsupported-version.mmrs",
       "collision": "collision/5be1c0d2a4f39e70.mmcd",
-      "expected": "unsupported version 2; this reader supports version 1"
+      "expected": "unsupported version 3; this reader supports versions 1 and 2"
     },
     {
       "name": "rules-revision",
@@ -607,7 +607,7 @@ Playwright spec asserts `inWorker` and `crossOriginIsolated`
 | `batch` | the batch inputs, or null when the stream is not batchable |
 | `perturbation` | the stream, the step number and the field the one-ulp check expects (SC-002); the stream is `flat-run-30hz`, the step its middle step |
 | `tables` | the cross-build table inputs, their config block and the server's results, relative to the work directory ([wasm-api.md](wasm-api.md#cross-build-tables)) |
-| `refusals[]` | each must be refused before step 0 by every build, with an error message containing `expected` (US2 scenario 5, US6 scenarios 2 and 5). `unsupported-version` is `flat-run-30hz` with its version set to 2; `rules-revision` is `flat-run-30hz` with its rules revision raised by one and its trailer rewritten, so it decodes and is refused when opened; `collision-missing` pairs it with a small collision file whose checksum it does not name |
+| `refusals[]` | each must be refused before step 0 by every build, with an error message containing `expected` (US2 scenario 5, US6 scenarios 2 and 5). `unsupported-version` is `flat-run-30hz` with its version set to one past the newest supported (3 since 016, which prevails: it made stream version 2 decode, [vehicle-formats.md](../../016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures)); `rules-revision` is `flat-run-30hz` with its rules revision raised by one and its trailer rewritten, so it decodes and is refused when opened; `collision-missing` pairs it with a small collision file whose checksum it does not name |
 
 ### Build names
 

@@ -144,7 +144,7 @@ public static class DivergenceReport
     /// <summary>
     /// The line for a stream in another format version or rules revision (US2 scenario 5):
     /// <c>NOT COMPARABLE stream &lt;name&gt;: &lt;detail&gt;</c>, the refusal's detail naming both values,
-    /// such as <c>unsupported version 2; this reader supports version 1</c> or
+    /// such as <c>unsupported version 3; this reader supports versions 1 and 2</c> or
     /// <c>rules revision 2 in the stream; this core implements rules revision 1</c>.
     /// </summary>
     /// <exception cref="ArgumentNullException">The stream name is null.</exception>

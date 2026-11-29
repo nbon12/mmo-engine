@@ -421,6 +421,37 @@ public sealed class SimWorld
         return SerialiseAndCommit(_step);
     }
 
+    /// <summary>
+    /// The one-ulp perturbation of a version 2 stream with vehicles (016, SC-004,
+    /// specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#step-record-version-2): applies
+    /// <see cref="MathF.BitIncrement"/> to the committed <c>position.x</c> of vehicle index 0, then re-runs stage 6
+    /// on that state with the committed step's events (recanonicalise, finite check, reserialise, and the hash;
+    /// the caller hashes the version 1 part from the state) and recommits it under the same step number. Later
+    /// steps continue from the perturbed state. A fault (a position that becomes non-finite) commits nothing and
+    /// reports hash 0 with the committed step.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The world has no vehicle.</exception>
+    internal StepReport PerturbFirstVehiclePositionX()
+    {
+        if (_vehicleCount == 0)
+        {
+            throw new InvalidOperationException("The world has no vehicle to perturb.");
+        }
+
+        // As PerturbFirstCharacterPositionX: the committed state becomes the next state, unchanged but for the
+        // one field, and the event buffers, the vehicle stages' included, still hold the committed step's events.
+        _characters.AsSpan(0, _characterCount).CopyTo(_nextCharacters);
+        _weapons.AsSpan(0, _characterCount * _weaponSlots).CopyTo(_nextWeapons);
+        _projectiles.AsSpan(0, _projectileCount).CopyTo(_nextProjectiles);
+        _vehicles.AsSpan(0, _vehicleCount).CopyTo(_nextVehicles);
+        _nextProjectileCount = _projectileCount;
+        _nextNextProjectileId = _nextProjectileId;
+        ref var first = ref _nextVehicles[0];
+        var position = first.Position;
+        first.Position = new Vec3(MathF.BitIncrement(position.X), position.Y, position.Z);
+        return SerialiseAndCommit(_step);
+    }
+
     private static int WidestBoxCandidates(CompiledConfig config, CollisionWorld collision)
     {
         ArgumentNullException.ThrowIfNull(config);

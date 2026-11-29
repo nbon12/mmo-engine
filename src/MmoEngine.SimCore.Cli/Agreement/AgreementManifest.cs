@@ -355,9 +355,15 @@ internal sealed record ManifestVersions(int FormatVersion, uint? RulesRevision, 
 /// <summary>The format versions: input command, collision data and recorded stream.</summary>
 internal sealed record ManifestFormats(int InputCommand, int CollisionData, int RecordedStream)
 {
-    /// <summary>This build's format versions.</summary>
+    /// <summary>
+    /// This build's format versions for a version 1 manifest: the recorded stream's is
+    /// <c>RecordedStream.FormatVersionV1</c>, the version 015's work directories hold, not the newest
+    /// <c>RecordedStream.FormatVersion</c> (016), so <c>agreement prepare</c> without <c>--engine</c> writes
+    /// 015's manifest unchanged and <c>compare</c> reads it as before
+    /// (specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#api).
+    /// </summary>
     public static ManifestFormats Current { get; } =
-        new(InputCodec.FormatVersion, CollisionFile.FormatVersion, Formats.RecordedStream.FormatVersion);
+        new(InputCodec.FormatVersion, CollisionFile.FormatVersion, Formats.RecordedStream.FormatVersionV1);
 }
 
 /// <summary>One stream of the manifest; paths are relative to the work directory.</summary>

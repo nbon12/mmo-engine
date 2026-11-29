@@ -35,4 +35,22 @@ public enum FormatErrorCode : byte
 
     /// <summary>A stream's rules revision differs from the core's; reported as not comparable.</summary>
     RulesRevisionMismatch = 10,
+
+    /// <summary>
+    /// A version 2 stream's vehicle rules revision differs from the core's (016); reported as not comparable,
+    /// never as diverged (specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#opening-a-version-2-stream-to-run).
+    /// </summary>
+    VehicleRulesRevisionMismatch = 11,
+
+    /// <summary>
+    /// A version 2 stream's engine identity differs from the supplied engine factory's (016); reported as not
+    /// comparable, never as diverged.
+    /// </summary>
+    EngineIdentityMismatch = 12,
+
+    /// <summary>
+    /// A version 2 stream was opened without an engine factory (016): a missing input, like
+    /// <see cref="CollisionDataMissing"/>, so it is refused rather than not comparable.
+    /// </summary>
+    EngineMissing = 13,
 }
