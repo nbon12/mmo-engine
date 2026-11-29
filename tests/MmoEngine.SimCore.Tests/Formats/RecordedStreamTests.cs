@@ -49,8 +49,8 @@ public sealed class RecordedStreamTests
         "3-bytes",
         "unknown-magic",
         "5-bytes",
-        "version-2",
-        "version-2-truncated-to-6",
+        "version-3",
+        "version-3-truncated-to-6",
         "7-bytes",
         "header-length-72",
         "truncated-to-40",
@@ -165,8 +165,10 @@ public sealed class RecordedStreamTests
 
     /// <summary>
     /// US6 scenarios 2 to 4 for the frame: checks 1–4 and 7 of contracts/recorded-stream-format.md#decoding,
-    /// in contract order. The version comes before the length, so a version-2 stream cut to 6 bytes is
-    /// refused as <c>UnsupportedVersion</c>, and the checksum comes before any value.
+    /// in contract order. The version comes before the length, so a version-3 stream cut to 6 bytes is
+    /// refused as <c>UnsupportedVersion</c>, and the checksum comes before any value. Version 3 is the
+    /// unknown version since 016 made version 2 decode (FR-016, contracts/vehicle-formats.md#golden-fixtures,
+    /// "Moved"), so the detail names both supported versions.
     /// </summary>
     [Theory]
     [MemberData(nameof(FrameCases))]
@@ -178,13 +180,18 @@ public sealed class RecordedStreamTests
             "3-bytes" => new Refusal(bytes[..3], FormatErrorCode.Truncated, 3, "magic"),
             "unknown-magic" => new Refusal(Write(bytes, 0, "4d4d5258"), FormatErrorCode.UnknownMagic, 0, "magic"),
             "5-bytes" => new Refusal(bytes[..5], FormatErrorCode.Truncated, 5, "version"),
-            "version-2" => new Refusal(
-                Write(bytes, 4, "0200"),
+            "version-3" => new Refusal(
+                Write(bytes, 4, "0300"),
                 FormatErrorCode.UnsupportedVersion,
                 4,
                 "version",
-                Message: "stream version at offset 4: unsupported version 2; this reader supports version 1"),
-            "version-2-truncated-to-6" => new Refusal(Write(bytes, 4, "0200")[..6], FormatErrorCode.UnsupportedVersion, 4, "version"),
+                Message: "stream version at offset 4: unsupported version 3; this reader supports versions 1 and 2"),
+            "version-3-truncated-to-6" => new Refusal(
+                Write(bytes, 4, "0300")[..6],
+                FormatErrorCode.UnsupportedVersion,
+                4,
+                "version",
+                Message: "stream version at offset 4: unsupported version 3; this reader supports versions 1 and 2"),
             "7-bytes" => new Refusal(bytes[..7], FormatErrorCode.Truncated, 7, "headerLength"),
             "header-length-72" => new Refusal(Write(bytes, 6, "4800"), FormatErrorCode.Inconsistent, 6, "headerLength"),
             "truncated-to-40" => new Refusal(bytes[..40], FormatErrorCode.Truncated, 40, "header"),

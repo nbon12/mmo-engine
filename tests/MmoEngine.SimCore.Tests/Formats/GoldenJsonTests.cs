@@ -138,6 +138,10 @@ public sealed class GoldenJsonTests
 
         // A formatVersion other than the format's, a field the case's shape does not have, and an enum name that is no member.
         { Edited(Node(InputExampleJson), "formatVersion", root => root["formatVersion"] = 2), "$.formatVersion: 2 is not 1, the input format's version" },
+
+        // A stream case whose formatVersion is no stream version: the stream folder reads RecordedStream.SupportedVersions, 1 and 2 since 016
+        // (FR-016, specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures, "JSON").
+        { Edited(SeededStreamCase(), "formatVersion", root => root["formatVersion"] = 3), "$.formatVersion: 3 is not 1 or 2, the stream format's versions" },
         { Edited(Node(InputExampleJson), "extra", root => root["extra"] = 1), "$.extra: is not a field of a valid input case" },
         { Edited(Node(InputExampleJson), "validate", root => root["validate"]!["expected"] = "Accepted"), "$.validate.expected: \"Accepted\" is not a InputRejection" },
 
@@ -303,7 +307,8 @@ public sealed class GoldenJsonTests
     /// with 7 digits; a float <c>value</c> that does not parse to its bits, or that is a string; a
     /// <c>fieldId</c> with 3 digits; an unknown <c>kind</c>; a refusal with neither <c>expectedError</c> nor
     /// <c>expectedConfigErrors</c>, or with both; <c>aimYaw</c> 65536, which does not fit a u16, or written as
-    /// a string, a fraction or a number beyond 64 bits; a <c>formatVersion</c> other than the format's; a
+    /// a string, a fraction or a number beyond 64 bits; a <c>formatVersion</c> other than the format's (for
+    /// a stream case, <c>3 is not 1 or 2, the stream format's versions</c>, since 016 added version 2); a
     /// field the case's shape does not have; an enum name that is no member; the code <c>None</c>; a
     /// <c>refusedAt</c> other than <c>open</c>, or on an input case; configuration errors or
     /// <c>collisionFixtures</c> on a case that is not refused when opened, and no <c>collisionFixtures</c> on
@@ -320,6 +325,79 @@ public sealed class GoldenJsonTests
         var thrown = Assert.Throws<GoldenCaseException>(() => Parse(json));
 
         Assert.Equal(expectedMessage, thrown.Message);
+    }
+
+    /// <summary>
+    /// FR-016 and specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures ("JSON"):
+    /// Given each of 015's 32 committed stream cases (the contract's table, <see cref="GoldenFixtures.ContractCaseNames"/>),
+    /// whose JSON has <c>formatVersion</c> 1, When <c>GoldenJson.Parse</c> reads it after the stream folder
+    /// accepts versions 1 and 2, Then it parses as a version 1 case of its kind and name: a valid case is a
+    /// <see cref="StreamValidCase"/> whose <c>EncodeBin()</c> is the committed <c>.bin</c> byte for byte,
+    /// with <c>u16</c> 1 at offset 4 and header length 64 (so it still encodes as version 1);
+    /// a refusal case is a <see cref="GoldenRefusalCase"/> with <c>FormatVersion</c> 1, the moved
+    /// <c>unsupported-version</c> included, whose mutation now writes version 3.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Committed015StreamCases))]
+    public void Every015StreamCaseStillParsesAsVersion1(string caseName)
+    {
+        using (var document = GoldenFixtures.ReadJson("stream", caseName))
+        {
+            Assert.True(
+                document.RootElement.GetProperty("formatVersion").GetInt32() == 1,
+                $"stream/{caseName}.json: formatVersion is {document.RootElement.GetProperty("formatVersion").GetRawText()}, not 015's 1");
+        }
+
+        var parsed = GoldenJson.Parse("stream", caseName + ".json", GoldenFixtures.ReadJsonBytes("stream", caseName));
+
+        Assert.Equal("stream", parsed.Format);
+        Assert.Equal(1, parsed.FormatVersion);
+        Assert.Equal(caseName, parsed.Case);
+        switch (parsed)
+        {
+            case StreamValidCase valid:
+                {
+                    Assert.Equal(GoldenKind.Valid, valid.Kind);
+                    var encoded = valid.EncodeBin();
+                    Assert.Equal((ushort)1, BinaryPrimitives.ReadUInt16LittleEndian(encoded.AsSpan(4)));
+                    Assert.Equal((ushort)StreamHeaderLength, BinaryPrimitives.ReadUInt16LittleEndian(encoded.AsSpan(6)));
+                    Assert.True(
+                        encoded.AsSpan().SequenceEqual(GoldenFixtures.ReadBin("stream", caseName)),
+                        $"stream/{caseName}: EncodeBin() is not the committed .bin");
+                    break;
+                }
+
+            case GoldenRefusalCase refusal:
+                Assert.Equal(GoldenKind.Refusal, refusal.Kind);
+                if (caseName == "unsupported-version")
+                {
+                    var write = Assert.Single(refusal.Mutations);
+                    Assert.Equal("write", write.Op);
+                    Assert.Equal(4L, write.Offset);
+                    Assert.Equal("0300", write.Hex);
+                }
+
+                break;
+
+            default:
+                Assert.Fail($"stream/{caseName} parsed as a {parsed.GetType().Name}, not a stream valid case or a refusal case");
+                break;
+        }
+    }
+
+    /// <summary>Rows of <see cref="Every015StreamCaseStillParsesAsVersion1"/>: 015's 32 stream case names, in the contract's order.</summary>
+    public static TheoryData<string> Committed015StreamCases
+    {
+        get
+        {
+            var data = new TheoryData<string>();
+            foreach (var name in GoldenFixtures.ContractCaseNames("stream"))
+            {
+                data.Add(name);
+            }
+
+            return data;
+        }
     }
 
     /// <summary>

@@ -55,7 +55,7 @@ public sealed class SimCoreExportsTests
         "flat-run-30hz",
         "fuzz-all-buttons",
         "flat-run-30hz-perturbed",
-        "flat-run-30hz-version-2",
+        "flat-run-30hz-version-3",
     ];
 
     /// <summary>
@@ -218,9 +218,10 @@ public sealed class SimCoreExportsTests
     /// <c>RunStream(stream, test-world, -1)</c> equals <c>StreamRunner.Run(stream, test-world)</c>;
     /// <c>flat-run-30hz-perturbed</c>, where <c>RunStream(flat-run-30hz, test-world, 15)</c> equals
     /// <c>StreamRunner.Run(…, perturbStep: 15)</c> and differs from the unperturbed records; and
-    /// <c>flat-run-30hz-version-2</c>, a copy with its version byte set to 2, where <c>RunStream</c> throws a
+    /// <c>flat-run-30hz-version-3</c>, a copy with its version byte set to 3 (one past the newest supported
+    /// version since 016 made version 2 decode, FR-016), where <c>RunStream</c> throws a
     /// <see cref="CoreFormatException"/> whose message contains
-    /// <c>unsupported version 2; this reader supports version 1</c>.
+    /// <c>unsupported version 3; this reader supports versions 1 and 2</c>.
     /// </summary>
     [Theory]
     [MemberData(nameof(RunStreamCases))]
@@ -245,13 +246,13 @@ public sealed class SimCoreExportsTests
                     break;
                 }
 
-            case "flat-run-30hz-version-2":
+            case "flat-run-30hz-version-3":
                 {
                     var flatRun = CommittedStreamInputs.Load("flat-run-30hz");
-                    var versionTwo = (byte[])flatRun.Stream.Clone();
-                    BinaryPrimitives.WriteUInt16LittleEndian(versionTwo.AsSpan(4, 2), 2);
-                    var refused = Assert.Throws<CoreFormatException>(() => SimCoreExports.RunStream(versionTwo, flatRun.Collision, -1));
-                    Assert.Contains("unsupported version 2; this reader supports version 1", refused.Message, StringComparison.Ordinal);
+                    var versionThree = (byte[])flatRun.Stream.Clone();
+                    BinaryPrimitives.WriteUInt16LittleEndian(versionThree.AsSpan(4, 2), 3);
+                    var refused = Assert.Throws<CoreFormatException>(() => SimCoreExports.RunStream(versionThree, flatRun.Collision, -1));
+                    Assert.Contains("unsupported version 3; this reader supports versions 1 and 2", refused.Message, StringComparison.Ordinal);
                     break;
                 }
 

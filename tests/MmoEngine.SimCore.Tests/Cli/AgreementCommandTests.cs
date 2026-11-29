@@ -70,6 +70,13 @@ public sealed class AgreementCommandTests
     /// <summary>The stream header's <c>u16 version</c> offset.</summary>
     private const int VersionOffset = 4;
 
+    /// <summary>
+    /// The stream format version of the <c>not-comparable</c> copy and the <c>unsupported-version</c> refusal:
+    /// one past the newest supported version, 3 since 016 made version 2 decode (FR-016,
+    /// specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures, "Moved").
+    /// </summary>
+    private const ushort UnsupportedStreamVersion = 3;
+
     /// <summary>The stream header's <c>u32 rulesRevision</c> offset.</summary>
     private const int RulesRevisionOffset = 8;
 
@@ -107,7 +114,7 @@ public sealed class AgreementCommandTests
     public static TheoryData<string, string> RefusedStreamCases => new()
     {
         { "refused", $"REFUSED stream {FlatRun30}: stream collisionChecksum at offset 36: collision data {TestWorldChecksum():x16} was not supplied" },
-        { "not-comparable", $"NOT COMPARABLE stream {FlatRun30}: unsupported version 2; this reader supports version 1" },
+        { "not-comparable", $"NOT COMPARABLE stream {FlatRun30}: unsupported version 3; this reader supports versions 1 and 2" },
     };
 
     public static TheoryData<string> TablesMismatchCases => ["flipped-bit", "error-file"];
@@ -398,7 +405,7 @@ public sealed class AgreementCommandTests
     /// versions, instead of reporting a divergence): Given a <c>--streams</c> temp directory holding one
     /// copy of <c>flat-run-30hz.mmrs</c> and <c>--config</c> default.json, with (<c>refused</c>) the copy
     /// unchanged and an empty, existing <c>--content</c> directory, so the collision data it names is not
-    /// supplied, or (<c>not-comparable</c>) the copy's <c>u16</c> at offset 4 set to 2 and <c>--content</c>
+    /// supplied, or (<c>not-comparable</c>) the copy's <c>u16</c> at offset 4 set to 3 and <c>--content</c>
     /// the committed content, When <c>agreement prepare</c> runs, Then it exits 2, stdout holds exactly once
     /// the line <paramref name="expectedLine"/> and no line starting with <c>DIVERGED</c>, and no
     /// <c>manifest.json</c> is written.
@@ -420,7 +427,7 @@ public sealed class AgreementCommandTests
                 break;
             case "not-comparable":
                 var otherVersion = (byte[])flatRun.Clone();
-                BinaryPrimitives.WriteUInt16LittleEndian(otherVersion.AsSpan(VersionOffset, 2), 2);
+                BinaryPrimitives.WriteUInt16LittleEndian(otherVersion.AsSpan(VersionOffset, 2), UnsupportedStreamVersion);
                 File.WriteAllBytes(Path.Combine(streams, $"{FlatRun30}.mmrs"), otherVersion);
                 content = RepoPaths.Combine("simcore", "content");
                 break;
@@ -1175,7 +1182,7 @@ public sealed class AgreementCommandTests
         Assert.Equal(["unsupported-version", "rules-revision", "collision-missing"], refusals.Select(refusal => Text(refusal, "name", "a refusal")));
         (string Stream, string Expected)[] expected =
         [
-            ("refusals/unsupported-version.mmrs", "unsupported version 2; this reader supports version 1"),
+            ("refusals/unsupported-version.mmrs", "unsupported version 3; this reader supports versions 1 and 2"),
             ("refusals/rules-revision.mmrs", "rulesRevision at offset 8"),
             ($"streams/{FlatRun30}.mmrs", "collisionChecksum at offset 36"),
         ];
@@ -1195,10 +1202,10 @@ public sealed class AgreementCommandTests
             $"the collision-missing refusal's collision data {small.Checksum:x16} is the one {FlatRun30} names");
 
         var unsupported = (byte[])flatRun.Bytes.Clone();
-        BinaryPrimitives.WriteUInt16LittleEndian(unsupported.AsSpan(VersionOffset, 2), 2);
+        BinaryPrimitives.WriteUInt16LittleEndian(unsupported.AsSpan(VersionOffset, 2), UnsupportedStreamVersion);
         Assert.True(
             ReadWorkFile(work, expected[0].Stream, "refusals[0]").AsSpan().SequenceEqual(unsupported),
-            $"{expected[0].Stream} is not {FlatRun30} with the u16 at offset {VersionOffset} set to 2");
+            $"{expected[0].Stream} is not {FlatRun30} with the u16 at offset {VersionOffset} set to {UnsupportedStreamVersion}");
         var revision = new byte[4];
         BinaryPrimitives.WriteUInt32LittleEndian(revision, SimCoreVersion.RulesRevision + 1u);
         var otherRules = ReadWorkFile(work, expected[1].Stream, "refusals[1]");

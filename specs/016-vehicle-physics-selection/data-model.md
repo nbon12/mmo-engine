@@ -62,7 +62,7 @@ reads only this.
 | `InverseInertia` | the reciprocal of each diagonal entry |
 | `MaxSteerAngle`, `SteerRatePerSubstep` | from degrees through `SimMath` (015's angle rules) |
 | `WheelRayLength` | `suspensionRestLength + wheelRadius` |
-| `Wheelbase`, `Track` | front z − rear z; left x − right x (the relations make them unique) |
+| `Wheelbase`, `Track` | front z − rear z; right x − left x, positive with +X right (the relations make them unique) |
 | `SpawnCompression` | m·g / (4k): the static-equilibrium compression the scenario builders spawn with |
 
 ## Engine identity
@@ -142,7 +142,7 @@ slice). Then:
 | V1 | Validate vehicle commands, ascending vehicle ID | vehicle commands, each `LastSequence`, `input.weaponSlots` | per vehicle the accepted or neutral input; vehicle input-rejection events |
 | V2 | For each substep k = 1..K: wheel model, ascending vehicle ID | vehicle bodies and wheels, inputs, `CompiledVehicleConfig`, the collision world (`SegmentQuery`) | steering angles, compression, contact, spin; chassis velocities after the tire and suspension impulses |
 | V3 | For each substep: engine step | the bodies after V2 | the bodies after integration and contacts (`IVehicleEngine.Step`) |
-| V4 | Bounds | the bodies after the last substep | `VehicleOutOfBounds` fault naming `vehicles[i].position.x` (or `.z`, `.y`) |
+| V4 | Bounds | the bodies after the last substep | `VehicleOutOfBounds` fault naming `vehicles[i].position.x` (or `.z`, `.y`): x or z outside the heightfield's X–Z extent (015's playable area, its edges inside), or \|y\| above 8192 m; within a vehicle x, then z, then y, and the lowest vehicle index first |
 | V5 | Vehicle contacts, ascending (lower ID, higher ID) | the previous and the next vehicle poses, chassis dimensions, `contactTolerance` | vehicle contact events |
 
 015's stage 6 (canonicalise, check, serialise, hash) then covers the version 2 state, and stage 7 commits.

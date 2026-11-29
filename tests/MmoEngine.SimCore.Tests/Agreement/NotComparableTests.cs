@@ -30,8 +30,18 @@ public sealed class NotComparableTests
     /// <summary>The stream header's <c>u32 rulesRevision</c> offset.</summary>
     private const int RulesRevisionOffset = 8;
 
-    /// <summary>The format version and the rules revision the modified copies carry.</summary>
+    /// <summary>
+    /// The rules revision the <c>rules-revision</c> copy carries, and the input command version the
+    /// embedded-command copy carries (the input format stays at version 1).
+    /// </summary>
     private const int OtherValue = 2;
+
+    /// <summary>
+    /// The stream format version the <c>unsupported-version</c> copy carries: one past the newest supported
+    /// version, 3 since 016 made version 2 decode (FR-016,
+    /// specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures, "Moved").
+    /// </summary>
+    private const int UnsupportedStreamVersion = 3;
 
     /// <summary>The expected hash the modified copies carry at step 12, so that each would diverge if it were run.</summary>
     private const ulong WrongHash = 0x0123456789abcdefUL;
@@ -53,7 +63,7 @@ public sealed class NotComparableTests
     /// <summary>Rows (case, the exact NOT COMPARABLE line the copy gives).</summary>
     public static TheoryData<string, string> Cases => new()
     {
-        { "unsupported-version", $"NOT COMPARABLE stream {FlatRun30}: unsupported version 2; this reader supports version 1" },
+        { "unsupported-version", $"NOT COMPARABLE stream {FlatRun30}: unsupported version 3; this reader supports versions 1 and 2" },
         { "rules-revision", $"NOT COMPARABLE stream {FlatRun30}: rules revision 2 in the stream; this core implements rules revision 1" },
     };
 
@@ -61,7 +71,7 @@ public sealed class NotComparableTests
     /// US2 scenario 5 and contracts/simcore-cli.md#streams-verify: Given a unique temp directory holding one
     /// copy of <c>flat-run-30hz.mmrs</c> whose expected hash at step 12 is <c>0123456789abcdef</c>, not the
     /// committed one, so that it would diverge if it were run, recorded under another format version
-    /// (<c>unsupported-version</c>: the <c>u16</c> at offset 4 set to 2) or another rules revision
+    /// (<c>unsupported-version</c>: the <c>u16</c> at offset 4 set to 3) or another rules revision
     /// (<c>rules-revision</c>: the <c>u32</c> at offset 8 set to 2, with the XxHash64 trailer rewritten), When
     /// <c>simcore streams verify --dir &lt;temp&gt; --content &lt;root&gt;/simcore/content</c> runs, Then it
     /// exits 2, stdout holds exactly the line <paramref name="expectedLine"/> naming both values, the last
@@ -81,7 +91,7 @@ public sealed class NotComparableTests
         var diverging = StreamBytes.WithExpectedHash(committed, DivergentIndex, WrongHash);
         var modified = caseName switch
         {
-            "unsupported-version" => WithVersion(diverging, OtherValue),
+            "unsupported-version" => WithVersion(diverging, UnsupportedStreamVersion),
             "rules-revision" => WithRulesRevision(diverging, OtherValue),
             _ => throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown row."),
         };

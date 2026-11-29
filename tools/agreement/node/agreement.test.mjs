@@ -77,9 +77,13 @@ const POSE_ROWS = 6_192;
 /** A step record's `characters[0].position.x`: record header 8 + state header 12 + character offset 4. */
 const POSITION_X_RECORD_OFFSET = 24;
 
-/** The refusal fixtures and the text each refusal must contain (contracts/simcore-cli.md#manifestjson). */
+/**
+ * The refusal fixtures and the text each refusal must contain (contracts/simcore-cli.md#manifestjson).
+ * `unsupported-version` is flat-run-30hz at one past the newest supported stream version, 3 since 016 made
+ * version 2 decode (specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures, "Moved").
+ */
 const EXPECTED_REFUSALS = {
-    'unsupported-version': 'unsupported version 2; this reader supports version 1',
+    'unsupported-version': 'unsupported version 3; this reader supports versions 1 and 2',
     'rules-revision': 'rulesRevision at offset 8',
     'collision-missing': 'collisionChecksum at offset 36',
 };

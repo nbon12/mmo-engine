@@ -308,7 +308,8 @@ mode and `vectorPin: "DOTNET_PreferredVectorBitWidth=128"`. The fixture's names 
 settings.
 
 **Fingerprint** (`EngineIdentityFingerprint.Compute`, `src/MmoEngine.SimCore.Vehicles.Server/`):
-XxHash64 (seed 0) over the pin file's canonical JSON (members in file order, no whitespace, LF) followed,
+XxHash64 (seed 0) over the pin file's canonical JSON (members in file order, no whitespace between tokens,
+numbers and strings as the file writes them, then one LF) followed,
 for each path in `identityInputs` in order, by the path's UTF-8 bytes, a zero byte and the file's SHA-256.
 For the fixture, the canonical JSON leaves out the pin file's `fault` member. The fault in effect follows,
 as its code's UTF-8 bytes and a zero byte, unless it is `none` or identity-preserving. The fault in effect

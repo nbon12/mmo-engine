@@ -564,13 +564,14 @@ public sealed class DivergenceReportTests
     /// <summary>Rows <c>(caseName, expectedLine)</c> of <see cref="NotComparableLineNamesBothValues"/>.</summary>
     public static TheoryData<string, string> NotComparableCases => new()
     {
-        { "version", "NOT COMPARABLE stream jump-land: unsupported version 2; this reader supports version 1" },
+        { "version", "NOT COMPARABLE stream jump-land: unsupported version 3; this reader supports versions 1 and 2" },
         { "rules-revision", "NOT COMPARABLE stream jump-land: rules revision 2 in the stream; this core implements rules revision 1" },
     };
 
     /// <summary>
     /// US2 scenario 5: Given the refusal of a stream in another format version (the error
-    /// <c>RecordedStream.Decode</c> throws for jump-land with the u16 at offset 4 set to 2) or another rules
+    /// <c>RecordedStream.Decode</c> throws for jump-land with the u16 at offset 4 set to 3, one past the
+    /// newest supported version since 016 made version 2 decode, FR-016) or another rules
     /// revision (the <c>RulesRevisionMismatch</c> error at offset 8, field <c>rulesRevision</c>, that
     /// <c>StreamRunner</c> throws for revision 2), When <c>DivergenceReport.NotComparable("jump-land", error)</c>
     /// formats it, Then it is the one line <c>NOT COMPARABLE stream jump-land: &lt;detail&gt;</c>, naming both
@@ -586,7 +587,7 @@ public sealed class DivergenceReportTests
             case "version":
                 {
                     var copy = ReadStream("jump-land");
-                    BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan(4), 2);
+                    BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan(4), 3);
                     error = Assert.Throws<CoreFormatException>(() => RecordedStream.Decode(copy)).Error;
                     Assert.Equal(FormatErrorCode.UnsupportedVersion, error.Code);
                     break;

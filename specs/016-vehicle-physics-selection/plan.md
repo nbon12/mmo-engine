@@ -1019,3 +1019,30 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   generators' errors, and `AdapterCompilation` refuses a project directory with no committed source, so an
   empty adapter cannot pass its backstop row as a clean analysis. 015's analyzer-rules.md Harness
   paragraph now describes the options provider, the generator step and the `partial` sample class.
+- T016: data-model.md's `Track` read "left x − right x", which is −1.7 m with +X right, while T016 asserts
+  1.7 m; it now reads "right x − left x, positive with +X right", which the test pins. T016 also creates the
+  compiled configuration as `CompiledVehicleConfig.Create(VehicleConfig, int stepRateHz)`, since VR07 and the
+  substep length need the rate, so vehicle-formats.md's open check 7 names the rate too.
+- T020: `MoreThanEightTimesMaxVehiclesBegunContactsFaultTheStep` asserts the fault's path
+  `events.vehicleContacts.count`, which `StepFault.Path` formats from `StateSerializer.Layout`, so T040 now
+  depends on T042's layout rows as well as T037; "T040 makes T020 pass" did not hold in the old order.
+- T022: a `CompiledConfig` holds no vehicle configuration, and 015's `MaxStateLength` and
+  `MaxStepRecordLength` must stay version 1's (91,672 and 91,688 with 015's placeholders) for version 1
+  streams, so the version 2 maxima are `CompiledConfig.MaxStateLengthV2(int maxVehicles)` and
+  `MaxStepRecordLengthV2(int maxVehicles)`, from `StateSerializer.MaxLengthV2(..., maxVehicles)`, as T022
+  pins. vehicle-formats.md's Maximum length paragraph and T042 name them.
+- T024: data-model.md's stage V4 named a `.y` fault without a rule. It now states the rule T024 pins: x or z
+  outside the heightfield's X–Z extent (015's playable area, edges inside) or |y| above 8192 m, the bound
+  every position field already has; x, then z, then y within a vehicle, and the lowest index first.
+- T025: `EveryCommittedPinFileHasTheRequiredMembers` had a `rapier` row, but `simcore/vehicles/engines/rapier.json`
+  and the identity inputs it names land with the Rapier adapter (T118, Phase 8), so the row could not pass
+  at Phase 2's checkpoint. The row moves to T117, Phase 8's red task, and T025 covers `fixture.json` and
+  `bepu.json`, the files T044 commits. The contract's canonical pin JSON, "no whitespace, LF", is read as
+  no whitespace between tokens and one final LF, as the test computes it; engine-adapter.md says so, and
+  selection-config.md's fingerprint uses the same words so both canonical forms agree.
+- T028: the fixture engine's world tests run a version 2 stream through `StreamRunner` on the committed
+  vehicle world and the identity test runs `vehicles identity`, so T047 now also depends on T033, T043, T044
+  and T045, all in Phase 2.
+- T029: `EngineNeutralityTests.AdaptersHoldOnlyEngineCallsAndMarshalling` finds the adapters as the projects
+  declaring `MmoDeterminismExemption` and requires a listed-helper row for each, so slice 2's Jolt project
+  would fail it from T145 on; T145 now adds Jolt's row with T150's marshalling helpers.

@@ -84,7 +84,8 @@ tightest pair is Poor at 20 Hz: 7 + 2 + 1 = 10, exactly the window. The check ru
 ## Fingerprint
 
 `SelectionConfigFingerprint`: XxHash64 (seed 0) of the file's canonical JSON (members in the order
-above, decimal values in invariant culture with no trailing zeros, no whitespace, LF), printed as 16
+above, decimal values in invariant culture with no trailing zeros, no whitespace between tokens, then one
+LF), printed as 16
 lowercase hex digits. The decision record stores it (FR-028).
 
 ## Tests

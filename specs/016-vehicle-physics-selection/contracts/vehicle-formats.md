@@ -111,8 +111,11 @@ MaxStateLength(v2) = MaxStateLength(v1) + 6 + 112·V + 8·(8·V) + 5·V      (V 
 ```
 
 With 015's placeholders and V = 64: 91,672 + 6 + 7,168 + 4,096 + 320 = 103,262 bytes. With V = 256:
-91,672 + 6 + 28,672 + 16,384 + 1,280 = 138,014 bytes. `CompiledConfig.MaxStateLength` and
-`MaxStepRecordLength` (+ 24 for a version 2 record) use these values.
+91,672 + 6 + 28,672 + 16,384 + 1,280 = 138,014 bytes. `CompiledConfig.MaxStateLengthV2(maxVehicles)` and
+`MaxStepRecordLengthV2(maxVehicles)` (+ 24 for a version 2 record) give these values, from
+`StateSerializer.MaxLengthV2(maxCharacters, maxProjectiles, weaponSlots, maxShotsPerStep, maxVehicles)`;
+015's `CompiledConfig.MaxStateLength` and `MaxStepRecordLength` stay version 1's (91,672 and 91,688 with
+015's placeholders), because a `CompiledConfig` holds no vehicle configuration.
 
 ## Step record version 2
 
@@ -238,7 +241,7 @@ In check 8, k is the byte's index in `release`: a byte below `releaseLength` out
 | 4 | an engine factory is supplied, and its identity equals the stream's | **`EngineMissing`** at offset 22, field `engine`, `engine fixture fixture-1 0123456789abcdef in the stream; no engine was supplied` (Refused); **`EngineIdentityMismatch`** at offset 22, `engine jolt v5.7.0 c0ffee0123456789 in the stream; this build is jolt v5.7.0 0123456789abcdef` (NotComparable) |
 | 5 | a supplied collision world has `collisionChecksum` | `CollisionDataMissing` at offset 84 |
 | 6 | `CompiledConfig.Create(config)` | `ConfigValidationException` |
-| 7 | `CompiledVehicleConfig.Create(vehicleConfig)` | `ConfigValidationException` with `vehicles.<path>: <message>` errors |
+| 7 | `CompiledVehicleConfig.Create(vehicleConfig, stepRateHz)` (VR07 and the substep length need the rate) | `ConfigValidationException` with `vehicles.<path>: <message>` errors |
 | 8 | `SimWorld.Reset(initialState, matchSalt)` with the engine | `CoreFormatException`, field `initialState.<path>` |
 
 `FormatErrorCode` gains `VehicleRulesRevisionMismatch` = 11 and `EngineIdentityMismatch` = 12; both are

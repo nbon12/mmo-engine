@@ -263,8 +263,9 @@ public sealed class StreamRunnerTests
     /// the committed flat-run-30hz bytes changed per row, When <see cref="StreamRunner"/> opens it, Then it
     /// throws exactly the row's exception, with the row's code, offset, field and message, and returns no
     /// records:
-    /// <c>unsupported-version</c> (u16 at 4 = 2) is <c>UnsupportedVersion</c> at 4, <c>version</c>,
-    /// <c>stream version at offset 4: unsupported version 2; this reader supports version 1</c>;
+    /// <c>unsupported-version</c> (u16 at 4 = 3, one past the newest supported version since 016 made
+    /// version 2 decode, FR-016) is <c>UnsupportedVersion</c> at 4, <c>version</c>,
+    /// <c>stream version at offset 4: unsupported version 3; this reader supports versions 1 and 2</c>;
     /// <c>rules-revision</c> (u32 at 8 = <c>RulesRevision</c> + 1, trailer rewritten) is
     /// <c>RulesRevisionMismatch</c> at 8, <c>rulesRevision</c>,
     /// <c>stream rulesRevision at offset 8: rules revision 2 in the stream; this core implements rules revision 1</c>;
@@ -292,14 +293,14 @@ public sealed class StreamRunnerTests
             case "unsupported-version":
                 {
                     var copy = (byte[])stream.Clone();
-                    BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan(VersionOffset), 2);
+                    BinaryPrimitives.WriteUInt16LittleEndian(copy.AsSpan(VersionOffset), 3);
                     var thrown = Assert.Throws<CoreFormatException>(() => records = StreamRunner.Run(copy, collision));
                     AssertFormatError(
                         thrown,
                         FormatErrorCode.UnsupportedVersion,
                         VersionOffset,
                         "version",
-                        "stream version at offset 4: unsupported version 2; this reader supports version 1");
+                        "stream version at offset 4: unsupported version 3; this reader supports versions 1 and 2");
                     break;
                 }
 

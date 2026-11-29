@@ -56,7 +56,10 @@ public sealed class GoldenRefusalTests
     /// T217's table, keyed <c>&lt;format&gt;/&lt;case&gt;</c>: the offset, field, <c>.bin</c> length and
     /// message of each unsupported-version case. The lengths are the bases' (<c>neutral</c> 17,
     /// <c>tiny-world</c> 188, <c>two-steps</c> 950), and <c>refuse-version-2-longer</c>'s 20 bytes show that
-    /// the version is checked before the length.
+    /// the version is checked before the length. The stream's <c>unsupported-version</c> case writes version 3
+    /// since 016 made version 2 decode, so its message names both supported versions (FR-016,
+    /// specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures, "Moved"); the input,
+    /// collision and embedded-command rows stay at version 1, since those formats do.
     /// </summary>
     private static readonly Dictionary<string, VersionRow> ContractVersionRows = new(StringComparer.Ordinal)
     {
@@ -64,7 +67,7 @@ public sealed class GoldenRefusalTests
         ["input/refuse-version-2"] = new(1, "version", 17, "input version at offset 1: unsupported version 2; this reader supports version 1"),
         ["input/refuse-version-2-longer"] = new(1, "version", 20, "input version at offset 1: unsupported version 2; this reader supports version 1"),
         ["collision/unsupported-version"] = new(4, "version", 188, "collision version at offset 4: unsupported version 2; this reader supports version 1"),
-        ["stream/unsupported-version"] = new(4, "version", 950, "stream version at offset 4: unsupported version 2; this reader supports version 1"),
+        ["stream/unsupported-version"] = new(4, "version", 950, "stream version at offset 4: unsupported version 3; this reader supports versions 1 and 2"),
         ["stream/command-bad-version"] = new(905, "steps[0].commands[0].input.version", 950, "stream steps[0].commands[0].input.version at offset 905: unsupported version 2; this reader supports version 1"),
     };
 
