@@ -7,8 +7,9 @@ namespace MmoEngine.SimCore.Tests.Support;
 /// <summary>
 /// Runs the <c>simcore</c> CLI in process, with the environment fixed to <c>Development</c> so no test
 /// reads or sets the process's <c>DOTNET_ENVIRONMENT</c>, or in a fresh child process with
-/// <see cref="RunInFreshProcess"/>. Callers pass paths rooted at <see cref="RepoPaths.Root"/> or at a
-/// <see cref="TempDirectories"/> directory, never relative ones.
+/// <see cref="RunInFreshProcess(string[])"/>. Callers pass paths rooted at <see cref="RepoPaths.Root"/> or at a
+/// <see cref="TempDirectories"/> directory, never relative ones, unless the child's working directory is
+/// one they chose (<see cref="RunInFreshProcess(string, IReadOnlyDictionary{string, string}, string[])"/>).
 /// </summary>
 public static class SimcoreCli
 {
@@ -28,15 +29,37 @@ public static class SimcoreCli
     /// <summary>
     /// Runs <c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll &lt;args&gt;</c> in a child process,
     /// so nothing the test process has loaded or computed can reach the run, with the working directory
-    /// <see cref="RepoPaths.Root"/> and <c>DOTNET_ENVIRONMENT=Test</c>. The dotnet host is the one running
-    /// the tests (<c>DOTNET_HOST_PATH</c>) when set. A child still running after
-    /// <see cref="FreshProcessTimeout"/> is killed with its process tree and the test fails, naming the
-    /// arguments.
+    /// <see cref="RepoPaths.Root"/> and <c>DOTNET_ENVIRONMENT=Test</c>: the overload below with that
+    /// directory and no environment entry.
     /// </summary>
     /// <returns>The exit code and everything the child wrote to stdout and stderr.</returns>
-    public static (int Exit, string Stdout, string Stderr) RunInFreshProcess(params string[] args)
+    public static (int Exit, string Stdout, string Stderr) RunInFreshProcess(params string[] args) =>
+        RunInFreshProcess(RepoPaths.Root, new Dictionary<string, string?>(StringComparer.Ordinal), args);
+
+    /// <summary>
+    /// Runs <c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll &lt;args&gt;</c> in a child process
+    /// whose working directory is <paramref name="workingDirectory"/>. The child inherits the test
+    /// process's environment, then each entry of <paramref name="environment"/>, in ordinal order of its
+    /// name, is set to its value, or removed from the child's environment when its value is null, and
+    /// <c>DOTNET_ENVIRONMENT=Test</c> is still set last. The dotnet host is the one running the tests
+    /// (<c>DOTNET_HOST_PATH</c>) when set. A child still running after <see cref="FreshProcessTimeout"/> is
+    /// killed with its process tree and the test fails, naming the arguments.
+    /// </summary>
+    /// <exception cref="DirectoryNotFoundException"><paramref name="workingDirectory"/> does not exist.</exception>
+    /// <returns>The exit code and everything the child wrote to stdout and stderr.</returns>
+    public static (int Exit, string Stdout, string Stderr) RunInFreshProcess(
+        string workingDirectory,
+        IReadOnlyDictionary<string, string?> environment,
+        params string[] args)
     {
+        ArgumentException.ThrowIfNullOrEmpty(workingDirectory);
+        ArgumentNullException.ThrowIfNull(environment);
         ArgumentNullException.ThrowIfNull(args);
+        if (!Directory.Exists(workingDirectory))
+        {
+            throw new DirectoryNotFoundException($"The child's working directory {workingDirectory} does not exist.");
+        }
+
         var dll = Path.Combine(AppContext.BaseDirectory, "simcore.dll");
         Assert.True(File.Exists(dll), $"{dll} should be built next to the tests");
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
@@ -44,12 +67,25 @@ public static class SimcoreCli
             RedirectStandardOutput = true,
             RedirectStandardError = true,
             UseShellExecute = false,
-            WorkingDirectory = RepoPaths.Root,
+            WorkingDirectory = workingDirectory,
         };
         start.ArgumentList.Add(dll);
         foreach (var arg in args)
         {
             start.ArgumentList.Add(arg);
+        }
+
+        foreach (var name in environment.Keys.Order(StringComparer.Ordinal))
+        {
+            var value = environment[name];
+            if (value is null)
+            {
+                start.Environment.Remove(name);
+            }
+            else
+            {
+                start.Environment[name] = value;
+            }
         }
 
         start.Environment[SimEnvironment.VariableName] = "Test";

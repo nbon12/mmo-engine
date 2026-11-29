@@ -597,11 +597,17 @@ All in `tests/MmoEngine.SimCore.Analyzers.Tests/` (xUnit v3). The project name e
 
 **Harness.** `CSharpCompilation.Create` with `LanguageVersion.Latest`, nullable on and unsafe allowed
 (for the function-pointer sample), then
-`WithAnalyzers([new DeterminismAnalyzer()], new CompilationWithAnalyzersOptions(new AnalyzerOptions([]), null, concurrentAnalysis: true, logAnalyzerExecutionTime: false, reportSuppressedDiagnostics: true))`
+`WithAnalyzers([new DeterminismAnalyzer()], new CompilationWithAnalyzersOptions(new AnalyzerOptions([], optionsProvider), null, concurrentAnalysis: true, logAnalyzerExecutionTime: false, reportSuppressedDiagnostics: true))`
 and `GetAnalyzerDiagnosticsAsync(TestContext.Current.CancellationToken)`. Each sample is one member of
-`public static class C` in `namespace Sample`, with the usings for `System`, `System.Collections.Generic`,
+`public static partial class C` in `namespace Sample`, with the usings for `System`, `System.Collections.Generic`,
 `System.Collections.Immutable`, `System.Diagnostics`, `System.Linq`, `System.Numerics`,
-`System.Runtime.Intrinsics`, `System.Threading` and `System.Threading.Tasks`.
+`System.Runtime.Intrinsics`, `System.Threading` and `System.Threading.Tasks`. 016 prevails here
+([tasks.md T012a](../../016-vehicle-physics-selection/tasks.md)): `optionsProvider` is an
+`AnalyzerConfigOptionsProvider` with no option, or with the global option
+`build_property.MmoDeterminismExemption` for a row that names an exemption; a row may first run the .NET
+SDK's `LibraryImport` and `JSImport` source generators and analyze the generated trees too, which is why
+the class is `partial`; and `AdapterCompilation` compiles an adapter project's sources against the core
+compiled in memory.
 
 **`EachSampleProducesExactlyItsRule(ruleId, count, member)`**, a Theory with at least one violating
 row and one allowed row per rule (an allowed row has an empty rule ID and count 0). Each row asserts,

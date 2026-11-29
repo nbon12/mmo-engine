@@ -1006,3 +1006,16 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   and requires each adapter's `CompilerVisibleProperty` item, because a property set there, or one the
   analyzer cannot see, would change what the build analyzes. 015's analyzer-rules.md names both tests
   and the vehicle projects' wiring.
+- T012a: the root of the running .NET is three directories above
+  `RuntimeEnvironment.GetRuntimeDirectory()`, not two as the task said, because that directory is
+  `<root>/shared/Microsoft.NETCore.App/<version>/` (on this runner `/usr/lib/dotnet/shared/Microsoft.NETCore.App/10.0.15/`,
+  so the generators are read from `/usr/lib/dotnet/packs/Microsoft.NETCore.App.Ref/10.0.15/analyzers/dotnet/cs/`);
+  two levels up is `shared/`, which holds no `packs/`. The harness runs every C# generator of the two
+  assemblies, as the build does, so `Microsoft.Interop.JavaScript.JSImportGenerator.dll`'s
+  `JSExportGenerator` runs beside `JSImportGenerator` (it emits nothing for code without `[JSExport]`).
+  The member samples' class is now `public static partial class C`, so a bodiless `[LibraryImport]` or
+  `[JSImport]` member sample compiles once the generators add its body; no 015 sample changes. A generator
+  that throws (CS8784, CS8785, which Roslyn reports as warnings) counts as a compiler error with the
+  generators' errors, and `AdapterCompilation` refuses a project directory with no committed source, so an
+  empty adapter cannot pass its backstop row as a clean analysis. 015's analyzer-rules.md Harness
+  paragraph now describes the options provider, the generator step and the `partial` sample class.

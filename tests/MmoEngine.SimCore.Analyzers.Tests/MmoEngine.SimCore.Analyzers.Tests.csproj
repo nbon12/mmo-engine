@@ -9,6 +9,10 @@
     <PackageReference Include="Basic.Reference.Assemblies.Net100" />
     <!-- The backstop compile's metadata reference for the core's System.IO.Hashing use. -->
     <PackageReference Include="System.IO.Hashing" />
+    <!-- 016 (specs/016-vehicle-physics-selection/tasks.md T012a): the Bepu adapter's backstop row references
+         these assemblies by location (typeof(BepuPhysics.Simulation), typeof(BepuUtilities.Memory.BufferPool)). -->
+    <PackageReference Include="BepuPhysics" />
+    <PackageReference Include="BepuUtilities" />
     <PackageReference Include="xunit.v3" />
     <PackageReference Include="xunit.runner.visualstudio" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

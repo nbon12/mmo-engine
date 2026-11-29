@@ -10,7 +10,7 @@ namespace MmoEngine.SimCore.Analyzers.Tests;
 /// <summary>
 /// Every determinism rule on its violating and allowed samples (US3.1 to US3.7, SC-003), per
 /// specs/015-shared-simulation-core/contracts/analyzer-rules.md#tests. Each sample is one member of
-/// <c>public static class C</c>, compiled and analyzed by <see cref="AnalyzerHarness"/>.
+/// <c>public static partial class C</c>, compiled and analyzed by <see cref="AnalyzerHarness"/>.
 /// </summary>
 public sealed class RuleTests
 {
