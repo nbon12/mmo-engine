@@ -129,8 +129,9 @@ The record of every step of a version 2 stream (FR-012):
 Total 24 + `stateLength`. A `.records` file of a version 2 stream is these records back to back; a
 version 1 stream's records keep 015's 16 + `stateLength` layout. A reader learns which from the stream's
 format version (the agreement manifest's `recordLayout`, [vehicles-cli.md](vehicles-cli.md#manifest-version-2)).
-`StepRecord` reads and writes both; `tools/agreement/lib/runtime.mjs`'s `readRecords(bytes, layout = 1)`
-takes the layout.
+`StepRecord` reads and writes both, its `TryRead` taking the layout ([API](#api)), and so do the state
+readers of the divergence report, since a state carries no version; `tools/agreement/lib/runtime.mjs`'s
+`readRecords(bytes, layout = 1)` takes the layout.
 
 **Perturbation (SC-004).** For a version 2 stream that has vehicles, `StreamRunner.Run(…, perturbStep)`
 applies `MathF.BitIncrement` to `vehicles[0].position.x` after that step commits, then recanonicalises,
@@ -214,12 +215,16 @@ checks unchanged, except that message. A version 2 stream runs, in order:
 | 5 | limits: `fileLength` ≤ 64 MiB, `configLength` and `vehicleConfigLength` ≤ 65,536, `initialStateLength` ≤ 1 MiB, `characterCount` ≤ 64, `vehicleCount` ≤ 256, `stepCount` in [1, 2²⁰]; both counts 0 | `Oversized`; `OutOfRange` | 108, 92, 96, 100, 18, 20, 64; 18 | that field |
 | 6 | the block lengths sum to `fileLength`, in checked `u64` | `Inconsistent` | 108 | `fileLength` |
 | 7 | the trailer's XxHash64 | `ChecksumMismatch` | `fileLength` − 8 | `checksum` |
-| 8 | `stepHz` in [20, 60]; `engine` a known code; `releaseLength` in [1, 32], printable bytes, zero padding | `OutOfRange` (`engine`, `releaseLength`, `stepHz`); `Inconsistent` (padding) | 16, 22, 23, 24 + k | that field |
+| 8 | `stepHz` in [20, 60]; `engine` a known code; `releaseLength` in [1, 32]; each of the first `releaseLength` bytes of `release` printable (0x21–0x7E), every later byte zero | `OutOfRange` (`stepHz`, `engine`, `releaseLength`, and a non-printable `release` byte); `Inconsistent` (a non-zero padding byte) | 16, 22, 23, 24 + k | `stepHz`, `engine`, `releaseLength`, `release` |
 | 9 | the config block (015's check 9) | as 015 | | `config.*` |
 | 10 | the vehicle config block: length 2 + 6·`count`, field IDs known and ascending, every field present | `Truncated`, `Oversized`; `Inconsistent` | | `vehicleConfig.count`; `vehicleConfig.entries[k].fieldId`; `vehicleConfig.<path>` |
 | 11 | `stepHz` equals the config's `stepRateHz` | `Inconsistent` | 16 | `stepHz` |
 | 12 | the initial state: the byte-only checks of [loading](#canonicalisation-hashes-and-loading), then its `characterCount` and `vehicleCount` equal the header's | as loading; `Inconsistent` | the field's offset | `initialState.<path>` |
 | 13 | each step entry: `step`, `commandCount` and the character commands, `vehicleCommandCount` and the vehicle commands; the entries fill the block | `Inconsistent`; `OutOfRange` (index); the input codec's codes | the field's offset | `steps[i].<path>` |
+
+In check 8, k is the byte's index in `release`: a byte below `releaseLength` outside 0x21–0x7E is
+`OutOfRange` at offset 24 + k, field `release` (`v2-release-non-printable`), and a non-zero byte at or after
+`releaseLength` is `Inconsistent` at offset 24 + k, field `release` (`v2-release-padding`).
 
 ### Opening a version 2 stream to run
 
@@ -261,6 +266,16 @@ public sealed class RecordedStream
     public static readonly ushort[] SupportedVersions = [1, 2];  // what the decoder accepts
     public const int HeaderLengthV2 = 116;
 
+    // 015's constructor stays and builds a version 1 stream; a step with a vehicle command or a non-zero
+    // ExpectedV1PartHash is an ArgumentException.
+    public RecordedStream(uint rulesRevision, int stepHz, ulong seed, ulong matchSalt, ulong collisionChecksum,
+                          SimConfig config, ReadOnlyMemory<byte> initialState, IReadOnlyList<RecordedStep> steps);
+    // Version 2: the vehicle rules revision, the engine identity and the vehicle config block are the header's
+    // and the block's; config, vehicleConfig and initialState are copied, as 015's constructor copies its own.
+    public RecordedStream(uint rulesRevision, uint vehicleRulesRevision, EngineIdentity engine, int stepHz, ulong seed,
+                          ulong matchSalt, ulong collisionChecksum, SimConfig config, VehicleConfig vehicleConfig,
+                          ReadOnlyMemory<byte> initialState, IReadOnlyList<RecordedStep> steps);
+
     public ushort Version { get; }                               // 1 or 2
     public uint VehicleRulesRevision { get; }                    // 0 for version 1
     public EngineIdentity Engine { get; }                        // default for version 1
@@ -270,18 +285,60 @@ public sealed class RecordedStream
 }
 
 public sealed record RecordedStep(uint Step, RecordedCommand[] Commands, RecordedVehicleCommand[] VehicleCommands,
-                                  ulong ExpectedHash, ulong ExpectedV1PartHash);
+                                  ulong ExpectedHash, ulong ExpectedV1PartHash)
+{
+    // 015's shape, kept for every version 1 caller (ScenarioCatalog, StreamGenerator, GoldenJson, the version 1
+    // decoder and 015's tests): no vehicle command and ExpectedV1PartHash 0.
+    public RecordedStep(uint step, RecordedCommand[] commands, ulong expectedHash)
+        : this(step, commands, [], expectedHash, 0) { }
+}
 public readonly record struct RecordedVehicleCommand(ushort VehicleIndex, InputCommand Command);
 
-// src/MmoEngine.SimCore/Batch/StreamRunner.cs (additions)
+// src/MmoEngine.SimCore/Batch/StreamRunner.cs (additions). 015's two Run overloads stay and pass no engine
+// factory, so a version 1 stream runs as before and a version 2 stream is refused with EngineMissing.
 public static class StreamRunner
 {
+    // The hosts' RunStream: decodes the stream and runs open checks 2 to 4 before it decodes the collision file,
+    // in 015's order, then check 5 against the decoded file.
+    public static byte[] Run(ReadOnlySpan<byte> stream, ReadOnlySpan<byte> collisionFile,
+                             IVehicleEngineFactory? engines, int perturbStep = -1);
     public static byte[] Run(ReadOnlySpan<byte> stream, IReadOnlyList<CollisionWorld> worlds,
                              IVehicleEngineFactory? engines, int perturbStep = -1);
     // The reset and divergence runs (research R23): from a committed record's state at startStep, count steps.
+    // The collision file overload is the hosts' RunWindow, in the same order as Run's.
+    public static byte[] RunWindow(ReadOnlySpan<byte> stream, ReadOnlySpan<byte> collisionFile,
+                                   IVehicleEngineFactory? engines, ReadOnlySpan<byte> startState, uint startStep, int count,
+                                   int perturbStep = -1);
     public static byte[] RunWindow(ReadOnlySpan<byte> stream, IReadOnlyList<CollisionWorld> worlds,
                                    IVehicleEngineFactory? engines, ReadOnlySpan<byte> startState, uint startStep, int count,
                                    int perturbStep = -1);
+}
+
+// src/MmoEngine.SimCore/Batch/StepRecord.cs (additions). Layout 1 is 015's 16 + stateLength record, layout 2
+// the 24 + stateLength record above. 015's Write and TryRead stay and are layout 1.
+public static class StepRecord
+{
+    public const int OverheadLengthV2 = 24;
+    public static bool Write(uint step, ReadOnlySpan<byte> state, ulong hash, ulong v1PartHash,
+                             Span<byte> destination, out int written);                       // layout 2
+    // layout 1 or 2, else ArgumentOutOfRangeException; v1PartHash is 0 for layout 1.
+    public static bool TryRead(ReadOnlySpan<byte> source, int layout, out uint step, out ReadOnlySpan<byte> state,
+                               out ulong hash, out ulong v1PartHash, out int length);
+}
+
+// src/MmoEngine.SimCore.Server/StateFieldReader.cs and DivergenceReport.cs (additions). A canonical state has
+// no version of its own, so the caller names it: the record layout, 1 for a version 1 stream and 2 for a
+// version 2 stream (the agreement manifest's recordLayout, vehicles-cli.md#manifest-version-2). 015's
+// Read(state) and CompareBuild(…) stay and are layout 1, so a version 2 state is never read with version 1 rules.
+public static class StateFieldReader
+{
+    public static StateFieldReading Read(ReadOnlySpan<byte> state, int stateVersion);         // 1 or 2
+}
+public static class DivergenceReport
+{
+    public static StreamComparison CompareBuild(string stream, string build, ReadOnlySpan<byte> serverRecords,
+                                                ReadOnlySpan<byte> buildRecords, IReadOnlyList<ulong> expectedHashes,
+                                                int recordLayout);                           // 1 or 2
 }
 
 // src/MmoEngine.SimCore/SimCoreVersion.cs (addition)
@@ -295,6 +352,10 @@ public static class SimCoreVersion
 A version 2 stream opened without an engine factory is Refused with `EngineMissing` (13) at offset 22, field
 `engine`: `engine fixture fixture-1 0123456789abcdef in the stream; no engine was supplied` (open check 4).
 Like `CollisionDataMissing`, it is a missing input, not NotComparable.
+
+The hosts' `RunWindow` export takes `int startStep`, because the JavaScript interop marshals `int` and no
+`u32`; it refuses a negative value with `ArgumentOutOfRangeException` before any step and passes the rest
+as `(uint)startStep` ([engine-adapter.md](engine-adapter.md#browser-hosts)).
 
 The version an encoder writes is its own constant. The version 1 encoder writes `FormatVersionV1`, never
 `FormatVersion`, so `streams record` and `agreement prepare` without `--engine`, `golden write`'s 015 cases
@@ -373,6 +434,7 @@ listed in each case's JSON):
 | `v2-too-many-vehicles` | `write 20 "0101"` (257) | `Oversized` | `vehicleCount` |
 | `v2-unknown-engine` | `write 22 "07"`, `fixChecksum` | `OutOfRange` | `engine` |
 | `v2-release-padding` | a non-zero byte after the release, `fixChecksum` | `Inconsistent` | `release` |
+| `v2-release-non-printable` | `write 24 "20"` (a space as the release's first byte), `fixChecksum` | `OutOfRange` | `release` |
 | `v2-vehicle-config-unknown-field` | a field ID outside sections 8 and 9, `fixChecksum` | `Inconsistent` | `vehicleConfig.entries[k].fieldId` |
 | `v2-vehicle-config-missing-field` | the last vehicle entry deleted, lengths adjusted, `fixChecksum` | `Inconsistent` | `vehicleConfig.<path>` |
 | `v2-state-vehicle-count` | the header says 2 vehicles, `fixChecksum` | `Inconsistent` | `initialState.vehicleCount` |

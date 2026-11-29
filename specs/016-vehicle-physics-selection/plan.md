@@ -337,9 +337,16 @@ src/MmoEngine.SimCore.Vehicles.Selection/      # Config/ (SelectionConfig, valid
 src/MmoEngine.SimCore.Cli/Commands/            # + VehiclesCommand and sub-commands; --engine on streams and agreement
 src/MmoEngine.SimCore.Cli/Agreement/           # BuildNames.VehicleRequired; manifest v2 + modes; windows compare
 tests/MmoEngine.SimCore.Tests/                 # + Vehicles/ (config, wheel model, box SAT, contacts), Formats/ (v2 golden,
-│                                              #   baseline manifest), World/, Batch/ (v2 records, RunWindow)
-tests/MmoEngine.SimCore.Vehicles.Tests/        # fixture checks and faults, Bepu server tests and allowlist, zero-allocation,
-│                                              #   Selection/, License/, FitCheck/, Decision/, Cli/ (QuickstartTests);
+│                                              #   baseline manifest), World/, Batch/ (v2 records, RunWindow), Collision/,
+│                                              #   Config/, Agreement/ (NotComparable), Cli/ (prepare, compare), Allocation/,
+│                                              #   Architecture/ (core dependencies, stream writers); Support/SimcoreCli.cs
+│                                              #   gains a RunInFreshProcess overload (working directory, environment)
+tests/MmoEngine.SimCore.Vehicles.Tests/        # Fixture/, Checks/, Scenarios/, Bepu/ (server tests, allowlist, vector guard),
+│                                              #   Allocation/, Locks/, Engines/, Architecture/ (engine neutrality),
+│                                              #   Selection/, License/, FitCheck/, Decision/, Divergence/, Support/,
+│                                              #   Cli/ (QuickstartTests); slice 2 adds Jolt/ and Benchmarks/;
+│                                              #   links 015's Support/ helpers; references Vehicles.Server, Vehicles.Selection,
+│                                              #   the CLI and, from slice 2, the benchmarks;
 │                                              #   vehicles.runsettings (DOTNET_PreferredVectorBitWidth=128)
 tests/MmoEngine.SimCore.Vehicles.Wasm.Tests/   # the hosts' exports called as plain methods (coverage)
 tests/MmoEngine.SimCore.Vehicles.Native.Tests/ # outside MmoEngine.sln; real Jolt, lock-counter self-test (vehicle-engines job)
@@ -348,9 +355,14 @@ tests/MmoEngine.SimCore.Analyzers.Tests/       # + AdapterBackstopTests, exempti
 tests/workflows/test_simcore_workflow.py       # + the vehicle jobs; fixtures/simcore-015-jobs.json
 tests/workflows/test_jolt_build.py             # build.sh's recorded outcomes: failure, timeout, fingerprint, seconds,
 │                                              #   compiler (stub tools)
+tests/workflows/test_publish_host.py           # publish-host.sh's recorded outcomes (stub dotnet)
+tests/workflows/test_gen_emscripten_table.py   # the Emscripten license table generator
+tests/workflows/test_coverage_gate.py          # + LCOV input
 benchmarks/MmoEngine.SimCore.Vehicles.Benchmarks/  # world steps at 1, 16, 64, 256 vehicles per engine
-tools/agreement/                               # runtime.mjs, server.mjs, node/agreement.test.mjs, specs/worker.spec.mjs
-│                                              #   (additive changes), lib/measure-vehicles.mjs (new)
+tools/agreement/                               # lib/runtime.mjs, lib/server.mjs, web/worker.mjs, node/agreement.test.mjs,
+│                                              #   specs/worker.spec.mjs (additive changes); node/runtime.test.mjs,
+│                                              #   node/server.test.mjs (extended); lib/measure-vehicles.mjs and
+│                                              #   node/measure-vehicles.test.mjs (new)
 tools/vehicles/
 ├── ci/                                        # changed-paths.sh, publish-host.sh
 ├── emsdk/emsdk.proj                           # PackageDownload of the pinned Emscripten packs
@@ -366,10 +378,12 @@ simcore/vehicles/
 ├── engines/{bepu,jolt,rapier,fixture}.json    # pin files (engine identity)
 ├── streams/{fixture,bepu,jolt}/*.mmrs, REGENERATIONS.md
 ├── license/                                   # boundary.json, overrides.json, emscripten-3.1.56.json
-├── fixtures/                                  # fault-table.json, decision/, fitcheck/, license/, statuses/ (one
-│                                              #   folder per FR-037 row input with its expected.json; a
-│                                              #   stream fault holds a stream-mutation.json, never stream bytes),
-│                                              #   divergence/ (record pairs with known offsets, US5)
+├── fixtures/                                  # fault-table.json, decision/ (with evidence/), fitcheck/, license/
+│                                              #   (inventories and expected results, nuget/ and, slice 2, cargo/
+│                                              #   trees), statuses/ (one folder per FR-037 row input with its
+│                                              #   expected.json; a stream fault holds a stream-mutation.json, never
+│                                              #   stream bytes), divergence/ (record pairs with known offsets, US5),
+│                                              #   check-fixtures/ (slice 2: reports for select check-fixtures)
 └── selection/                                 # report.json, decision.json (slice 2)
 .github/workflows/simcore.yml                  # + six vehicle jobs, workflow_dispatch (slice 2)
 Directory.Packages.props                       # + BepuPhysics, BepuUtilities, Mono.Cecil
@@ -919,3 +933,64 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   at the ramp stream's speed, so no correct model could pass it. US1 scenario 5 now states the 3 steps,
   and T053 adds the failing boundary row (4 steps: `BehaviorCheckFailed`, measured 4, bound 3) and a row
   with the bound at 0.
+- **Pre-implementation analysis**: a selection report's `license` target lists its boundary components
+  as `boundary[]` (`{component, expression, evidence}`), the shape license-scan.md's Output gives, so the
+  selection-report example no longer shows a `boundaryCount`. The Fields table, the `validate-report`
+  rules and T089's Theory (a target without `boundary`) say so, and T094 writes that shape. A count was
+  not kept beside the list, because research R18 requires every boundary component to be listed.
+- **Pre-implementation analysis**: the CLI contract's untested items now have red tests. T068a, which
+  T070 already turns green, gains `EachHeaderCarriesTheEngineIdentityAndVehicleRulesRevision` and
+  `WithoutOutItWritesOnlyUnderItsEnginesFolder`, rather than a second `StreamsRecordEngineTests` task;
+  new T086a (`VehiclesLicenseCommandTests.ScanAndClassifyExitCodes`) covers `vehicles license scan` and
+  `classify` exits 0, 1 and 2 before T093; and T082 gains compare's `in the work directory`
+  NotComparable lines for another vehicle rules revision or engine. The contract's `vehicles checks`
+  wording on US1 scenarios 8 and 9 already matched T056 and T072 from an earlier round, so it is
+  unchanged.
+- **Pre-implementation analysis**: the Source Code tree and the Path Conventions now list every folder
+  and file the tasks create (the vehicles tests' `Architecture/`, `Support/`, slice 2's `Jolt/` and
+  `Benchmarks/`; the core tests' `Agreement/`, `Architecture/`, `Collision/`, `Config/`; `tools/agreement/lib/`
+  and `web/worker.mjs`; the new workflow tests; `fixtures/check-fixtures/` and the license trees). T145
+  adds the slice-2 references that EngineCatalog's `jolt` entry and `VehicleBenchmarkDryRunTests` need:
+  Vehicles.Server to the Jolt adapter, and the vehicles tests to the benchmarks project with
+  `BenchmarkDotNet`, as 015's tests do. No committed `fixtures/streams/` folder is added: T073 builds
+  the input-fault streams at test time since an earlier round.
+- **Pre-implementation analysis**: the vehicles test project compiles as T008 and T009 describe it. The CLI
+  grants `InternalsVisibleTo` to `MmoEngine.SimCore.Vehicles.Tests` (the linked `SimcoreCli.Run` and T130
+  call internal `Program` members), and so do the new server-only Vehicles.Server and Vehicles.Selection.
+  The core and 015's server project grant nothing new: a vehicle test that needs their internals belongs
+  in `tests/MmoEngine.SimCore.Tests`, which has their grants. T008 takes 015's full test package set and
+  `Microsoft.CodeAnalysis.CSharp` with `Basic.Reference.Assemblies.Net100` for T060, and links
+  `GlobalUsings.cs` (its `global using Xunit;`) and `QuickstartSections.cs`. `QuickstartSections`' slice
+  lists stay 015's, rather than moving to a per-document parameter, because its readers already take a
+  document's text and a heading and 015's `QuickstartTests` pins `SliceTwo`; 016's test holds its own
+  lists. T012's `RunInFreshProcess` overload takes a working directory as well as environment overrides
+  and removals, because T056's children each need their own working directory and T068a's runs need a
+  temporary repository layout, which the fixed `RepoPaths.Root` cannot give. The quickstart's mixed
+  sections split into `Decide from the decision fixtures` and `Classify a license input` (slice 1) and
+  `Decide from the committed report` and `Check Rapier's fit` (slice 2), so T130, T138 and T193 name
+  whole sections.
+- **Pre-implementation analysis**: T056 asserts the committed streams match in two processes for the
+  fixture only. For Bepu, `BepuRecordsOneOutcomePerCommittedStreamInTwoFreshProcesses` asserts one
+  outcome per stream and an exit code that agrees with them, never which outcome, under the spec's
+  "A fixture engine for the checks" assumption: Bepu's streams are recorded on one machine and verified on
+  CI's runners, so a match assertion would tie slice 1's merge to whether Bepu reproduces across CPUs.
+  Listing US1 scenario 8 as an exception to the convention was not taken: it states the engine's
+  reproducibility, which is evidence, and once a record names Bepu the NonExact gate's
+  `streams verify --engine bepu` makes it a real test on `main`.
+- **Pre-implementation analysis**: T070 adds only `--engine` and `--fault` to `streams record` and
+  `streams verify` and reuses their existing `--out`, `--content`, `--config` and `--dir`, whose defaults
+  follow `--engine`. `verify` gains no `--config`: the contract's row has none, and a stream carries its
+  own configuration.
+- **Pre-implementation analysis**: vehicle-formats.md's API now covers 015's callers and the hosts: 015's
+  `RecordedStream` constructor (version 1) beside a version 2 one, `RecordedStep`'s three-argument
+  constructor for 015's eight call sites, collision file overloads of `StreamRunner.Run` and `RunWindow`
+  for the hosts (open checks 2 to 4 before the file is decoded, as in 015), the hosts' `int startStep`
+  refused when negative and passed as `uint`, `StepRecord.TryRead` with a layout, and `StateFieldReader`
+  and `DivergenceReport` taking the state version from the manifest's `recordLayout`. Decode check 8 lists
+  its codes in offset order and states that a non-printable release byte is `OutOfRange` at 24 + k, field
+  `release`. Beyond the finding, that rule gets its golden refusal case, `v2-release-non-printable`
+  (T121), and T127's count of refusal cases is corrected from 22 to 24 (the table already had 23 rows).
+- **Pre-implementation analysis**: US7 scenario 3 is about a stream only, because a canonical state has no
+  version of its own; its stream's version decides it. The US7 Independent Test's "unknown-version ...
+  states", the same untestable claim, now reads "unknown-version vehicle streams", and the coverage row
+  says so.

@@ -498,8 +498,8 @@ can follow the first working vehicle, as 015's did.
 **Independent Test**: Encode and decode every new golden fixture and compare the bytes. Decode every
 015 golden fixture. Compare 015's committed stream files and `simcore/content/test-world.mmcd` with
 the committed SHA-256 manifest taken at commit 65112ab (FR-015), and run every 015 committed stream
-against the expected hashes it carries. Then feed truncated, oversized, inconsistent and
-unknown-version vehicle streams and states to the decoders and check each refusal.
+against the expected hashes it carries. Then feed truncated, oversized and inconsistent vehicle
+streams and states, and unknown-version vehicle streams, to the decoders and check each refusal.
 
 **Acceptance Scenarios**:
 
@@ -508,9 +508,10 @@ unknown-version vehicle streams and states to the decoders and check each refusa
 2. **Given** a version 1 stream, **When** it is decoded and run, **Then** it runs under state
    serialisation version 1, its step hashes equal the expected hashes it carries, and its file's
    SHA-256 equals the manifest's.
-3. **Given** a stream or state in a version this build does not support, **When** it is decoded,
-   **Then** it is refused with an error naming the version found and the versions supported. The
-   agreement suite reports such a stream as NotComparable, as 015's does (US2 scenario 7).
+3. **Given** a stream in a format version this build does not support (a canonical state has no
+   version of its own; its stream's version decides it), **When** it is decoded, **Then** it is
+   refused with an error naming the version found and the versions supported. The agreement suite
+   reports such a stream as NotComparable, as 015's does (US2 scenario 7).
 4. **Given** a truncated, oversized or internally inconsistent vehicle stream or state (for example a
    vehicle count that disagrees with the initial state, or vehicle IDs that do not ascend), **When** it
    is decoded, **Then** it is refused with an error naming the offset or field, and no partial result

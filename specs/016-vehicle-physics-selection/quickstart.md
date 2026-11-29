@@ -186,6 +186,18 @@ NotBuilt (`ModeNotProduced`) in the two modes this run did not publish. `decide`
 mode and exits 0. These numbers are measurements on this machine only, and the record's
 `provenance.runnerClass` says `local-dev`.
 
+## Decide from the decision fixtures
+
+```bash
+OUT="$(mktemp -d)"
+dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles decide --report simcore/vehicles/fixtures/decision/cost-100-110.report.json --out "$OUT/cost-100-110.json"
+cmp "$OUT/cost-100-110.json" simcore/vehicles/fixtures/decision/cost-100-110.expected.json
+```
+
+Expected: both exit 0: the fixture report decides to exactly its committed expected record
+([contracts/decision-record.md](contracts/decision-record.md)). Every other report in
+`simcore/vehicles/fixtures/decision/` decides the same way.
+
 ## Decide from the committed report
 
 ```bash
@@ -200,27 +212,25 @@ Expected: `decide` exits 0 and `cmp` finds the files identical (SC-003); `check-
 `decision record: current` and exits 0, after a `provisional:` line when the record carries the flag;
 `gate-plan` prints the vehicle agreement job's matrix as one JSON line.
 
-The decision fixtures decide the same way:
-
-```bash
-dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles decide --report simcore/vehicles/fixtures/decision/cost-100-110.report.json --out "$OUT/cost-100-110.json"
-cmp "$OUT/cost-100-110.json" simcore/vehicles/fixtures/decision/cost-100-110.expected.json
-```
-
-Expected: both exit 0.
-
-## Check Rapier's fit and a license input
+## Check Rapier's fit
 
 ```bash
 dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles fitcheck --engine rapier
 echo $?   # 0 all criteria pass, 1 a criterion failed, 2 cannot run
+```
+
+Expected: `fitcheck` prints a verdict and its evidence for criteria c, b, d, f, a and e, with (c) failing
+on `foldhash 0.2.0 (Zlib)`, and exits 1.
+
+## Classify a license input
+
+```bash
 dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles license classify --inventory simcore/vehicles/fixtures/license/gpl-transitive.inventory.json
 echo $?   # 0 Pass, 1 Blocked, 2 cannot run
 ```
 
-Expected: `fitcheck` prints a verdict and its evidence for criteria c, b, d, f, a and e, with (c) failing
-on `foldhash 0.2.0 (Zlib)`, and exits 1; `classify` prints `Blocked` naming the transitive
-`GPL-3.0-only` component and exits 1 ([contracts/license-scan.md](contracts/license-scan.md)).
+Expected: `classify` prints `Blocked` naming the transitive `GPL-3.0-only` component and exits 1
+([contracts/license-scan.md](contracts/license-scan.md)).
 
 ## Regenerate an engine's streams
 

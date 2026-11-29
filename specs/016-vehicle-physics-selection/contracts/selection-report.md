@@ -128,8 +128,10 @@ identity.
         { "target": "browser-host", "mode": "aot", "outcome": "Built", "seconds": 71.5 }
       ],
       "license": {
-        "server": { "verdict": "Pass", "blocked": [], "boundaryCount": 6, "componentCount": 440 },
-        "browser": { "verdict": "Pass", "blocked": [], "boundaryCount": 0, "componentCount": 211 }
+        "server": { "verdict": "Pass", "blocked": [],
+          "boundary": [ { "component": "libstdc++6", "expression": "GPL-3.0-or-later WITH GCC-exception-3.1", "evidence": "mapped by the core-only server process" } ],
+          "componentCount": 440 },
+        "browser": { "verdict": "Pass", "blocked": [], "boundary": [], "componentCount": 211 }
       },
       "checks": [
         { "scenario": "US1.1", "stream": "flat-accel-30hz", "verdict": "Pass",
@@ -202,7 +204,7 @@ The numbers above are placeholders that show the shape, not results.
 | `identity` | from the candidate's pin file; every `Built` artifact's recorded fingerprint must equal its engine's, else the build is `BuildFailed` at step `fingerprint` ([Build outcome files](#build-outcome-files)) |
 | `fitCheck` | null except for Rapier: `{ order: ["c","b","d","f","a","e"], criteria: { "a": {verdict, notEvaluated, evidence}, … } }` |
 | `builds[]` | one per target (`server`, `browser-module` for native engines, `browser-host` per mode), with `outcome` and `seconds` from its outcome file (`BuildFailed` for a fingerprint mismatch); a build that did not run is `BuildNotRun` with its reason and `seconds` null |
-| `license` | per target; `blocked[]` items `{component, version, expression, reason}`; for Rapier, criterion (c)'s scan of both targets, written by the fit check |
+| `license` | per target (`server`, `browser`), the shape of [license-scan.md](license-scan.md#output): `verdict`, `blocked[]` items `{component, version, expression, reason}`, `boundary[]` items `{component, expression, evidence}` (every boundary component the target's builds use, listed, never only counted; research R18) and `componentCount`; for Rapier, criterion (c)'s scan of both targets, written by the fit check |
 | `checks[]` | exactly one per US1 scenario 1 to 12, in scenario order (`US1.1` to `US1.12`). A check that ran has `verdict` `Pass` or `Fail`, the stream, the measured values and the bounds; a check that did not run has `verdict` `NotRun` and its `reason`, for example a candidate NotTested or NotBuilt in every mode |
 | `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`, a `NotRun` with its `reason`) with the streams compared on that build (`streams: {named, generated}`, both 0 for `NotRun`; SC-001), and the browser reset result per required build |
 | `divergence[]` | per mode, required build and stream: maxima, p99s, their step and vehicle, the window in steps, and the verdict |
@@ -283,6 +285,8 @@ report with every divergence result is larger than a measurement report. It chec
 - every measurement labelled with the runner class, the build mode and the engine identity; a missing
   measurement has a reason (US4 scenario 5);
 - every reason's details present for its code;
+- every `license` target with `verdict`, `blocked[]`, `boundary[]` and `componentCount`
+  (`candidates[i].license.server: missing boundary`);
 - the fit check present for Rapier with six criteria;
 - exactly one `checks[]` entry per US1 scenario 1 to 12 for every candidate and fixture, each with a
   verdict, and a `reason` when it is `NotRun` (`candidates[i].checks: missing US1.n`);

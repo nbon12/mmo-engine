@@ -220,8 +220,8 @@ host's engine factory (`new BatchStepper(32, factory)`) and to `StreamRunner`:
 | --- | --- |
 | `LoadCollision(byte[])`, `LoadConfig(byte[])`, `Reset(byte[], long)`, `CommandBuffer()`, `ReportBuffer()`, `StepQueued(int)` | `BatchStepper`, as 015 ([wasm-api.md](../../015-shared-simulation-core/contracts/wasm-api.md)) |
 | `LoadVehicleConfig(byte[])` | `BatchStepper.LoadVehicleConfig` |
-| `RunStream(byte[] stream, byte[] collision, int perturbStep)` | `StreamRunner.Run` with the host's factory |
-| `RunWindow(byte[] stream, byte[] collision, byte[] startState, int startStep, int count, int perturbStep)` | `StreamRunner.RunWindow` with the host's factory |
+| `RunStream(byte[] stream, byte[] collision, int perturbStep)` | `StreamRunner.Run(stream, collision, factory, perturbStep)`, the collision file overload |
+| `RunWindow(byte[] stream, byte[] collision, byte[] startState, int startStep, int count, int perturbStep)` | `StreamRunner.RunWindow`'s collision file overload with the host's factory; a negative `startStep` is an `ArgumentOutOfRangeException` before any step, and any other is passed as `(uint)startStep` ([vehicle-formats.md](vehicle-formats.md#api)) |
 | `EngineIdentity()` | the factory's identity as `u8 engine, u8 releaseLength, release, u64 fingerprint` |
 
 `BatchStepper`'s changes: a vehicle configuration loaded with `LoadVehicleConfig` makes `Reset` read a
