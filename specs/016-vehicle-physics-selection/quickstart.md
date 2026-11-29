@@ -132,7 +132,7 @@ This is one leg of the `vehicle-agreement` job: Jolt in `interp-prebuilt`.
 APP_OUT="$(mktemp -d)"
 WORK="$(mktemp -d)"
 MMO_VEHICLE_NATIVE_DIR="$NATIVE" dotnet publish src/MmoEngine.SimCore.Vehicles.Jolt.Wasm -c Release -p:UsingBrowserRuntimeWorkload=false -o "$APP_OUT"
-MMO_VEHICLE_NATIVE_DIR="$NATIVE" dotnet run --project src/MmoEngine.SimCore.Cli -c Release -- agreement prepare --engine jolt --seeds 1-50 --work "$WORK"
+MMO_VEHICLE_NATIVE_DIR="$NATIVE" dotnet run --project src/MmoEngine.SimCore.Cli -c Release -- agreement prepare --engine jolt --modes interp-prebuilt --seeds 1-50 --work "$WORK"
 (cd tools/agreement && npm ci && npx playwright install chromium)
 AGREEMENT_APP="$APP_OUT/wwwroot" AGREEMENT_WORK="$WORK" AGREEMENT_BUILD=node-interp \
   node --test tools/agreement/node/agreement.test.mjs
@@ -147,7 +147,7 @@ Expected: `prepare` prints `prepared <work>: 64 streams (14 named, 50 generated)
 revision 1`; each runner exits 0; `compare` prints `match` for the three builds and `agreement: match`;
 `divergence` reports every error as 0 and exits 0. For the relinked and AOT modes, install the
 `wasm-tools` workload, publish without `-p:UsingBrowserRuntimeWorkload=false` (and with
-`-p:RunAOTCompilation=true` for AOT, last), and use that mode's builds and `AGREEMENT_MODE`
+`-p:RunAOTCompilation=true` for AOT, last), and use that mode's `--modes`, builds and `AGREEMENT_MODE`
 ([contracts/vehicles-cli.md](contracts/vehicles-cli.md#build-names)).
 
 ## Run the selection locally

@@ -135,7 +135,9 @@ takes the layout.
 **Perturbation (SC-004).** For a version 2 stream that has vehicles, `StreamRunner.Run(…, perturbStep)`
 applies `MathF.BitIncrement` to `vehicles[0].position.x` after that step commits, then recanonicalises,
 reserialises and rehashes both hashes. The perturbation stream is `flat-accel-30hz`, step 15; its vehicle
-drives along +X at x ≥ 40 m, so the bits rise by exactly 1.
+drives along +X at x ≥ 40 m, so the bits rise by exactly 1. `StreamRunner.RunWindow(…, perturbStep)` applies
+the same perturbation after that step commits when the window runs it, and nothing otherwise; the
+`browser-hidden-accumulator` fault uses it at step 16 ([data-model.md](../data-model.md#fixture-engine-and-fault-table)).
 
 ## Recorded stream version 2
 
@@ -270,7 +272,8 @@ public static class StreamRunner
                              IVehicleEngineFactory? engines, int perturbStep = -1);
     // The reset and divergence runs (research R23): from a committed record's state at startStep, count steps.
     public static byte[] RunWindow(ReadOnlySpan<byte> stream, IReadOnlyList<CollisionWorld> worlds,
-                                   IVehicleEngineFactory? engines, ReadOnlySpan<byte> startState, uint startStep, int count);
+                                   IVehicleEngineFactory? engines, ReadOnlySpan<byte> startState, uint startStep, int count,
+                                   int perturbStep = -1);
 }
 
 // src/MmoEngine.SimCore/SimCoreVersion.cs (addition)
@@ -299,10 +302,39 @@ each of the 19 streams under state serialisation version 1 against the expected 
 Under 015's [shared fixture rules](../../015-shared-simulation-core/contracts/input-command-format.md#shared-fixture-rules),
 in `simcore/golden/stream/`, written by `simcore golden write`.
 
-**Moved** (FR-016): 015's `unsupported-version` case keeps its name and base and now writes version 3
-(`write 4 "0300"`), expecting `unsupported version 3; this reader supports versions 1 and 2`. The
-agreement work directory's `unsupported-version` refusal is built the same way, with the same expected
-text. 015's NotComparable test on a modified `flat-run-30hz` moves to version 3 too.
+**Moved** (FR-016): 015's `unsupported-version` case keeps its name, base and `formatVersion` 1 and now
+writes version 3 (`write 4 "0300"`), expecting
+`unsupported version 3; this reader supports versions 1 and 2`. The agreement work directory's
+`unsupported-version` refusal is built the same way, with the same expected text, and
+`tools/agreement/node/agreement.test.mjs`'s `EXPECTED_REFUSALS['unsupported-version']` changes to that
+text in the same pull request, since 015's `agreement` job compares the two. Every 015
+test that wrote stream version 2 as the unknown version moves to version 3 with that text when version 2
+starts to decode (tasks.md T029a); rows for the input command, collision and cross-build-table formats,
+which stay at version 1, keep 015's `this reader supports version 1`.
+
+**JSON** (015's [strict reading](../../015-shared-simulation-core/contracts/input-command-format.md#shared-fixture-rules),
+extended for version 2):
+
+- A stream case's `formatVersion` is its stream's version: 1 for 015's cases, the moved `unsupported-version`
+  included, and 2 for the `v2-*` cases. A refusal case's version equals its base's. `GoldenJson.Parse`
+  accepts `RecordedStream.SupportedVersions` in the stream folder and refuses any other with
+  `$.formatVersion: 3 is not 1 or 2, the stream format's versions`; the input and collision folders keep
+  015's single version. A case with `formatVersion` 1 has 015's shape and encodes as version 1.
+- A version 2 valid case has 015's valid-case members plus `vehicleRulesRevision`, `engine` (`fixture`,
+  `bepu`, `jolt` or `rapier`), `release`, `engineFingerprint` (16 lowercase hex digits), `vehicleCount`,
+  `vehicleConfigLength` and `vehicleConfig` (entries shaped as 015's `config`: `fieldId`, `path`,
+  `valueBits`); each step adds `vehicleCommands` (015's command members with `vehicleIndex` in place of
+  `characterIndex`) and `expectedV1PartHash`. The count rule also checks `vehicleCount` against the
+  initial state.
+- A case refused at open adds `"engine": "fixture"`, the engine factory it is opened with, beside 015's
+  `refusedAt` and `collisionFixtures`; on a refusal case not refused at open, `engine` is refused like
+  those members.
+- `v2-one-vehicle` and the other version 2 cases carry `collisionChecksum` `9224e3fa3b3fca9c`, the
+  committed `tiny-world` collision fixture, never the generated vehicle world, whose checksum changes
+  with its generator. The open cases name `collisionFixtures: ["tiny-world"]`, and `v2-collision-missing`
+  names `[]`. Every open case is refused at open checks 3 to 7, before `SimWorld.Reset` (check 8), so a
+  vehicle outside `tiny-world`'s playable area never reaches a check; no version 2 case is opened to
+  step.
 
 **New valid cases** (each decodes and re-encodes to identical bytes, US7 scenario 1):
 
@@ -336,10 +368,10 @@ listed in each case's JSON):
 | `v2-state-has-vehicle-events` | one vehicle contact in the initial state, lengths adjusted, `fixChecksum` | `Inconsistent` | `initialState.events.vehicleContacts.count` |
 | `v2-vehicle-command-index` | the step's vehicle index set to 1, `fixChecksum` | `OutOfRange` | `steps[0].vehicleCommands[0].vehicleIndex` |
 | `v2-too-many-vehicle-commands` | `vehicleCommandCount` 2, `fixChecksum` | `Inconsistent` | `steps[0].vehicleCommandCount` |
-| `v2-vehicle-rules-revision` (open) | `vehicleRulesRevision` raised by one, `fixChecksum`; opened with the fixture engine and the vehicle world | `VehicleRulesRevisionMismatch` (NotComparable) | `vehicleRulesRevision` |
-| `v2-engine-identity` (open) | `engineFingerprint` changed, `fixChecksum`; opened with the fixture engine | `EngineIdentityMismatch` (NotComparable) | `engine` |
-| `v2-collision-missing` (open) | none; opened with no collision world | `CollisionDataMissing` | `collisionChecksum` |
-| `v2-vehicle-config-invalid` (open) | `vehicles.massKg` set to NaN, `fixChecksum` | `ConfigValidationException`: `vehicles.massKg: must be finite` | |
+| `v2-vehicle-rules-revision` (open) | `vehicleRulesRevision` raised by one, `fixChecksum`; opened with the fixture engine and `tiny-world` | `VehicleRulesRevisionMismatch` (NotComparable) | `vehicleRulesRevision` |
+| `v2-engine-identity` (open) | `engineFingerprint` changed, `fixChecksum`; opened with the fixture engine and `tiny-world` | `EngineIdentityMismatch` (NotComparable) | `engine` |
+| `v2-collision-missing` (open) | none; opened with the fixture engine and no collision world | `CollisionDataMissing` | `collisionChecksum` |
+| `v2-vehicle-config-invalid` (open) | `vehicles.massKg` set to NaN, `fixChecksum`; opened with the fixture engine and `tiny-world` | `ConfigValidationException`: `vehicles.massKg: must be finite` | |
 
 Tests in `tests/MmoEngine.SimCore.Tests/Formats/`: the round trips (US7 scenario 1); one Theory row per
 refusal, asserting code, offset and field (US7 scenarios 3 to 5); the version 1 fixtures still decoding

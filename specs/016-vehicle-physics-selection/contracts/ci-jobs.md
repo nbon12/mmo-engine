@@ -39,8 +39,17 @@ another 120-minute selection run; it does start the vehicle agreement gate.
 Every action is pinned by commit SHA with a version comment, as in 015 (`actions/checkout`,
 `actions/setup-dotnet`, `actions/setup-node`, `actions/upload-artifact`, plus `actions/cache` and
 `actions/download-artifact`). Every step has its own `timeout-minutes`. The job environment keeps 015's
-`MMO_RUNNER_CLASS: gha-ubuntu-latest-x64`, `DOTNET_EnableAVX512F: "0"` and `DOTNET_TieredPGO: "0"`; the
-selection run sets `DOTNET_PreferredVectorBitWidth=128` on Bepu's child processes only (research R8).
+`MMO_RUNNER_CLASS: gha-ubuntu-latest-x64`, `DOTNET_EnableAVX512F: "0"` and `DOTNET_TieredPGO: "0"`.
+
+**Bepu's vector pin** (research R8). `DOTNET_PreferredVectorBitWidth` is never set at workflow or job
+level, because it changes every .NET process it reaches. The selection run sets it to 128 on Bepu's child
+processes only. Every step that runs a Bepu server command itself (`agreement prepare`, `streams verify`,
+`vehicles checks` or `vehicles lockcount` with `--engine bepu`) sets it at step level,
+`env: { DOTNET_PreferredVectorBitWidth: "128" }`, and runs only when that command's engine is `bepu`
+(`if: matrix.engine == 'bepu'`, or the plan's winner for `vehicle-winner-checks`); the same command for any
+other engine is a separate step under the opposite `if`, without it. A Bepu command that lacks the pin
+exits 2 ([vehicles-cli.md](vehicles-cli.md)), so without these step-level settings every Bepu leg would
+fail by construction.
 
 ### `vehicle-changes`
 
@@ -94,8 +103,9 @@ A failed build is a recorded outcome, not a failed job; a failed shim test, cove
 
 ### `vehicle-agreement`
 
-`vehicle-agreement-plan` (2 minutes) runs `simcore vehicles decision check-stale`, which fails the job on a
-stale record (FR-028) and prints the provisional flag when it is set, and emits the matrix from
+`vehicle-agreement-plan` (2 minutes) runs `simcore vehicles decision check-stale` with no `--record`,
+which fails the job on a stale or invalid record (FR-028), prints the provisional flag when it is set, and
+passes with `decision record: none` when no record is committed; it then emits the matrix from
 `simcore vehicles decision gate-plan`:
 
 | Gate plan | Legs |
@@ -109,19 +119,22 @@ Each mode leg (`fail-fast: false`, `timeout-minutes: 15`):
 1. Checkout, set up .NET and Node, download the `vehicle-engines` artifact.
 2. Publish the winner's host in the leg's mode: `interp-prebuilt` with `-p:UsingBrowserRuntimeWorkload=false`
    and **no workload installed**; `interp-relinked` and `aot` after `dotnet workload install wasm-tools`.
-3. `simcore agreement prepare --engine <winner> --seeds 1-50 --work "$WORK"`.
+3. `simcore agreement prepare --engine <winner> --modes <the leg's mode> --seeds 1-50 --work "$WORK"`, so
+   `compare` reports that mode's required builds only, with the step-level pin when
+   the winner is `bepu`.
 4. The mode's required builds: Node runs with `AGREEMENT_BUILD` and the Chromium Worker with
    `AGREEMENT_MODE`.
 5. BitExact: `simcore agreement compare --work "$WORK" --require <the mode's builds> --summary
    "$GITHUB_STEP_SUMMARY"`, which fails on any divergent step (FR-029).
-   NonExact: `simcore streams verify --engine bepu` (a missed committed hash fails),
+   NonExact: `simcore streams verify --engine bepu` with the step-level pin (a missed committed hash fails),
    `simcore vehicles divergence --work "$WORK" --require <builds>` (a bound exceeded fails) and
    `simcore agreement compare --work "$WORK" --require <builds> --compare v1-part` (any divergent step of
    the version 1 part hash fails), with the provisional flag echoed to the log and summary.
 
 `vehicle-winner-checks` (15 minutes) runs `simcore vehicles checks --engine <winner>` and `simcore
-vehicles lockcount --engine <winner>` (under `LD_PRELOAD` for a native winner) and fails on any failed
-check: the winner's checks are a real test on `main` (US1 scenario 14).
+vehicles lockcount --engine <winner>` (under `LD_PRELOAD` for a native winner, with the step-level pin for a
+Bepu winner) and fails on any failed check: the winner's checks are a real test on `main` (US1 scenario
+14).
 
 ### `vehicle-selection`
 
@@ -162,7 +175,8 @@ staleness check) but not another selection run.
 `tests/workflows/test_simcore_workflow.py` gains, for the new jobs: the triggers (`workflow_dispatch`,
 `tools/vehicles/**`); each job's `needs`, `if` and `timeout-minutes` (2, 45, 2, 15 per leg, 15, 120); every
 step's own bound; the matrix's `fail-fast: false` and its source in `gate-plan`; no workload install in
-the `interp-prebuilt` leg; the prebuilt publishes before the workload and the AOT ones last; the
-SHA-pinned actions; and that `agreement` and `measure` equal their committed definitions
+the `interp-prebuilt` leg; the prebuilt publishes before the workload and the AOT ones last; Bepu's
+step-level vector pin on every Bepu step and its absence at workflow and job level; each leg's `--modes`;
+check-stale before gate-plan in the plan job; the SHA-pinned actions; and that `agreement` and `measure` equal their committed definitions
 (`tests/workflows/fixtures/simcore-015-jobs.json`), so a change to them fails the test. A test runs
 `changed-paths.sh` on fixture diffs for each output.

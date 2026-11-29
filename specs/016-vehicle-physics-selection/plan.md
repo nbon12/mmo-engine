@@ -333,7 +333,7 @@ src/MmoEngine.SimCore.Vehicles.Selection/      # Config/ (SelectionConfig, valid
 │                                              #   StatusTable), Report/ (model, validator), Decision/ (rule, record,
 │                                              #   staleness, gate plan)
 src/MmoEngine.SimCore.Cli/Commands/            # + VehiclesCommand and sub-commands; --engine on streams and agreement
-src/MmoEngine.SimCore.Cli/Agreement/           # BuildNames + 3 builds and modes; manifest v2; windows compare
+src/MmoEngine.SimCore.Cli/Agreement/           # BuildNames.VehicleRequired; manifest v2 + modes; windows compare
 tests/MmoEngine.SimCore.Tests/                 # + Vehicles/ (config, wheel model, box SAT, contacts), Formats/ (v2 golden,
 │                                              #   baseline manifest), World/, Batch/ (v2 records, RunWindow)
 tests/MmoEngine.SimCore.Vehicles.Tests/        # fixture checks and faults, Bepu server tests and allowlist, zero-allocation,
@@ -473,6 +473,11 @@ the workflow test.
 - "Browser integration of Jolt and Rapier": Rapier cannot be linked statically with .NET 10's
   Emscripten on stable Rust at all (R14); the conclusion, a separate module, is unchanged.
 - 015's `spec.md`: where it names only version 1 (FR-016, FR-020, the unknown-version examples).
+- **FR-027, gate 9's exit criterion**: the record meets gate 9's vehicle exit criterion only when every
+  build mode's outcome is BitExact, whatever each mode's winner, because gate 9's build mode is open;
+  otherwise its statement names the modes whose outcome is BitExact (contracts/decision-record.md,
+  `gate9`). FR-027 says only that a NonExact record does not meet it by itself; the spec gains the
+  sentence in slice 1 (tasks.md T137), tested by the `partial-bitexact` and `mixed-winners` fixtures.
 - **FR-034, managed path**: "A scan of the Bepu assembly … covers the methods the step reaches" becomes
   the test this plan builds: the methods the step executes are counted on a Mono.Cecil-instrumented
   copy of Bepu's assemblies over 1,000 steps after warm-up, any executed site on MMO1006's blocking list
@@ -514,7 +519,16 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
    scenarios 1 to 8, 10, 11); the license classifier and the NuGet collector (US2 scenario 10 on fixture
    inputs); the fit check on fixtures and the Rapier C# adapter and manifest (US6 scenarios 2 and 3); the
    divergence measurement on committed record pairs (US5 scenarios 2 to 5); and the CLI commands. The
-   existing .NET workflow runs it all; no guarded path is touched. spec.md lists the slice-2-only items
+   existing .NET workflow runs it all; no guarded path is touched. Its pull request also starts
+   `simcore.yml` (015's `agreement` and `measure` jobs, through `src/MmoEngine.SimCore*/**`, `simcore/**`,
+   `tools/agreement/**` and `Directory.Packages.props`) and `harness.yml` (`src/**`), and every one must
+   pass, so 015's tests that used stream version 2 as the unknown version move to version 3 in Phase 2,
+   beside the decoder change that makes version 2 decode (tasks.md T029a, T043a). **CI time budget**:
+   the `.NET` job's `timeout-minutes` is 30 and it takes about 21 minutes on `main` (19 in its test step),
+   so slice 1 adds at most 6 minutes of test time on 4 cores, measured and recorded in the PR body by
+   tasks.md T133a, which also lists the ways to cut time without dropping a test. If the budget cannot be
+   met, slice 1 raises that timeout in `.github/workflows/dotnet.yml`, a guarded path, and then takes the
+   independent automated review and the session's merge, as slice 2 does. spec.md lists the slice-2-only items
    under "Planned for slice 2: not yet built, no test on main". The slice-1 patch-notes entry carries the
    maintainer follow-ups (1, 5, 6 and 7 of "Follow-ups for the patch notes" above).
 2. **Jolt, the browser builds, the CI jobs and the decision**, on a new branch off `main` after slice 1
@@ -606,3 +620,65 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   had no rejection; `vehicles lockcount` exits 2 if one did. The source lives in
   `MmoEngine.SimCore.Vehicles.Server` beside the other generators, is implemented by T077 (the first
   task that needs it) and is tested by `SteadyStateSourceTests` in T060.
+- **Pre-implementation analysis**: the decision fixtures grow from 17 to 23 named cases
+  (contracts/decision-record.md, Fixture reports): `deciding-metric-distractors`,
+  `equal-cost-fewest-brotli-wins` (rule step 1.4's equal-cost level), `none-bepu-notbuilt`,
+  `none-bepu-licenseblocked` (which also asserts `amendmentCandidates`), `mixed-winners` and
+  `partial-bitexact`. T101 commits exactly the table's cases, and
+  `DecisionRuleTests.TheFixtureFolderHoldsExactlyTheNamedCases` refuses an unnamed one, which removes the
+  old 17-against-19 mismatch. The `gate9` rule now says the criterion is met only when every mode is
+  BitExact, whatever each winner, and the statement names the BitExact modes with their winners; FR-027
+  gains that sentence through T137 and the deviations list. No Bepu NotTested case was added:
+  `FitCheckFailed` is the fit-check row of FR-030, which only Rapier has, so Bepu cannot be NotTested.
+- **Pre-implementation analysis**: Bepu's vector pin is a step-level `env` on each CI step that runs a
+  Bepu server command (`agreement prepare`, `streams verify`, `vehicles checks`, `vehicles lockcount`),
+  under `if:` the engine is `bepu`, with a twin step for other engines, and never job- or
+  workflow-wide. An expression that sets an empty value for other engines was not used, since the plan
+  does not rely on how the runtime reads an empty `DOTNET_` variable. T177's renamed test checks the
+  YAML; the new `SelectionRunServerPhaseTests.OnlyBepusChildProcessesGetTheVectorPin` covers the
+  selection run's child processes.
+- **Pre-implementation analysis**: with no record at the default path, `vehicles decision check-stale`
+  prints `decision record: none` and exits 0 (the review's option a); a record named with `--record`
+  that is missing, or any invalid record, exits 2. This keeps the plan job's order (staleness, then the
+  plan) and makes gate-plan's `NoRecord` row reachable on slice 2's first run. Option b would have made
+  the staleness step depend on the plan's output.
+- **Pre-implementation analysis**: `BuildNames.Known` stays 015's seven builds, which 015's
+  `QuickstartTests` pins; `BuildNames.VehicleRequired` maps each mode to its required builds; manifest
+  version 2 gains `modes`, written by `agreement prepare --modes` (default all three), and the
+  vehicle-agreement legs pass their own mode. The review proposed a `--require` that accepts all ten
+  names; instead `--require` is read against the builds the work directory reports (version 1: `Known`,
+  015's refusal unchanged; version 2: its modes' required builds, also the default), so a version 1
+  compare never takes a build it cannot hold. The one-sentence notes in 015's `simcore-cli.md` (build
+  names, the manifest example's refusal text) are steps of T091 and T043a, beside the code they
+  describe, because this pass edits only 016's documents.
+- **Pre-implementation analysis**: 015's tests that wrote stream version 2 as the unknown version move to
+  version 3 in Phase 2 (new T029a and T043a, next to T043), not in Phase 9, so the Phase 2 checkpoint and
+  the slice-1 pull request's `.NET`, `SimCore` and `harness` workflows stay green. Re-checking the
+  review's list found more rows of the same cause, now in T029a and T043a: `AgreementCommandTests`'
+  `not-comparable` row; `ManifestFormats`, which must keep recorded stream 1 for a version 1 manifest or
+  015's `agreement prepare` would write 2 and its own work directories would become NotComparable;
+  `FormatError`'s detail, which names both versions for streams only (input, collision and cross-build
+  tables stay at version 1); and `GoldenJson`'s stream versions. T122 keeps its ID and becomes the grep
+  check that no stream refusal still expects the version 1 reader.
+- **Pre-implementation analysis**: slice 1 has a CI time budget of 6 added minutes on 4 cores (T133a),
+  because the `.NET` job runs about 21 of its 30 minutes on `main`. Over budget, tests share recorded
+  runs and Bepu's check catalog through fixtures and run each fault on the shortest stream that reaches
+  its check, without dropping a row, an assertion, a rate or a window; if that is not enough, slice 1
+  raises the job's timeout and takes the guarded-path review (T136, T143). Moving Bepu's full check runs
+  to slice 2, which the review also offered, was not taken: it would move a slice-1 Independent Test
+  (`BepuServerChecksTests`) into the planned section, and the shared fixture saves the same time.
+- **Pre-implementation analysis**: the version 2 golden cases carry `tiny-world`'s checksum
+  `9224e3fa3b3fca9c`, not the generated vehicle world's. `v2-one-vehicle` keeps its vehicle at (64.0,
+  0.85, 28.0), outside `tiny-world`'s playable area, because every open case is refused at open checks 3
+  to 7, before `SimWorld.Reset` checks positions; `v2-rejected-vehicle-command`'s rejection is shown by
+  stepping its decoded command on a `VehicleWorlds` flat ground (T120). The JSON shape also names
+  `vehicleConfigLength`, matching 015's length members, and the refusal for another version keeps 015's
+  wording: `$.formatVersion: 3 is not 1 or 2, the stream format's versions`.
+- **Pre-implementation analysis**: the fault table gains `drives-out-of-bounds` (Failed `StepFaulted`,
+  `VehicleOutOfBounds`) and `browser-hidden-accumulator` (Diverged `ResetDiverged`), so FR-035's one fault
+  per status row holds. A browser host takes no fault configuration, so the second fault acts, like
+  `browser-perturb-step-15`, through the manifest's `injectedFault`, which gains a `fault` member, and
+  through a new `perturbStep` on `StreamRunner.RunWindow` and the hosts' `RunWindow` export: only the
+  windowed runs are perturbed, at step 16, the first step after the restart at step 15. That is what an
+  accumulator kept outside the canonical state shows from outside: full runs match and a restarted run
+  differs.

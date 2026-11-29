@@ -160,7 +160,7 @@ host's engine factory (`new BatchStepper(32, factory)`) and to `StreamRunner`:
 | `LoadCollision(byte[])`, `LoadConfig(byte[])`, `Reset(byte[], long)`, `CommandBuffer()`, `ReportBuffer()`, `StepQueued(int)` | `BatchStepper`, as 015 ([wasm-api.md](../../015-shared-simulation-core/contracts/wasm-api.md)) |
 | `LoadVehicleConfig(byte[])` | `BatchStepper.LoadVehicleConfig` |
 | `RunStream(byte[] stream, byte[] collision, int perturbStep)` | `StreamRunner.Run` with the host's factory |
-| `RunWindow(byte[] stream, byte[] collision, byte[] startState, int startStep, int count)` | `StreamRunner.RunWindow` |
+| `RunWindow(byte[] stream, byte[] collision, byte[] startState, int startStep, int count, int perturbStep)` | `StreamRunner.RunWindow` with the host's factory |
 | `EngineIdentity()` | the factory's identity as `u8 engine, u8 releaseLength, release, u64 fingerprint` |
 
 `BatchStepper`'s changes: a vehicle configuration loaded with `LoadVehicleConfig` makes `Reset` read a
@@ -171,10 +171,15 @@ vehicle configuration it behaves exactly as in 015.
 **The `fixture-perturbed` candidate** (fault `browser-perturb-step-15`, identity-preserving) is the
 fixture engine whose browser builds perturb `vehicles[0].position.x` by one ulp at step 15 of
 `flat-accel-30hz` (US2 scenario 9). `simcore agreement prepare --engine fixture --fault
-browser-perturb-step-15` writes `"injectedFault": { "stream": "flat-accel-30hz", "step": 15 }` into its
-manifest, and the runners pass that step as `perturbStep` to every `RunStream` of that stream, while the
-server records stay unperturbed; so every required build of every mode is Diverged (`RecordDiverged`) at
-step 15 and the windowed runs still match.
+browser-perturb-step-15` writes `"injectedFault": { "fault": "browser-perturb-step-15", "stream":
+"flat-accel-30hz", "step": 15 }` into its manifest, and the runners pass that step as `perturbStep` to every
+`RunStream` of that stream (never to `RunWindow`), while the server records stay unperturbed; so every
+required build of every mode is Diverged (`RecordDiverged`) at step 15 and the windowed runs still match.
+`--fault browser-hidden-accumulator` writes `{ "fault": "browser-hidden-accumulator", "stream":
+"flat-accel-30hz", "step": 16 }`, and the runners pass that step to every `RunWindow` of that stream (never
+to `RunStream`): the records match and the window restarted at step 15 differs from step 16 on, so every
+required build is Diverged (`ResetDiverged`). The selection's fixture pair uses the first fault; the second
+is a fault-table input of the selection tests and the runner tests.
 
 ## Runners
 
@@ -184,7 +189,7 @@ Additive changes in `tools/agreement/` (research R15):
 | --- | --- |
 | `lib/runtime.mjs` | `bootRuntime(url, { jiterpreter, assembly, exportsPath, engineGlue })`; the defaults are 015's assembly and exports path and no glue; with `engineGlue`, it imports the glue, awaits `instantiate`, and calls `runtime.setModuleImports('mmo-vehicle-engine', imports)` before returning; `readRecords(bytes, layout = 1)` reads layout 2 records too |
 | `lib/server.mjs` | `GET /engine/*` from `<app>/engine/`; `WORKER_BUILDS` adds `chromium-worker-relinked` and `chromium-worker-aot`; the PUT rule also accepts `<stream>.windows` and `<stream>.windows.error.txt` |
-| `node/agreement.test.mjs` | `NODE_BUILDS` adds `node-interp-relinked-nojit`; with a manifest version 2 it boots the manifest's host assembly and glue, runs `RunStream` per stream, the batch check, the perturbation check, the refusal checks and the windowed runs (`<build>/<stream>.windows`) |
+| `node/agreement.test.mjs` | `NODE_BUILDS` adds `node-interp-relinked-nojit`; with a manifest version 2 it boots the manifest's host assembly and glue, runs `RunStream` per stream, the batch check, the perturbation check, the refusal checks and the windowed runs (`<build>/<stream>.windows`), passing the manifest's `injectedFault` step as `perturbStep` to `RunStream` for `browser-perturb-step-15` and to `RunWindow` for `browser-hidden-accumulator`, and `-1` otherwise |
 | `specs/worker.spec.mjs` | the Worker build name is `chromium-worker`, `chromium-worker-relinked` or `chromium-worker-aot` from `AGREEMENT_MODE` (`interp-prebuilt` when unset); with a manifest version 2, the same checks as Node |
 | `web/worker.mjs` | keeps `addEventListener('message', …)` and never sets `self.onmessage` before importing `dotnet.js` |
 | `lib/measure-vehicles.mjs` (new) | the vehicle measurement: download, cold starts and step costs per candidate and mode ([selection-report.md](selection-report.md#measurements)) |

@@ -28,7 +28,7 @@ while its fit check fails (research R12): a command that would step it exits 2 w
 | `golden write [--dir simcore/golden]` | also writes the version 2 stream cases; 015's `unsupported-version` now writes version 3 ([vehicle-formats.md](vehicle-formats.md#golden-fixtures)) |
 | `streams record --engine <engine> (--scenario <name> \| --all) --reason "<why>" [--out simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--config simcore/vehicles/config/default.json]` | records the engine's vehicle streams (FR-017) from `VehicleScenarioCatalog`, with the engine's identity and `VehicleRulesRevision` in each header; appends to `<out>/REGENERATIONS.md`; without `--engine`, exactly 015's behavior |
 | `streams verify --engine <engine> [--dir simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content]` | runs the engine's committed streams and checks both expected hashes per step; NotComparable for another identity or vehicle rules revision (exit 2); without `--engine`, 015's |
-| `agreement prepare --engine <engine> --work <dir> [--seeds 1-50] [--streams simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--config simcore/vehicles/config/default.json] [--selection-config simcore/vehicles/selection.json] [--fault <code>]` | writes a [vehicle work directory](#vehicle-work-directory) with manifest version 2: the committed streams, generated streams `vseed-<nnn>`, server records (layout 2), server windows, batch inputs, refusals; `--fault` (fixture only, an identity-preserving browser fault) writes `injectedFault`; without `--engine`, 015's |
+| `agreement prepare --engine <engine> --work <dir> [--modes interp-prebuilt,interp-relinked,aot] [--seeds 1-50] [--streams simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--config simcore/vehicles/config/default.json] [--selection-config simcore/vehicles/selection.json] [--fault <code>]` | writes a [vehicle work directory](#vehicle-work-directory) with manifest version 2 and its `modes` (default all three; a mode not in the list, a repeated mode or one out of order is a usage error, exit 2): the committed streams, generated streams `vseed-<nnn>`, server records (layout 2), server windows, batch inputs, refusals; `--fault` (fixture only, an identity-preserving browser fault) writes `injectedFault`; without `--engine`, 015's |
 | `agreement compare --work <dir> [--require <builds>] [--summary <file>] [--compare full\|v1-part]` | reads manifest version 1 or 2; `--compare v1-part` (version 2 only) compares only the version 1 part bytes and `v1PartHash` per step (the NonExact gate, FR-029); for version 2 it also compares each build's `.windows` file with the server's records (US2 scenario 4) |
 
 `streams record` with `--engine` prints 015's line shapes. `turning-circle`, `brake-to-stop` and
@@ -54,9 +54,16 @@ deterministic, so each stream verifies like any other.
 
 Required builds per mode (FR-018): `interp-prebuilt` `node-interp,node-interp-nojit,chromium-worker`;
 `interp-relinked` `node-interp-relinked,node-interp-relinked-nojit,chromium-worker-relinked`; `aot`
-`node-aot,chromium-worker-aot`. For a manifest version 1 work directory, `compare` reports exactly 015's
-seven builds, so 015's output and job summary do not change; for version 2 it reports the builds of the
-modes the manifest lists.
+`node-aot,chromium-worker-aot`.
+
+In code, `BuildNames.Known` stays 015's seven builds in 015's order: 015's
+`QuickstartTests.EverySliceTwoQuickstartCommandAndPathIsReal` pins it, and for a manifest version 1 work
+directory `compare` reports exactly these, so 015's output and job summary do not change.
+`BuildNames.VehicleRequired` maps each mode to its required builds in the order above, and holds the three
+new builds. For a manifest version 2 work directory, `compare` reports the required builds of the
+manifest's `modes`, in mode order. `--require` is read against the builds the work directory reports: for
+version 1, `BuildNames.Known`, with 015's refusal unchanged; for version 2, those required builds, with
+the same refusal listing them (exit 2), and its default is all of them.
 
 ## Vehicle work directory
 
@@ -83,6 +90,7 @@ plus:
 | --- | --- |
 | `formatVersion` | 2 |
 | `formats` | `{ "inputCommand": 1, "collisionData": 1, "recordedStream": 2, "stateSerialization": 2, "vehicleConfig": 1 }` |
+| `modes` | the build modes whose required builds `compare` reports, from `agreement prepare --modes`: a non-empty subset of `interp-prebuilt`, `interp-relinked`, `aot`, in that order |
 | `vehicleRulesRevision` | `SimCoreVersion.VehicleRulesRevision`; compare refuses a mismatch as NotComparable |
 | `engine` | `{ "engine": "jolt", "release": "v5.7.0", "fingerprint": "…" }`; a build that reports another identity through `EngineIdentity()` writes `<stream>.error.txt` |
 | `host` | `{ "assembly": "MmoEngine.SimCore.Vehicles.Jolt.Wasm.dll", "exportsPath": "MmoEngine.SimCore.Vehicles.Jolt.Wasm.VehicleExports", "engineGlue": "engine/jolt-glue.mjs" }` (null glue for managed engines) |
@@ -90,7 +98,7 @@ plus:
 | `windows` | `{ "seconds": 0.5 }`; each stream entry gains `windowSteps` |
 | `perturbation` | `{ "stream": "flat-accel-30hz", "step": 15, "field": "vehicles[0].position.x" }` |
 | `streams[].vehicles` | the stream's vehicle count, beside `characters` |
-| `injectedFault` | null, or `{ "stream", "step" }` for the `fixture-perturbed` candidate: the runners pass the step as `perturbStep` to that stream's `RunStream` |
+| `injectedFault` | null, or `{ "fault", "stream", "step" }` for a fixture prepared with `--fault`: for `browser-perturb-step-15` (the `fixture-perturbed` candidate), the runners pass `step` as `perturbStep` to that stream's `RunStream` only; for `browser-hidden-accumulator`, to that stream's `RunWindow` runs only, so the window that holds the step differs after its restart while the full records match ([data-model.md](../data-model.md#fixture-engine-and-fault-table)) |
 
 NotComparable lines gain `vehicle rules revision <m> in the work directory; this core implements vehicle
 rules revision <c>` and `engine <identity> in the work directory; this build is <identity>`.
@@ -112,7 +120,7 @@ rules revision <c>` and `engine <identity> in the work directory; this build is 
 | `vehicles select validate-report <file>` | validates a selection report | 0; 1; 2 |
 | `vehicles select check-fixtures <report>` | the fixture self-check: `fixture` Qualified and `fixture-perturbed` Diverged (`RecordDiverged`, step 15, `vehicles[0].position.x`) in every mode, and `decide --fixtures` giving `fixture` with BitExact | 0; 1 a fixture ended otherwise; 2 |
 | `vehicles decide --report <file> --out <file> [--fixtures]` | the decision ([decision-record.md](decision-record.md)) | 0 every outcome; 1 the report fails validation; 2 usage or unreadable |
-| `vehicles decision check-stale [--record simcore/vehicles/selection/decision.json]` | the staleness check (FR-028) | 0 current; 1 stale; 2 |
+| `vehicles decision check-stale [--record simcore/vehicles/selection/decision.json]` | the staleness check (FR-028); with no `--record` and no file at the default path, `decision record: none` ([decision-record.md](decision-record.md#staleness-check)) | 0 current, or no record at the default path; 1 stale; 2 a named record missing, or an invalid record |
 | `vehicles decision gate-plan [--record simcore/vehicles/selection/decision.json]` | the vehicle agreement job's plan as one JSON line | 0; 2 |
 
 ### `vehicles select run`

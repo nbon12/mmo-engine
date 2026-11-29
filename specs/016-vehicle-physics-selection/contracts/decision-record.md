@@ -107,7 +107,7 @@ The values are placeholders that show the shape. Rules:
 | `evidence.parallelPhases` | per candidate, its report `parallelEvidence` (FR-027); a run not made carries its reason |
 | `evidence.bepuVectorPin` | Bepu's report `vectorPin`: the pin and its server-wide effect (research R8) |
 | `provisional` | null, or for any NonExact mode `{ "flag": true, "condition": "vehicle correction distances under the 014 network profiles (harness/profiles/*.json) are not measured against stated bounds", "givesUp": "bit-exact agreement for every world that contains vehicles, including after vehicle–character interaction lands" }` |
-| `gate9` | `vehicleExitCriterionMet` is true only when every mode's outcome is BitExact, because gate 9's build mode is open; otherwise the statement names the modes whose outcome is BitExact, in which the criterion would be met once gate 9 picks one of them. A NonExact mode never meets it by itself, and the statement says so (FR-027); when every mode is None, the statement says gate 9's vehicle exit criterion is not met (US3 scenario 5) |
+| `gate9` | `vehicleExitCriterionMet` is true only when every mode's outcome is BitExact, whatever each mode's winner, because gate 9's build mode is open. The statement names the modes whose outcome is BitExact, each with its winner, in the report's mode order; when the criterion is not met and some mode is BitExact, it adds that the criterion would be met once gate 9 picks one of those modes. A NonExact mode never meets it by itself, and the statement says so (FR-027); when every mode is None, the statement says gate 9's vehicle exit criterion is not met (US3 scenario 5) |
 | `amendmentCandidates[]` | every `LicenseNotAllowed` component of any candidate, by component |
 
 ## Exit codes and output
@@ -133,7 +133,10 @@ the fingerprint from the repository and compares it with the record's:
 
 Output: `stale: <input>: record <old>, repository <new>` per changed input, then `decision record: stale`
 (exit 1), or `decision record: current` (exit 0); `provisional: <condition>` first when the record
-carries the flag (FR-028). A missing or invalid record exits 2.
+carries the flag (FR-028). With no `--record` and no file at the default path, it prints
+`decision record: none` and exits 0: nothing is committed to go stale, and the plan job then reaches
+`gate-plan`'s `NoRecord` (the slice-2 pull request runs the gate jobs before its record is committed). A
+record named with `--record` that does not exist, or any record that fails to parse or validate, exits 2.
 
 ## Gate plan
 
@@ -146,16 +149,22 @@ record yields each mode's own winner in its leg (FR-029).
 
 `simcore/vehicles/fixtures/decision/`, each `<case>.report.json` with its `<case>.expected.json`
 record. `DecisionRuleTests.EachFixtureReportGivesItsExpectedRecord` decides each and compares bytes
-(US3 scenarios 1 to 6, 10 and 11):
+(US3 scenarios 1 to 6, 10 and 11). The folder holds exactly the 23 cases below and no other
+`<case>.report.json`, which `DecisionRuleTests.TheFixtureFolderHoldsExactlyTheNamedCases` checks:
 
 | Case | Covers |
 | --- | --- |
 | `one-qualified` | US3.1 |
 | `cheapest-wins` | US3.2 |
+| `deciding-metric-distractors` | US3.2 and US3.3, the deciding values: Jolt is the cheapest on `chromium-worker` at 1 vehicle (`meanMicros`) but the dearest on `node`'s mean, on every `p99Micros` and at 16 and 64 vehicles, and the smallest on `brotliBytes` but the largest on `rawBytes` and `gzipBytes`; Jolt wins, and `reasoning[].steps` cite only those two values |
 | `cost-tie-brotli-decides`, `both-tie-lowest-cost-wins`, `exact-equal-fixed-order` | US3.3, including Jolt 100 µs / 500 KB against Bepu 109 µs / 540 KB |
+| `equal-cost-fewest-brotli-wins` | US3.3's third level (rule step 1.4): two qualifiers with exactly equal c and different d inside the band, so both tie on cost and on Brotli; the one with fewer d wins, and `tieBreak` names the Brotli comparison |
 | `nonexact-bepu` | US3.4, with the provisional flag |
 | `none-bepu-beyond-bound`, `none-bepu-failed`, `none-every-mode` | US3.5 |
-| `mixed-mode` | US3.6: no qualifier; Bepu within bounds in `aot` only |
+| `none-bepu-notbuilt`, `none-bepu-licenseblocked` | US3.5's "any status but Diverged": no qualifier, Bepu NotBuilt (one required build `BuildNotRun`) or LicenseBlocked (`LicenseNotAllowed`), with `RecordDiverged` reasons and every divergence result `WithinBounds`; the outcome is still None. `none-bepu-licenseblocked`'s `amendmentCandidates` lists that component with `neededBy` `bepu` |
+| `mixed-mode` | US3.6: no qualifier; Bepu within bounds in `aot` only (NonExact in `aot`, None in the interpreted modes: the outcomes differ) |
+| `mixed-winners` | US3.6 with different winners and one outcome: Bepu BitExact in `interp-prebuilt` and `interp-relinked`, Jolt BitExact in `aot`; `conditional` true with its `conditionalOn`, `gate9.vehicleExitCriterionMet` true, and the statement names each mode with its winner |
+| `partial-bitexact` | the `gate9` rule: Jolt BitExact in `interp-prebuilt` and `interp-relinked`, None in `aot` (no qualifier, Bepu beyond a bound); `conditional` true, `vehicleExitCriterionMet` false, and the statement names the two BitExact modes with their winner |
 | `cost-100-110`, `cost-100-110.01`, `cost-100-109-115`, `brotli-100-110`, `brotli-100-110.01`, `brotli-100-109-115` | US3.10, the band boundaries |
 | `cheapest-diverged` | US3.11 |
 

@@ -275,8 +275,10 @@ from `simcore/vehicles/engines/fixture.json`. The fault table, `simcore/vehicles
 | `hidden-accumulator` | model | US1.10 | Failed | `ResetNotEquivalent`: the stream, restart step and first differing step |
 | `rejected-command-applied` | model | US1.11 | Failed | `RejectionNotNeutral`: the stream and step |
 | `non-finite-velocity` | model | FR-037 row | Failed | `StepFaulted`: `NonFinite` at `vehicles[0].linearVelocity.y` |
+| `drives-out-of-bounds` | model | FR-037 row (its out-of-bounds half) | Failed | `StepFaulted`: `VehicleOutOfBounds` at `vehicles[0].position.x` |
 | `coverage-parked` | model | FR-037 row | Failed | `CoverageNotMet`: the seed and condition |
 | `browser-perturb-step-15` | identity-preserving, browser builds only (the manifest's `injectedFault`) | US2.9 | Diverged | `RecordDiverged`: the stream, step 15, the build, `vehicles[0].position.x` |
+| `browser-hidden-accumulator` | identity-preserving, browser builds only (the manifest's `injectedFault`) | US2.4, FR-037's `ResetDiverged` row | Diverged | `ResetDiverged`: the build, the stream, restart step 15 and first differing step 16 |
 | `other-identity-stream` | input | FR-037 row | Failed | `StreamNotComparable`: the stream and both identities |
 | `build-failed`, `build-timed-out`, `mode-not-produced`, `build-not-run` | input | FR-037 rows | NotBuilt | the matching code, the build and the reason |
 | `license-gpl-transitive` | input | US2.10 | LicenseBlocked | `LicenseNotAllowed`: the component and `GPL-3.0-only` |
@@ -284,6 +286,15 @@ from `simcore/vehicles/engines/fixture.json`. The fault table, `simcore/vehicles
 
 A lock cannot be written under the analyzer, so the `TakesLock` row is tested on the native lock test
 library and the instrumented fixture assembly instead (research R16).
+
+The two browser-only faults act through the agreement manifest's `injectedFault`
+(`{ "fault", "stream", "step" }`, [contracts/vehicles-cli.md](contracts/vehicles-cli.md#manifest-version-2)),
+because a browser host takes no fault configuration. `browser-perturb-step-15` perturbs the full runs
+(`RunStream`) of `flat-accel-30hz` at step 15, so the records diverge and the windows still match.
+`browser-hidden-accumulator` perturbs only the windowed runs (`RunWindow`) of that stream at step 16, the
+first step after the restart at step 15 (a window is 15 steps at 30 Hz), which is what an accumulator
+kept outside the canonical state does: a full run is unchanged and a run restarted from a loaded state
+differs. Its records still match, so the status is Diverged with `ResetDiverged` alone.
 
 ## Candidate statuses and results
 

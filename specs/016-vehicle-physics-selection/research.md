@@ -404,7 +404,9 @@ and reruns the whole suite.
 `VectorWidthGuard` in `src/MmoEngine.SimCore.Vehicles.Server/` (outside the analyzer) checks, before
 any Bepu world is created, that `Vector<float>.Count == 4` and `!Vector256.IsHardwareAccelerated`, and
 refuses otherwise with an error naming the variable. The selection run sets the variable on the child
-processes that step Bepu only (R26); the vehicles test project sets it through its run settings.
+processes that step Bepu only (R26); the CI steps that run a Bepu server command themselves set it at
+step level, never at job level ([contracts/ci-jobs.md](contracts/ci-jobs.md#jobs)); the vehicles test
+project sets it through its run settings.
 
 **Rationale** [measured, .NET 10.0.15 on AVX-512]:
 
@@ -738,7 +740,8 @@ writable input buffer; a MemoryView is valid only during the call, so the glue c
   ([contracts/engine-adapter.md](contracts/engine-adapter.md#browser-hosts)). The names keep
   `simcore.yml`'s `src/MmoEngine.SimCore*/**` filter matching.
 - **Additive runner changes** in `tools/agreement/`:
-  - `BuildNames.Known` and `agreement.test.mjs`'s `NODE_BUILDS` add `node-interp-relinked-nojit`;
+  - `BuildNames.VehicleRequired` (by mode; `BuildNames.Known` stays 015's seven, which 015's
+    `QuickstartTests` pins) and `agreement.test.mjs`'s `NODE_BUILDS` add `node-interp-relinked-nojit`;
     `server.mjs`'s `WORKER_BUILDS` and the known list add `chromium-worker-relinked` and
     `chromium-worker-aot`.
   - `worker.spec.mjs` derives the Worker build name from `AGREEMENT_MODE` (unset is `interp-prebuilt`,
@@ -748,7 +751,8 @@ writable input buffer; a MemoryView is valid only during the call, so the glue c
   - `server.mjs` gains a `GET /engine/*` route served from `<app>/engine/`; 015's host has no such
     folder and answers 404 there.
   - `agreement compare` prints, for a 015 work directory (manifest version 1), exactly 015's seven
-    builds, and for a vehicle work directory (manifest version 2) the builds of the modes it lists.
+    builds, and for a vehicle work directory (manifest version 2) the required builds of the manifest's
+    `modes` (`agreement prepare --modes`, default all three).
 - **Publish order** in a job: every host's prebuilt publish before the workload is installed, then the
   relinked publishes, then the AOT publishes, each host with its own intermediate directory
   (`-p:BaseIntermediateOutputPath`), so an AOT publish's stripped assemblies never reach an
@@ -1068,7 +1072,10 @@ its checksum and re-records every vehicle stream, with a reason.
   (US1.9: state kept across `Load` on one engine instance), `hidden-accumulator` (US1.10, outside the
   canonical state), `rejected-command-applied` (US1.11), `browser-perturb-step-15` (identity-preserving,
   applied only to the fixture's browser builds through the agreement manifest, US2 scenario 9), `coverage-parked` (vehicles never move
-  in generated streams, `CoverageNotMet`), and `non-finite-velocity` (`StepFaulted`).
+  in generated streams, `CoverageNotMet`), `non-finite-velocity` (`StepFaulted`, `NonFinite`),
+  `drives-out-of-bounds` (`StepFaulted`, `VehicleOutOfBounds`), and `browser-hidden-accumulator`
+  (identity-preserving, applied only to the windowed runs of the fixture's browser builds through the
+  agreement manifest, `ResetDiverged`).
 - **Each check runs in isolation**: a fresh engine instance and world per run, except the US1.9 check,
   which reloads the same instance, so a fault aimed at one check cannot reach another.
 - **In CI**, the selection run includes the fixture pair `fixture` (no fault) and `fixture-perturbed`
@@ -1191,9 +1198,10 @@ unchanged. `simcore.yml` gains `workflow_dispatch` and six jobs:
   outcome per build (`Built`, `BuildFailed` or `BuildTimedOut`, the failing step and the last 50 lines);
   runs the shim's own tests with coverage and the native-dependent .NET tests; uploads the
   `vehicle-engines` artifact.
-- **`vehicle-agreement-plan`** (2 min): the staleness check (FR-028) and the matrix from the committed
-  record (`simcore vehicles decision gate-plan`); with no record, or None in every mode, it writes the
-  outcome to the job summary and the gate jobs are skipped.
+- **`vehicle-agreement-plan`** (2 min): the staleness check (FR-028), which passes with `decision record:
+  none` when no record is committed, and the matrix from the committed record (`simcore vehicles
+  decision gate-plan`); with no record, or None in every mode, it writes the outcome to the job summary
+  and the gate jobs are skipped.
 - **`vehicle-agreement`** (a matrix, `fail-fast: false`, **15 minutes per leg**): one leg per build mode
   the committed record names a winner for, running that mode's required builds of the winner's streams,
   then compare (BitExact) or the NonExact gate. The `interp-prebuilt` leg installs no workload.
