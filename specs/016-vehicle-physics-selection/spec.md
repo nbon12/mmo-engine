@@ -156,7 +156,9 @@ do not use the engine under test (FR-011).
    tolerance, measured against the core's collision world, and the vehicle ends upright.
 5. **Given** a ramp in the static meshes, approached at the scenario's stated speed, **When** the
    vehicle drives up it, **Then** the check passes only if the vehicle leaves the ramp's lip with all
-   four wheels out of contact. It must land beyond the lip without penetrating the terrain or meshes
+   four wheels out of contact: the run of steps with no wheel in contact starts within 3 steps of the
+   step at which the chassis centre crosses the lip, because the rear wheels leave it after the centre
+   does. It must land beyond the lip without penetrating the terrain or meshes
    by more than the contact tolerance, measured against the core's collision world. And it must be
    upright with all four wheels in contact within 2 seconds of landing.
 6. **Given** two vehicles coasting into each other head-on, side-on or rear-on at the scenario's
@@ -820,8 +822,8 @@ unknown-version vehicle streams and states to the decoders and check each refusa
   apart from the vehicle configuration that streams carry, and from the vehicle rules. It holds:
   - the behavior tolerances of US1 scenarios 1 to 7: 95% and 2% of top speed, 10 degrees from
     upright, 1 second to wheel contact, 0.1 m/s at rest, 120% of the ideal braking distance, the
-    turning circle's 5 ± 0.5 m/s, 15 seconds and 25%, 2 seconds to settle after landing, and 3 steps
-    and 10% for a collision;
+    turning circle's 5 ± 0.5 m/s, 15 seconds and 25%, 3 steps from the lip to the airborne run, 2
+    seconds to settle after landing, and 3 steps and 10% for a collision;
   - the divergence window (0.5 s) and its bounds (0.05 m and 1 degree);
   - the tie band of the decision rule (10%).
 
@@ -1162,6 +1164,11 @@ unknown-version vehicle streams and states to the decoders and check each refusa
     missing or inverted steering model drives straight or turns the other way. 15 s for the full
     turn is several times the placeholder geometry's ideal turn at 5 m/s. The ±0.5 m/s band keeps the
     radius measured at the stated speed.
+  - *An airborne run starting within 3 steps of the lip.* The rear wheels follow the chassis centre
+    over the lip by about half the wheelbase, 1.4 m with the placeholder geometry, which is 2.8 steps at
+    the ramp stream's 15 m/s and 30 Hz. So the run of steps with no wheel in contact cannot start at the
+    step the centre crosses the lip, and 3 steps allow the rear wheels to clear it. A vehicle that sticks
+    to the ramp, or is airborne only later, misses it.
   - *2 s to settle after landing.* A sprung chassis rebounds a few times after a jump. A vehicle that
     never regains contact misses it.
   - *A closing speed of at most 10% of the approach within 3 steps.* A solver with substeps resolves

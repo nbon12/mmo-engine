@@ -25,7 +25,7 @@ an estimate, not a measurement.
   },
   "braking": { "restSpeed": 0.1, "maxDistanceFraction": 1.2 },
   "turning": { "targetSpeed": 5, "speedBand": 0.5, "maxSeconds": 15, "maxRadiusError": 0.25 },
-  "landing": { "settleSeconds": 2 },
+  "landing": { "settleSeconds": 2, "lipAirborneWithinSteps": 3 },
   "collision": { "withinSteps": 3, "maxClosingSpeedFraction": 0.1 },
   "divergence": { "windowSeconds": 0.5, "maxPositionErrorMetres": 0.05, "maxOrientationErrorDeg": 1 },
   "decision": { "tieBand": 0.1 }
@@ -53,6 +53,7 @@ Every member is required, and unknown members are refused (`is not a known field
 | `turning.maxSeconds` | 1 to 120 |
 | `turning.maxRadiusError` | greater than 0, at most 1 |
 | `landing.settleSeconds` | greater than 0, at most 30 |
+| `landing.lipAirborneWithinSteps` | an integer, 0 to 60 |
 | `collision.withinSteps` | an integer, 1 to 60 |
 | `collision.maxClosingSpeedFraction` | 0 to 1 |
 | `divergence.windowSeconds` | greater than 0, at most 10 |

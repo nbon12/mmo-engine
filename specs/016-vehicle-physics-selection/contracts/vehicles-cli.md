@@ -47,6 +47,29 @@ streams recorded with the same `--fault`: for example, `streams record --engine 
 speed-triggered phases), by stepping the engine, so their commands differ between engines; recording is
 deterministic, so each stream verifies like any other.
 
+**Regenerations with `--engine`.** 015's rules for `streams record` and `REGENERATIONS.md`
+([simcore-cli.md](../../015-shared-simulation-core/contracts/simcore-cli.md#regenerationsmd)) hold, with
+these additions for version 2 streams:
+
+- Each entry of `<out>/REGENERATIONS.md` has, after 015's `- Rules revision: <n>` line, `- Vehicle rules
+  revision: <n>` and `- Engine: <engine> <release> <fingerprint>`, each showing the old value as `(was
+  <old>)` when any changed stream carried another one, as 015's rules revision line does.
+- The final state hash, in the output line and in the table, is the last step's expected full state
+  hash; the version 1 part hash is not shown.
+- "First changed step" is the first step at which either expected hash, the full hash or the version 1
+  part hash, differs from the old file's, or `none` when every expected hash of both kinds is the same
+  (a change outside the hashes, such as the engine identity or a revision).
+- The `--engine` path writes, removes and logs through the same single calls to
+  `StreamFiles.WriteCommitted`, `StreamFiles.RemoveCommitted` and `StreamFiles.AppendRegenerations` in
+  `StreamsCommand.cs` as 015's path, so 015's `StreamWriterTests.OnlyTheRecordCommandWritesStreamFiles`
+  (each call exactly once in `src/`) still holds.
+- `streams record` refuses, with exit 2 and nothing written, an `--out` that resolves to or under
+  `simcore/vehicles/streams/` of the working directory without `--engine`, one that resolves to or under
+  `simcore/streams/` with `--engine`, and one under `simcore/vehicles/streams/<other>/` for another engine
+  than `--engine`. So `--all`, which deletes the `.mmrs` files in `<out>` whose scenario left its
+  catalog, never removes the other catalog's or another engine's streams. Any other `--out`, a temporary
+  directory included, is allowed.
+
 ### Build names
 
 015's table gains three builds and a mode column:
@@ -109,6 +132,8 @@ plus:
 | `windows` | `{ "seconds": 0.5 }`; each stream entry gains `windowSteps` |
 | `perturbation` | `{ "stream": "flat-accel-30hz", "step": 15, "field": "vehicles[0].position.x" }` |
 | `streams[].vehicles` | the stream's vehicle count, beside `characters` |
+| `refusals[]` | built from `flat-accel-30hz` (prepare exits 2 with `agreement prepare: --streams holds no flat-accel-30hz.mmrs (the perturbation and the refusals are built from it)` when `--streams` lacks it, and with `agreement prepare: --content holds no vehicle-world.mmcd (the generated streams run on it)` when `--content` lacks the vehicle world), each refused before step 0 by every build with an error message containing `expected`, in this order: `unsupported-version` (its version set to 3: `unsupported version 3; this reader supports versions 1 and 2`), `rules-revision` (its `rulesRevision` raised by one, trailer rewritten: `rulesRevision at offset 8`), `vehicle-rules-revision` (its `vehicleRulesRevision` raised by one, trailer rewritten: `vehicleRulesRevision at offset 12`), `engine-identity` (its `engineFingerprint` with the lowest bit flipped, trailer rewritten: `engine at offset 22`) and `collision-missing` (the stream itself, paired with a small collision file whose checksum it does not name: `collisionChecksum at offset 84`). The offsets are the version 2 header's ([vehicle-formats.md](vehicle-formats.md#header-116-bytes)); 015's three members and their version 1 offsets stay as they are in a version 1 manifest |
+| `batch` | a version 2 stream is batchable when every step carries exactly one vehicle command, for vehicle index 0, and no character command (`BatchStepper.StepQueued` drives the first vehicle, [engine-adapter.md](engine-adapter.md#browser-hosts)); its `batch/<stream>/` inputs are 015's `config.bin` and `initial-state.bin` (a version 2 state), `vehicle-config.bin` (the stream's vehicle config block, which the runners pass to `LoadVehicleConfig` before `Reset`; the manifest's `batch` gains its path as `vehicleConfig`) and `commands.bin`, which holds those vehicle commands, 17 bytes per step; every other stream's `batch` is null |
 | `injectedFault` | null, or `{ "fault", "stream", "step" }` for a fixture prepared with `--fault`: for `browser-perturb-step-15` (the `fixture-perturbed` candidate), the runners pass `step` as `perturbStep` to that stream's `RunStream` only; for `browser-hidden-accumulator`, to that stream's `RunWindow` runs only, so the window that holds the step differs after its restart while the full records match ([data-model.md](../data-model.md#fixture-engine-and-fault-table)) |
 
 NotComparable lines gain `vehicle rules revision <m> in the work directory; this core implements vehicle
@@ -164,7 +189,8 @@ version 3 (tasks.md T082a).
 - After the fixture pair, the fixture engine runs once per status input of `--status-inputs`, through the
   same phase runners, into the report's `fixtureInputs[]`
   ([selection-report.md](selection-report.md#how-the-report-is-produced)). Each input is a folder
-  `<input>/` holding the files it replaces and its `expected.json`.
+  `<input>/` holding the files it replaces, or for a stream fault a `stream-mutation.json` applied to a
+  copy of the fixture's committed streams, and its `expected.json`.
 - Output: one line per candidate and mode, `<candidate> <mode>: <status> <first reason>`, then one line
   per status input and mode, `input <input> <mode>: <status> <first reason>`, then
   `selection: <n> candidates, <m> status inputs, report <path>`.

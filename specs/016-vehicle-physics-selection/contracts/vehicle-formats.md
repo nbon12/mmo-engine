@@ -153,7 +153,7 @@ the same perturbation after that step commits when the window runs it, and nothi
 | 4 | 2 | u16 LE | `version` | 2 |
 | 6 | 2 | u16 LE | `headerLength` | 116 |
 | 8 | 4 | u32 LE | `rulesRevision` | `SimCoreVersion.RulesRevision` at recording |
-| 12 | 4 | u32 LE | `vehicleRulesRevision` | `SimCoreVersion.VehicleRulesRevision` at recording; ≥ 1 |
+| 12 | 4 | u32 LE | `vehicleRulesRevision` | `SimCoreVersion.VehicleRulesRevision` at recording; any other value, 0 included, is refused when the stream is opened ([check 3](#opening-a-version-2-stream-to-run)), as 015 refuses `rulesRevision` 0 |
 | 16 | 2 | u16 LE | `stepHz` | [20, 60]; equals the config block's `stepRateHz` |
 | 18 | 2 | u16 LE | `characterCount` | [0, 64]; equals the initial state's |
 | 20 | 2 | u16 LE | `vehicleCount` | [0, 256]; equals the initial state's; `characterCount` + `vehicleCount` ≥ 1 |
@@ -214,7 +214,7 @@ checks unchanged, except that message. A version 2 stream runs, in order:
 | 5 | limits: `fileLength` ≤ 64 MiB, `configLength` and `vehicleConfigLength` ≤ 65,536, `initialStateLength` ≤ 1 MiB, `characterCount` ≤ 64, `vehicleCount` ≤ 256, `stepCount` in [1, 2²⁰]; both counts 0 | `Oversized`; `OutOfRange` | 108, 92, 96, 100, 18, 20, 64; 18 | that field |
 | 6 | the block lengths sum to `fileLength`, in checked `u64` | `Inconsistent` | 108 | `fileLength` |
 | 7 | the trailer's XxHash64 | `ChecksumMismatch` | `fileLength` − 8 | `checksum` |
-| 8 | `stepHz` in [20, 60]; `vehicleRulesRevision` ≥ 1; `engine` a known code; `releaseLength` in [1, 32], printable bytes, zero padding | `OutOfRange` (`engine`, `releaseLength`, `vehicleRulesRevision`, `stepHz`); `Inconsistent` (padding) | 16, 12, 22, 23, 24 + k | that field |
+| 8 | `stepHz` in [20, 60]; `engine` a known code; `releaseLength` in [1, 32], printable bytes, zero padding | `OutOfRange` (`engine`, `releaseLength`, `stepHz`); `Inconsistent` (padding) | 16, 22, 23, 24 + k | that field |
 | 9 | the config block (015's check 9) | as 015 | | `config.*` |
 | 10 | the vehicle config block: length 2 + 6·`count`, field IDs known and ascending, every field present | `Truncated`, `Oversized`; `Inconsistent` | | `vehicleConfig.count`; `vehicleConfig.entries[k].fieldId`; `vehicleConfig.<path>` |
 | 11 | `stepHz` equals the config's `stepRateHz` | `Inconsistent` | 16 | `stepHz` |
@@ -230,14 +230,21 @@ checks unchanged, except that message. A version 2 stream runs, in order:
 | 1 | `RecordedStream.Decode` | `CoreFormatException` |
 | 2 | `rulesRevision` = `SimCoreVersion.RulesRevision` | `RulesRevisionMismatch` at offset 8 (NotComparable) |
 | 3 | `vehicleRulesRevision` = `SimCoreVersion.VehicleRulesRevision` | **`VehicleRulesRevisionMismatch`** at offset 12, `vehicle rules revision 1 in the stream; this core implements vehicle rules revision 2` (NotComparable) |
-| 4 | the engine identity equals the supplied engine factory's | **`EngineIdentityMismatch`** at offset 22, `engine jolt v5.7.0 c0ffee0123456789 in the stream; this build is jolt v5.7.0 0123456789abcdef` (NotComparable) |
+| 4 | an engine factory is supplied, and its identity equals the stream's | **`EngineMissing`** at offset 22, field `engine`, `engine fixture fixture-1 0123456789abcdef in the stream; no engine was supplied` (Refused); **`EngineIdentityMismatch`** at offset 22, `engine jolt v5.7.0 c0ffee0123456789 in the stream; this build is jolt v5.7.0 0123456789abcdef` (NotComparable) |
 | 5 | a supplied collision world has `collisionChecksum` | `CollisionDataMissing` at offset 84 |
 | 6 | `CompiledConfig.Create(config)` | `ConfigValidationException` |
 | 7 | `CompiledVehicleConfig.Create(vehicleConfig)` | `ConfigValidationException` with `vehicles.<path>: <message>` errors |
 | 8 | `SimWorld.Reset(initialState, matchSalt)` with the engine | `CoreFormatException`, field `initialState.<path>` |
 
 `FormatErrorCode` gains `VehicleRulesRevisionMismatch` = 11 and `EngineIdentityMismatch` = 12; both are
-NotComparable, never Diverged (US2 scenario 7). A step fault stops the run with `StepFaultException`, as in
+NotComparable, never Diverged (US2 scenario 7), and `simcore streams verify` reports them as NotComparable
+(`StreamsCommand.IsNotComparable` names both). It also gains `EngineMissing` = 13, which is Refused: like
+`CollisionDataMissing`, it is a missing input, not a stream from another engine or rules revision. So 015's
+`streams verify` without `--engine`, pointed at a vehicle streams folder, prints `REFUSED stream <name>: stream
+engine at offset 22: engine <identity> in the stream; no engine was supplied` and exits 2, and a selection
+harness that fails to pass an engine fails its phase instead of marking a candidate `StreamNotComparable`.
+015's Outcomes table ([recorded-stream-format.md](../../015-shared-simulation-core/contracts/recorded-stream-format.md#outcomes))
+gains these codes when this feature's formats land (tasks.md T043). A step fault stops the run with `StepFaultException`, as in
 015, now also for `VehicleOutOfBounds` and `EngineFault`.
 
 The suite's outcome names are 015's: Match, Diverged, NotComparable and Refused. In the selection, a
@@ -285,8 +292,9 @@ public static class SimCoreVersion
 }
 ```
 
-A version 2 stream opened without an engine factory is refused with `EngineIdentityMismatch`
-(`no engine was supplied`).
+A version 2 stream opened without an engine factory is Refused with `EngineMissing` (13) at offset 22, field
+`engine`: `engine fixture fixture-1 0123456789abcdef in the stream; no engine was supplied` (open check 4).
+Like `CollisionDataMissing`, it is a missing input, not NotComparable.
 
 The version an encoder writes is its own constant. The version 1 encoder writes `FormatVersionV1`, never
 `FormatVersion`, so `streams record` and `agreement prepare` without `--engine`, `golden write`'s 015 cases
@@ -333,9 +341,9 @@ extended for version 2):
   `valueBits`); each step adds `vehicleCommands` (015's command members with `vehicleIndex` in place of
   `characterIndex`) and `expectedV1PartHash`. The count rule also checks `vehicleCount` against the
   initial state.
-- A case refused at open adds `"engine": "fixture"`, the engine factory it is opened with, beside 015's
-  `refusedAt` and `collisionFixtures`; on a refusal case not refused at open, `engine` is refused like
-  those members.
+- A case refused at open adds `"engine": "fixture"`, the engine factory it is opened with, or `"engine":
+  null` for `v2-engine-missing`, which is opened with none, beside 015's `refusedAt` and
+  `collisionFixtures`; on a refusal case not refused at open, `engine` is refused like those members.
 - `v2-one-vehicle` and the other version 2 cases carry `collisionChecksum` `9224e3fa3b3fca9c`, the
   committed `tiny-world` collision fixture, never the generated vehicle world, whose checksum changes
   with its generator. The open cases name `collisionFixtures: ["tiny-world"]`, and `v2-collision-missing`
@@ -377,6 +385,7 @@ listed in each case's JSON):
 | `v2-too-many-vehicle-commands` | `vehicleCommandCount` 2, `fixChecksum` | `Inconsistent` | `steps[0].vehicleCommandCount` |
 | `v2-vehicle-rules-revision` (open) | `vehicleRulesRevision` raised by one, `fixChecksum`; opened with the fixture engine and `tiny-world` | `VehicleRulesRevisionMismatch` (NotComparable) | `vehicleRulesRevision` |
 | `v2-engine-identity` (open) | `engineFingerprint` changed, `fixChecksum`; opened with the fixture engine and `tiny-world` | `EngineIdentityMismatch` (NotComparable) | `engine` |
+| `v2-engine-missing` (open) | none; opened with no engine factory (`"engine": null`) and `tiny-world` | `EngineMissing` (Refused) | `engine` |
 | `v2-collision-missing` (open) | none; opened with the fixture engine and no collision world | `CollisionDataMissing` | `collisionChecksum` |
 | `v2-vehicle-config-invalid` (open) | `vehicles.massKg` set to NaN, `fixChecksum`; opened with the fixture engine and `tiny-world` | `ConfigValidationException`: `vehicles.massKg: must be finite` | |
 

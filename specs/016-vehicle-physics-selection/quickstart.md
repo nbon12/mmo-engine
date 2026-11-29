@@ -234,8 +234,12 @@ dotnet run --project src/MmoEngine.SimCore.Cli -- streams record --engine fixtur
 dotnet run --project src/MmoEngine.SimCore.Cli -- streams verify --engine fixture
 ```
 
-Expected: `record` prints one line per stream and a total, exits 0, and appends the reason to
-`simcore/vehicles/streams/fixture/REGENERATIONS.md` when anything changed; `verify` then exits 0. A
+Expected: `record` prints one line per stream and a total, exits 0, and appends an entry to
+`simcore/vehicles/streams/fixture/REGENERATIONS.md` when anything changed, with the reason, the rules and
+vehicle rules revisions and the engine identity; `verify` then exits 0. `streams record` without
+`--engine` refuses an `--out` under `simcore/vehicles/streams/`, and with `--engine` one under
+`simcore/streams/`, so neither catalog's `--all` removes the other's streams
+([contracts/vehicles-cli.md](contracts/vehicles-cli.md)). A
 recorded change to any engine's streams stales the decision record until a new selection run replaces it.
 
 ## Benchmarks

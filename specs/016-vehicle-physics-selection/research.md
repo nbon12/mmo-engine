@@ -998,8 +998,12 @@ build (`BuildFailed`, naming both versions) rather than building a different ide
   (separating-axis test); "upright" is the chassis up axis within the configured angle of world up;
   the heading is the forward axis's angle in the horizontal plane; the turning radius is the
   least-squares circle through the chassis positions over the turn.
-- **Airborne off the ramp**: a maximal run of steps with no wheel in contact, starting within 3 steps of
-  the chassis centre crossing the lip plane; landing is the first contact step after it beyond the lip;
+- **Airborne off the ramp**: a maximal run of steps with no wheel in contact, starting within
+  `landing.lipAirborneWithinSteps` steps (3) of the step at which the chassis centre crosses the lip plane;
+  the rear wheels leave the lip about half a wheelbase after the centre (1.4 m, 2.8 steps at the stream's
+  15 m/s and 30 Hz), so the run cannot start at the crossing itself. *Changed in the pre-implementation
+  analysis:* the 3 steps were a constant of the check; they decide a Failed status, so they are now a
+  validated selection configuration value (FR-036); landing is the first contact step after it beyond the lip;
   "settled" is all four wheels in contact and upright within ⌈2 s × rate⌉ steps of landing.
 - **Wall**: no chassis corner ends a step past the far-face plane inside the wall's extent. The course's
   thin wall is 0.1 m thick: thinner than one step's travel at top speed (1.0, 0.67 and 0.33 m at 20, 30
@@ -1060,7 +1064,14 @@ benchmarks (256 × 9 m² against 14,400 m²).
 stream); a smaller world (no room for the lane at top speed).
 
 **Risks**: zone geometry may need adjusting once the first engine runs; regenerating the world changes
-its checksum and re-records every vehicle stream, with a reason.
+its checksum and re-records every vehicle stream, with a reason. *Added in the pre-implementation
+analysis:* the generated streams' coverage conditions are unmeasured. The arena is flat and the fixture
+resolves box against box with an inelastic normal impulse along the separating axis, which is horizontal
+for upright boxes at equal height, so no vehicle may ever leave the ground there; and buttons drawn
+independently each step brake about as often as they drive, so a vehicle may not cover 50 m in 20 s.
+tasks.md T047a runs a draft of the generator on the fixture for seeds 1 to 50 before any stream is
+recorded, records the contact, path-length and airborne results here, and changes the command rule (held
+spans) or, failing that, the arena (a low obstacle) before T083 is written.
 
 ## R22. The fixture engine and its fault table (resolved here)
 
@@ -1080,9 +1091,13 @@ its checksum and re-records every vehicle stream, with a reason.
   configuration (`fault`), or by `--fault` on `streams record`, `streams verify`, `vehicles checks` and
   `vehicles lockcount`. They enter the fixture's identity unless marked `identityPreserving`, so a faulted
   run reads streams recorded with the same fault;
-  **input faults** are committed inputs (a stream with a stale expected hash, a stream from another
-  identity, a license inventory, a fit-check result, a build log) for the status rows no deterministic
-  model under the analyzer can cause. The faults ([data-model.md](data-model.md#fixture-engine-and-fault-table)):
+  **input faults** are committed inputs (a license inventory, a fit-check result, a build log) or
+  declared mutations of a committed fixture stream (a stale expected hash, a stream from another
+  identity) for the status rows no deterministic model under the analyzer can cause. *Changed in the
+  pre-implementation analysis:* the two stream inputs are built from `flat-accel-30hz` when used, by the
+  tests' `VehicleStreamBytes` and the selection's `StreamMutation`, never committed as bytes, because a
+  hand-mutated binary has no command that reproduces it and a revision or identity bump would turn both
+  into the wrong refusal ([selection-report.md](contracts/selection-report.md#how-the-report-is-produced)). The faults ([data-model.md](data-model.md#fixture-engine-and-fault-table)):
   `overshoot-top-speed` (+3%, US1.1), `weak-brake` (US1.2), `under-steer` (US1.3), `sinks-on-slopes`
   (US1.4, only where the terrain normal is not vertical), `sticks-to-ramp` (US1.5), `vehicles-pass-through`
   (US1.6), `no-continuous-collision` (US1.7), `stale-expected-hash` (input, US1.8), `state-survives-reload`

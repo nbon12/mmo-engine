@@ -215,7 +215,9 @@ compression (`SpawnCompression`), upright, unless the row says otherwise.
 Generated streams `vseed-001` to `vseed-050` (research R21): 8 vehicles in the arena, 20 s of simulated
 time, the rate cycling 20, 30 and 60 Hz by seed, commands from `SplitMix64.At(seed, counter)`. The
 coverage conditions (FR-010): every seed has at least one vehicle contact event and every vehicle travels
-at least 50 m (path length); at least one seed has a vehicle with all four wheels out of contact.
+at least 50 m (path length); at least one seed has a vehicle with all four wheels out of contact. Whether
+the fixture engine meets them in a flat arena is not yet measured: tasks.md T047a runs a draft generator on
+seeds 1 to 50 before any stream is recorded and settles the command rule here (research R21, Risks).
 
 ## Steady-state stepping source
 
@@ -250,7 +252,7 @@ side), kept out of every stream (FR-036). Shape and rules: [contracts/selection-
 | `acceleration` | `minFractionOfTopSpeed` 0.95, `maxOvershootFraction` 0.02, `durationSeconds` 10, `maxTiltDeg` 10, `wheelContactAfterSeconds` 1 |
 | `braking` | `restSpeed` 0.1, `maxDistanceFraction` 1.20 |
 | `turning` | `targetSpeed` 5, `speedBand` 0.5, `maxSeconds` 15, `maxRadiusError` 0.25 |
-| `landing` | `settleSeconds` 2 |
+| `landing` | `settleSeconds` 2, `lipAirborneWithinSteps` 3 |
 | `collision` | `withinSteps` 3, `maxClosingSpeedFraction` 0.10 |
 | `divergence` | `windowSeconds` 0.5, `maxPositionErrorMetres` 0.05, `maxOrientationErrorDeg` 1 |
 | `decision` | `tieBand` 0.10 |
@@ -287,6 +289,12 @@ from `simcore/vehicles/engines/fixture.json`, or from `--fault` on the commands 
 
 A lock cannot be written under the analyzer, so the `TakesLock` row is tested on the native lock test
 library and the instrumented fixture assembly instead (research R16).
+
+The two stream input faults are never committed as stream bytes. `stale-expected-hash` is the fixture's
+committed `flat-accel-30hz` with one expected hash flipped in its lowest bit, and `other-identity-stream` is
+the same stream with `engineFingerprint` `0000000000000000`, each with its trailer rewritten. The tests
+build them with `VehicleStreamBytes` and the selection with `StreamMutation` from a `stream-mutation.json`
+([contracts/selection-report.md](contracts/selection-report.md#how-the-report-is-produced)).
 
 The two browser-only faults act through the agreement manifest's `injectedFault`
 (`{ "fault", "stream", "step" }`, [contracts/vehicles-cli.md](contracts/vehicles-cli.md#manifest-version-2)),

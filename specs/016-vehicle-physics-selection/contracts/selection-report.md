@@ -56,8 +56,18 @@ After the fixture pair, the run evaluates the fixture engine once per **status i
 candidate: child-process server phases, the real collectors and, from slice 2, `NodeAndPlaywrightRunner`.
 A model-fault input first records the fixture's streams with `streams record --engine fixture --fault
 <code>` into its work directory, and its server phases read them. An input's agreement phase runs
-`flat-accel-30hz` only, because the fixture pair has already run every stream through every build. Each
-result goes into `fixtureInputs[]`, which the decision never reads (US2 Independent Test). The folder
+`flat-accel-30hz` only, because the fixture pair has already run every stream through every build. A
+stream-fault input (`stale-expected-hash`, `other-identity-stream`) holds no stream bytes: its
+`stream-mutation.json`, `{ "base": "flat-accel-30hz", "mutation": "expected-hash", "stepIndex": 14 }` (the
+step's expected full hash with its lowest bit flipped) or `{ "base": "flat-accel-30hz", "mutation":
+"engine-fingerprint", "fingerprint": "0000000000000000" }`, is applied by `StreamMutation` to a copy of the
+fixture's committed streams in the input's folder under `--work`, the trailer rewritten, before its server
+phases run. So a revision or identity change, which re-records the committed stream, never leaves a stale
+input behind. In an input's `expected.json`, the string `@fixture-identity` stands for the fixture's identity
+line, `fixture fixture-1 <fingerprint>`, computed at run time with no fault (`other-identity-stream`'s
+`StreamNotComparable` `expected` detail), and `check-fixtures` and the tests replace it before comparing.
+The run refuses an input whose mutation changes nothing (a declared fingerprint equal to the fixture's) with
+exit 2. Each result goes into `fixtureInputs[]`, which the decision never reads (US2 Independent Test). The folder
 holds one input per FR-037 row, and the run skips two of them. The `FitCheckFailed` input is skipped
 because the fit check is Rapier's own phase 1. The `TakesLock` input is skipped because no fixture under
 the analyzer can take a lock (data-model.md). The committed report shows both rows through Rapier's real

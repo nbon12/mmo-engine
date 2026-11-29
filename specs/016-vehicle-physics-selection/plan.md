@@ -309,7 +309,7 @@ src/MmoEngine.SimCore/                         # the core (analyzed); additions 
 │   └── VehicleStep.cs                         # stages V1-V5 (data-model.md)
 ├── Collision/CollisionWorld.StaticTriangles.cs   # CopyStaticTriangles for the adapters
 ├── Formats/                                   # RecordedStream v1+v2, StateSerializer v2 layout rows, ClearEvents,
-│                                              #   FormatErrorCode + VehicleRulesRevisionMismatch, EngineIdentityMismatch
+│                                              #   FormatErrorCode + VehicleRulesRevisionMismatch, EngineIdentityMismatch, EngineMissing
 ├── World/                                     # SimWorld with vehicles; StepFaultCode + VehicleOutOfBounds, EngineFault
 └── Batch/                                     # BatchStepper.LoadVehicleConfig, StreamRunner.Run/RunWindow, StepRecord v2
 src/MmoEngine.SimCore.Analyzers/               # + the per-assembly exemption (build_property.MmoDeterminismExemption)
@@ -332,7 +332,7 @@ src/MmoEngine.SimCore.Vehicles.Server/         # server-only: EngineCatalog, Vec
 │                                              #   Checks/ (oracles, US1.1-11), DivergenceMeasurement, Coverage
 src/MmoEngine.SimCore.Vehicles.Selection/      # Config/ (SelectionConfig, validator, WindowCheck), License/, FitCheck/,
 │                                              #   Locks/ (BepuLockSites via Mono.Cecil), Orchestration/ (SelectionRun,
-│                                              #   StatusTable), Report/ (model, validator, InputFingerprint), Decision/ (rule, record,
+│                                              #   StatusTable, StreamMutation), Report/ (model, validator, InputFingerprint), Decision/ (rule, record,
 │                                              #   staleness, gate plan)
 src/MmoEngine.SimCore.Cli/Commands/            # + VehiclesCommand and sub-commands; --engine on streams and agreement
 src/MmoEngine.SimCore.Cli/Agreement/           # BuildNames.VehicleRequired; manifest v2 + modes; windows compare
@@ -367,7 +367,8 @@ simcore/vehicles/
 ├── streams/{fixture,bepu,jolt}/*.mmrs, REGENERATIONS.md
 ├── license/                                   # boundary.json, overrides.json, emscripten-3.1.56.json
 ├── fixtures/                                  # fault-table.json, decision/, fitcheck/, license/, statuses/ (one
-│                                              #   folder per FR-037 row input with its expected.json),
+│                                              #   folder per FR-037 row input with its expected.json; a
+│                                              #   stream fault holds a stream-mutation.json, never stream bytes),
 │                                              #   divergence/ (record pairs with known offsets, US5)
 └── selection/                                 # report.json, decision.json (slice 2)
 .github/workflows/simcore.yml                  # + six vehicle jobs, workflow_dispatch (slice 2)
@@ -856,3 +857,65 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   deleted after T134's last gate run. This docs-only pass deleted nothing. The Rust 1.97.0 toolchain that
   an earlier probe installed stays, and T118 runs `cargo generate-lockfile` under the toolchain file, so
   that toolchain writes the lock file and nothing more is downloaded.
+- **Pre-implementation analysis**: whether the fixture engine meets the generated streams' coverage in a
+  flat arena (a contact in every seed, 50 m per vehicle, one airborne vehicle over 50 seeds) was never
+  measured, and upright boxes at equal height meet along a horizontal axis, so nothing lifts a vehicle
+  there. The spike the finding asked for is T047a, at the end of Phase 2 rather than just before T083:
+  it needs only the fixture engine and the vehicle world, and running it before T074 records the first
+  stream means a changed arena regenerates the world before any stream depends on it. The command rule is
+  changed first (held spans, a turn-toward-centre governor), and the arena only if no vehicle is ever
+  airborne. Research R21 and data-model.md say the conditions are unmeasured until then.
+- **Pre-implementation analysis**: manifest version 2's refusals are built from `flat-accel-30hz`, not
+  015's `flat-run-30hz`, and are five, in this order: `unsupported-version`, `rules-revision`,
+  `vehicle-rules-revision`, `engine-identity` and `collision-missing`, with the version 2 header's
+  offsets (8, 12, 22 and 84). `engine-identity` flips the lowest bit of `engineFingerprint`. Prepare exits
+  2 when `--streams` lacks `flat-accel-30hz.mmrs` or `--content` lacks `vehicle-world.mmcd`, as 015's
+  does for its own files. A version 2 stream is batchable when every step carries exactly one vehicle
+  command, for vehicle index 0, and no character command; its batch inputs add `vehicle-config.bin`,
+  because `LoadVehicleConfig` must run before `Reset`, which the finding's text left out. New tests in
+  T081; 015's JavaScript refusal test reads the expected set by manifest version (T156).
+- **Pre-implementation analysis**: a version 2 stream opened without an engine factory is now Refused
+  with the new `EngineMissing` (13) at offset 22, field `engine`, not NotComparable, because it is a
+  missing input like `CollisionDataMissing`. Decode check 8 no longer range-checks
+  `vehicleRulesRevision`, so 0 is refused at open check 3, as 015 refuses `rulesRevision` 0. New golden
+  case `v2-engine-missing` (T121) and test `AVehicleStreamOpenedWithoutAnEngineIsRefusedNotNotComparable`
+  (T082). The finding asked to edit 015's recorded-stream-format.md Outcomes table now; it is a living
+  contract of merged code, so T043 makes that edit when the codes land, as T043a and T091 already do for
+  015's simcore-cli.md, and vehicle-formats.md says so.
+- **Pre-implementation analysis**: `streams record --engine` regenerations: each entry adds `Vehicle rules
+  revision` and `Engine` lines (with `(was …)` as 015's revision line has), the final state hash is the
+  full hash, and the first changed step is the first step where either expected hash differs, or `none`.
+  The `--engine` path uses 015's single `StreamFiles` call sites, so `StreamWriterTests` holds unchanged.
+  `--out` is refused under the other catalog's folder, and, beyond the finding, under another engine's
+  vehicle folder, so `--all` or a mistyped `--out` cannot overwrite or prune another engine's streams.
+  T070's "writes only under" became "defaults to". T070 had no red test of its own, so new T068a
+  (`StreamsRecordEngineTests`) holds these rules.
+- **Pre-implementation analysis**: the input faults `stale-expected-hash` and `other-identity-stream` are
+  no longer committed hand-mutated binaries. Tests build them at test time with the new
+  `VehicleStreamBytes` helper (T012) from the committed `flat-accel-30hz`, and the selection's status
+  inputs hold a `stream-mutation.json` that `StreamMutation` applies to a copy in `--work` (T095). The
+  mutated fingerprint is the fixed `0000000000000000`, and `expected.json` writes the fixture's own
+  identity as `@fixture-identity`, replaced at run time, so no committed file depends on a fingerprint;
+  a mutation that changes nothing is refused. The golden-fixture alternative was not taken, because
+  neither stream is a format refusal.
+- **Pre-implementation analysis**: the roof-or-side Edge Case now has tests: T024's
+  `AnInvertedVehicleKeepsSteppingWithoutAFault`, T125's `ARoofDownOrSideOnStateLoads` and T028's
+  `AVehicleOnItsSideOrRoofKeepsSteppingAndStaysFinite`, which runs on the vehicle world's flat lane
+  because `VehicleWorlds` is not shared with the vehicles test project. Each asserts no step fault, and
+  the load and fixture tests also that the state stays valid.
+- **Pre-implementation analysis**: Jolt's allocation test is its own method,
+  `JoltAllocationTests.JoltVehicleStepAllocatesNothingAfterWarmUp` (T168), because a Theory in the vehicles
+  test project cannot gain a row from the native test project. The US4.4, US7.3 and US7-IT coverage rows
+  now name exact methods: 015's `GoldenRefusalTests.UnknownVersionIsRefusedNamingTheVersionFoundAndSupported`,
+  `NotComparableTests.AnotherFormatVersionOrRulesRevisionIsNotComparableNotDiverged`,
+  `GoldenFixtureTests.EachValidFixtureRoundTripsToItsBytes`, `GoldenFixtureTests.EveryContractCaseIsCommitted`
+  and `GoldenRefusalTests.MalformedBytesAreRefusedAtTheirOffsetAndFieldWithNoResult`, so the `grep -F`
+  index checks cannot match the wrong test.
+- **Pre-implementation analysis**: the ramp check's 3-step tolerance from the lip crossing to the airborne
+  run decides a Failed status, so it is now the validated selection value `landing.lipAirborneWithinSteps`
+  (an integer, 0 to 60, placeholder 3) in FR-036, contracts/selection-config.md, data-model.md, research
+  R20 and T026, with its reason under the spec's tolerance assumption. Requiring all four wheels out of
+  contact at the crossing step itself was not taken: the rear wheels clear the lip about 2.8 steps later
+  at the ramp stream's speed, so no correct model could pass it. US1 scenario 5 now states the 3 steps,
+  and T053 adds the failing boundary row (4 steps: `BehaviorCheckFailed`, measured 4, bound 3) and a row
+  with the bound at 0.
