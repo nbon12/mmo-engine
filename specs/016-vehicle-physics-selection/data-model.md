@@ -217,6 +217,29 @@ time, the rate cycling 20, 30 and 60 Hz by seed, commands from `SplitMix64.At(se
 coverage conditions (FR-010): every seed has at least one vehicle contact event and every vehicle travels
 at least 50 m (path length); at least one seed has a vehicle with all four wheels out of contact.
 
+## Steady-state stepping source
+
+`SteadyStateSource` (`src/MmoEngine.SimCore.Vehicles.Server/`) drives the lock test (US1 scenario 12,
+FR-034, `simcore vehicles lockcount`) and the zero-allocation tests (US4 scenario 4, FR-025, SC-005).
+Those need more warmed steps than any committed stream holds: `flat-accel-30hz` is 300 steps, and
+holding `Forward` for 1,300 would run it into the thin wall at x = 430; a generated stream is at most
+1,200 steps. Replaying a stream's commands would repeat their sequence numbers, so every repeated
+command would be rejected and the rejection path would run instead of the steady state. The source is
+generated in process while it steps, and is never committed or recorded.
+
+| Item | Rule |
+| --- | --- |
+| World | `steady-<n>`: n vehicles (4 and 8 in the tests, at most `vehicles.maxVehicles`) in the arena of the vehicle test world, spawned upright at `SpawnCompression`, evenly spaced on a 20 m ring around the arena centre |
+| Commands | per vehicle and step, buttons drawn from `SplitMix64.At(seed, counter)` among `Forward`, `Back`, `Left` and `Right` only, with a fixed seed per n; sequence numbers strictly increase from 1, so every command is valid and none is rejected |
+| Governor | a vehicle whose chassis is more than 40 m from the arena centre has its steering replaced by the turn toward the centre, so the vehicles stay on the arena's flat ground, with no wall in reach; it reads the committed state, writes into a command buffer allocated with the source, and allocates nothing per step |
+| Steps | `--warmup` steps (300) first; then the counted window: exactly 1,000 steps for the lock test, and ten windows of exactly 1,000 for the zero-allocation tests |
+| Rate | 30 Hz for `vehicles lockcount`; 20, 30 and 60 Hz in the zero-allocation tests |
+
+`SteadyStateSourceTests` checks on the fixture engine, at each rate, that every command is accepted,
+sequences strictly increase, every vehicle stays inside the arena's extent at every step, at least one
+vehicle contact begins, and two runs are identical. The lock and allocation tests each assert that
+their counted window held exactly the steps above with no `vehicleInputRejections` event.
+
 ## Selection configuration
 
 `simcore/vehicles/selection.json`, validated by `SelectionConfigValidator` (FluentValidation, server

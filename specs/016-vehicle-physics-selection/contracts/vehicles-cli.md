@@ -102,8 +102,8 @@ rules revision <c>` and `engine <identity> in the work directory; this build is 
 | `vehicles content generate [--out simcore/vehicles/content/vehicle-world.mmcd]` | writes the vehicle test world (FR-007); output `<path>: <bytes> bytes, checksum <hash>` | 0; 2 |
 | `vehicles identity --engine <engine>` | prints `<engine> <release> <fingerprint>` from the pin file and its inputs | 0; 2 |
 | `vehicles selection-config check [<file>] [--profiles harness/profiles]` | validates the selection configuration and runs the window check | 0 valid; 1 invalid or a profile not covered; 2 |
-| `vehicles checks --engine <engine> [--streams simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--selection-config simcore/vehicles/selection.json] [--seeds 1-50] [--out <file>]` | runs US1 scenarios 1 to 11 and the coverage check on the engine's server build, each on a fresh engine instance; one `<scenario> <stream>: pass\|fail <measured> (bound <bound>)` line each, then a total | 0 every check passed; 1 any failed; 2 cannot run |
-| `vehicles lockcount --engine <engine> [--steps 1000] [--warmup 300]` | steps `flat-accel-30hz` and `pile-up` and reports lock calls counted by the interposer (native) or the instrumented sites (Bepu); run by the selection under `LD_PRELOAD` | 0 none taken; 1 a lock taken; 2 the counter is missing or cannot run |
+| `vehicles checks --engine <engine> [--streams simcore/vehicles/streams/<engine>] [--content simcore/vehicles/content] [--selection-config simcore/vehicles/selection.json] [--seeds 1-50] [--out <file>]` | runs US1 scenarios 1 to 11 and the coverage check on the engine's server build, each check on a fresh engine instance, with two exceptions: scenario 9 loads one instance twice, from the stream's initial state each time (so state kept across `Load` fails it); scenario 8 runs `simcore streams verify --engine <engine> --dir <its --streams> --content <its --content>` in two child processes, each in its own work directory, and passes when both exit 0 (each `match` line means every step equals the committed expected hashes, so the two runs equal each other); one `<scenario> <stream>: pass\|fail <measured> (bound <bound>)` line each, then a total | 0 every check passed; 1 any failed; 2 cannot run |
+| `vehicles lockcount --engine <engine> [--steps 1000] [--warmup 300] [--vehicles 8]` | steps the steady-state source `steady-<n>` at 30 Hz ([data-model.md](../data-model.md#steady-state-stepping-source)): `--warmup` steps, then exactly `--steps` counted steps of valid commands; reports lock calls counted by the interposer (native) or the instrumented sites (Bepu) as `<engine>: <c> lock calls over <steps> steps of steady-<n> after <warmup> warm-up steps, <r> rejections`, then one line per counted function or site; run by the selection under `LD_PRELOAD` | 0 none taken; 1 a lock taken; 2 the counter is missing, a counted step had a rejection, or it cannot run |
 | `vehicles divergence --work <dir> [--require <builds>] [--selection-config simcore/vehicles/selection.json] [--summary <file>]` | measures the windowed errors of every build's `.windows` against the server's (US5); writes `report/divergence.json` | 0 within bounds; 1 beyond a bound; 2 cannot run |
 | `vehicles license scan --engine <engine> --target server\|browser --inputs <dir> --out <inventory>` | runs the collectors on a build's outputs | 0; 2 |
 | `vehicles license classify --inventory <file> [--boundary simcore/vehicles/license/boundary.json]` | classifies an inventory; prints the license result | 0 Pass; 1 Blocked; 2 |
@@ -136,8 +136,10 @@ rules revision <c>` and `engine <identity> in the work directory; this build is 
 
 In `tests/MmoEngine.SimCore.Tests/Cli/` and `tests/MmoEngine.SimCore.Vehicles.Tests/Cli/`: each command's
 options and exit codes; `streams record --engine fixture` on a temporary copy appending to its
-`REGENERATIONS.md`; `streams verify --engine fixture` in a child process beside the in-process run
-(US1 scenario 8); `agreement prepare --engine fixture` writing manifest version 2; `agreement compare`
-on records from `StreamRunner.Run(…, perturbStep: 15)` exiting 1 and naming step 15 and
-`vehicles[0].position.x` (US2 Independent Test, SC-004); `agreement compare` on a 015 work directory
-printing exactly 015's seven build lines; `vehicles decide` and `check-stale` on the fixture reports.
+`REGENERATIONS.md`; `streams verify --engine fixture` in two child processes, each in its own work
+directory (US1 scenario 8); `vehicles checks` with `state-survives-reload` failing only US1 scenario 9;
+`vehicles lockcount` counting exactly `--steps` steps of `steady-<n>` with no rejection;
+`agreement prepare --engine fixture` writing manifest version 2; `agreement compare` on records from
+`StreamRunner.Run(…, perturbStep: 15)` exiting 1 and naming step 15 and `vehicles[0].position.x` (US2
+Independent Test, SC-004); `agreement compare` on a 015 work directory printing exactly 015's seven
+build lines; `vehicles decide` and `check-stale` on the fixture reports.

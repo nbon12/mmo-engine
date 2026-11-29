@@ -103,9 +103,9 @@ The values are placeholders that show the shape. Rules:
 | `decidingNumbers[]` | per mode, every candidate that had a cost, Brotli bytes or divergence maxima |
 | `provenance` | from the report |
 | `fingerprint` | the inputs below, as they were in the repository the report was made from |
-| `evidence.winnerLoadsExactlyOnServer` | from US1 scenario 10 for each winner; Phase 2's merge and split callbacks need it |
-| `evidence.parallelPhases` | per candidate, FR-027's evidence; a run not made states why |
-| `evidence.bepuVectorPin` | the pin's server-wide effect (research R8) |
+| `evidence.winnerLoadsExactlyOnServer` | from each winner's US1 scenario 10 check in the report; empty when every mode is None; Phase 2's merge and split callbacks need it |
+| `evidence.parallelPhases` | per candidate, its report `parallelEvidence` (FR-027); a run not made carries its reason |
+| `evidence.bepuVectorPin` | Bepu's report `vectorPin`: the pin and its server-wide effect (research R8) |
 | `provisional` | null, or for any NonExact mode `{ "flag": true, "condition": "vehicle correction distances under the 014 network profiles (harness/profiles/*.json) are not measured against stated bounds", "givesUp": "bit-exact agreement for every world that contains vehicles, including after vehicle–character interaction lands" }` |
 | `gate9` | `vehicleExitCriterionMet` is true only when every mode's outcome is BitExact, because gate 9's build mode is open; otherwise the statement names the modes whose outcome is BitExact, in which the criterion would be met once gate 9 picks one of them. A NonExact mode never meets it by itself, and the statement says so (FR-027); when every mode is None, the statement says gate 9's vehicle exit criterion is not met (US3 scenario 5) |
 | `amendmentCandidates[]` | every `LicenseNotAllowed` component of any candidate, by component |
@@ -158,6 +158,11 @@ record. `DecisionRuleTests.EachFixtureReportGivesItsExpectedRecord` decides each
 | `mixed-mode` | US3.6: no qualifier; Bepu within bounds in `aot` only |
 | `cost-100-110`, `cost-100-110.01`, `cost-100-109-115`, `brotli-100-110`, `brotli-100-110.01`, `brotli-100-109-115` | US3.10, the band boundaries |
 | `cheapest-diverged` | US3.11 |
+
+The `simcore/vehicles/fixtures/decision/evidence/` cases (`evidence-made`, `evidence-not-made`,
+`winner-server-reset`, `bepu-vector-pin`) pin the `evidence` block:
+`DecisionRecordEvidenceTests.EvidenceBlockComesFromTheReport` decides each and requires every
+`evidence` member to equal the report's values it is copied from (FR-027).
 
 `DecisionRuleTests.TheCommittedRecordComesFromTheCommittedReport` decides
 `simcore/vehicles/selection/report.json` and compares with `decision.json` byte for byte, and

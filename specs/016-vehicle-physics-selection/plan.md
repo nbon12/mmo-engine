@@ -314,8 +314,9 @@ src/MmoEngine.SimCore/                         # the core (analyzed); additions 
 └── Batch/                                     # BatchStepper.LoadVehicleConfig, StreamRunner.Run/RunWindow, StepRecord v2
 src/MmoEngine.SimCore.Analyzers/               # + the per-assembly exemption (build_property.MmoDeterminismExemption)
 src/MmoEngine.SimCore.Vehicles.Fixture/        # FixtureEngine, FaultTable model (analyzed, no exemption)
-src/MmoEngine.SimCore.Vehicles.Bepu/           # BepuEngine, callbacks, no-op refinement scheduler (analyzed, MMO1001)
-src/MmoEngine.SimCore.Vehicles.Jolt/           # JoltEngine, JoltCalls, JoltNative, JoltJs (analyzed, MMO1008 interop)
+src/MmoEngine.SimCore.Vehicles.Bepu/           # BepuEngine, callbacks, no-op refinement scheduler (analyzed, MMO1001),
+│                                              #   BepuEvidenceEngineFactory (FR-027's threaded evidence run only)
+src/MmoEngine.SimCore.Vehicles.Jolt/           # JoltEngine, JoltNativeCalls, JoltJsCalls, JoltNative, JoltJs (MMO1008 interop)
 │   └── native/                                # CMakeLists.txt, build.sh, src/*.cpp (shim, ExactTriangleGridShape, arena),
 │                                              #   include/Jolt/Core/PlatformBlue.h, exports.map, glue/jolt-glue.mjs, tests/
 src/MmoEngine.SimCore.Vehicles.Rapier/         # RapierEngine and bindings over the shared ABI (analyzed, MMO1008 interop)
@@ -325,6 +326,7 @@ src/MmoEngine.SimCore.Vehicles.Bepu.Wasm/
 src/MmoEngine.SimCore.Vehicles.Jolt.Wasm/      #   + wwwroot/engine/ from the vehicle-engines artifact
 src/MmoEngine.SimCore.Vehicles.Server/         # server-only: EngineCatalog, VectorWidthGuard, EngineIdentityFingerprint,
 │                                              #   VehicleWorldGenerator, VehicleScenarioCatalog, VehicleStreamGenerator,
+│                                              #   SteadyStateSource (lock and allocation tests),
 │                                              #   Checks/ (oracles, US1.1-11), DivergenceMeasurement, Coverage
 src/MmoEngine.SimCore.Vehicles.Selection/      # Config/ (SelectionConfig, validator, WindowCheck), License/, FitCheck/,
 │                                              #   Locks/ (BepuLockSites via Mono.Cecil), Orchestration/ (SelectionRun,
@@ -397,9 +399,9 @@ item) so `tasks.md` and the implementation follow one answer.
 - **History-free stepping** per engine is part of its identity (R5).
 - **Statics**: exactly the core's triangles in every engine; Jolt through an exact-triangle user shape,
   so FR-006 holds without patching Jolt (R4).
-- **One byte ABI** for native engines, one adapter with two bindings chosen by `OperatingSystem.IsBrowser()`
-  (R13); a separate engine module per native engine in the browser, loaded by the runner and registered
-  with `setModuleImports` (R14).
+- **One byte ABI** for native engines, one adapter with two bindings, the host passing one into the
+  adapter's factory (R13, as revised below); a separate engine module per native engine in the browser,
+  loaded by the runner and registered with `setModuleImports` (R14).
 - **Bepu's AOT failure is reported, not worked around**: no Bepu patch, no internal force-interpret item
   (R9).
 
@@ -430,8 +432,10 @@ item) so `tasks.md` and the implementation follow one answer.
   threads and its determinism setting on, with whether it documents thread-count independence (R27).
 - **US1 scenario 6's first clause** tests the core's contact derivation, not the engine; the report says
   so (R20).
-- **US1 scenario 9** ("stepped twice") reloads one engine instance for the second run; every other check
-  uses a fresh instance, so a fault aimed at one check reaches no other (R22).
+- **US1 scenario 9** ("stepped twice on one engine instance") reloads one engine instance for the second
+  run; every other check uses a fresh instance, so a fault aimed at one check reaches no other (R22).
+  US1 scenario 8's two processes are two child `simcore streams verify --engine <e>` runs, each passing
+  only when every step matches the committed hashes (contracts/vehicles-cli.md).
 - **The fixture pair** (`fixture`, `fixture-perturbed`) runs through the real harness in every selection
   run and is checked by `select check-fixtures`; it never takes part in the real decision (R22).
 
@@ -469,9 +473,18 @@ the workflow test.
 - "Browser integration of Jolt and Rapier": Rapier cannot be linked statically with .NET 10's
   Emscripten on stable Rust at all (R14); the conclusion, a separate module, is unchanged.
 - 015's `spec.md`: where it names only version 1 (FR-016, FR-020, the unknown-version examples).
+- **FR-034, managed path**: "A scan of the Bepu assembly … covers the methods the step reaches" becomes
+  the test this plan builds: the methods the step executes are counted on a Mono.Cecil-instrumented
+  copy of Bepu's assemblies over 1,000 steps after warm-up, any executed site on MMO1006's blocking list
+  is `TakesLock`, and the static site list is evidence, not the verdict (R16). Read statically, the text
+  would fail Bepu by construction. The spec's FR-034 managed bullet and its "Adapters under the
+  analyzer" assumption take the reworded text in slice 1 (tasks.md T137), with the instrumentation's
+  self-test named and Mono.Cecil 0.11.6 (MIT, tooling only) listed under Licensing.
 
 **Follow-ups for the patch notes** (the spec's four, plus what the research found; none blocks a
-merge):
+merge). Each is stated once (Principle XIII): slice 1's entry carries 1, 5, 6 and 7, which are known
+before any selection runs; slice 2's entry points to it and adds 2 and 3 when a mode is NonExact and
+4 when the crossing decided the outcome:
 
 1. How Principle VII treats platform and toolchain runtime libraries and licenses with exceptions
    (PATCH amendment, the maintainer's call).
@@ -491,24 +504,27 @@ merge):
 The work ships as two vertical slices, each a pull request that leaves `main` green.
 
 1. **Formats, the vehicle model, the fixture engine, Bepu on the server, and the selection machinery** on
-   `016-vehicle-physics-selection`: the spec artifacts; US7 (formats, golden fixtures, baseline manifest);
-   the core vehicle model; the vehicle world and scenario catalog; the fixture engine with its fault table
-   and streams; US1 on the fixture engine and on Bepu's server build (with the vector guard, the member
-   allowlist, Bepu's streams, the managed lock test and the zero-allocation tests); the selection
-   configuration and window check (US5 scenario 6); the status table, decision rule, record, staleness
-   check and gate plan on fixture reports (US3 scenarios 1 to 8, 10, 11); the license classifier and the
-   NuGet collector (US2 scenario 10 on fixture inputs); the fit check on fixtures and the Rapier C#
-   adapter and manifest (US6 scenarios 2 and 3); the divergence measurement on committed record pairs (US5
-   scenarios 2 to 5); and the CLI commands. The existing .NET workflow runs it all; no guarded path is
-   touched. spec.md lists the slice-2-only items under "Planned for slice 2: not yet built, no test on
-   main".
+   `016-vehicle-physics-selection-slice-1`, cut from `main` at 514baf0. The spec artifacts already merged
+   in PR #77 from `016-vehicle-physics-selection`, which is closed and takes no further commit. The slice
+   holds US7 (formats, golden fixtures, baseline manifest); the core vehicle model; the vehicle world and
+   scenario catalog; the fixture engine with its fault table and streams; US1 on the fixture engine and
+   on Bepu's server build (with the vector guard, the member allowlist, Bepu's streams, the managed lock
+   test and the zero-allocation tests); the selection configuration and window check (US5 scenario 6);
+   the status table, decision rule, record, staleness check and gate plan on fixture reports (US3
+   scenarios 1 to 8, 10, 11); the license classifier and the NuGet collector (US2 scenario 10 on fixture
+   inputs); the fit check on fixtures and the Rapier C# adapter and manifest (US6 scenarios 2 and 3); the
+   divergence measurement on committed record pairs (US5 scenarios 2 to 5); and the CLI commands. The
+   existing .NET workflow runs it all; no guarded path is touched. spec.md lists the slice-2-only items
+   under "Planned for slice 2: not yet built, no test on main". The slice-1 patch-notes entry carries the
+   maintainer follow-ups (1, 5, 6 and 7 of "Follow-ups for the patch notes" above).
 2. **Jolt, the browser builds, the CI jobs and the decision**, on a new branch off `main` after slice 1
    merges: Jolt's adapter, shim, builds and native tests; the three browser hosts and the runner changes;
    the browser halves of US2, US4 and US5; the server benchmarks; the cargo, source, Emscripten and
    OS-toolchain collectors on real builds; the six `SimCore` jobs and their workflow tests; the selection
-   run in CI; the committed report and decision record (US3 scenario 9, US1 scenario 14, SC-008); the
-   patch-notes entry; and the spec.md updates above. It touches `.github/`, so it gets the independent
-   automated review before the session merges it.
+   run in CI; the parallel-phase evidence run; the committed report and decision record (US3 scenario 9,
+   US1 scenario 14, SC-008); the patch-notes entry, which points to slice 1's for follow-ups 1, 5, 6 and 7
+   and adds only the outcome-dependent 2 to 4; and the spec.md updates above. It touches `.github/`, so
+   it gets the independent automated review before the session merges it.
 
 `tasks.md` covers both slices.
 
@@ -517,7 +533,76 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
 | **Analyzer exemption: MMO1001 in the Bepu adapter** (FR-004) for the `System.Numerics` vector types | Bepu's API and its callbacks (`INarrowPhaseCallbacks`, `IPoseIntegratorCallbacks`) take and return `Vector3`, `Quaternion` and `Vector<float>`-wide bundles; the adapter cannot call Bepu without them | Converting at the core boundary still needs the types in the adapter; a reflection wrapper breaks MMO1008. Every other rule, MMO1006 included, stays at Error, the backstop compiles the adapter with only this exemption, and a member allowlist test bans Bepu's vendor-dependent and double-trig members (R7) |
-| **Analyzer exemption: MMO1008's native-interop members in the Jolt and Rapier adapters** (FR-004) | The adapters must call native code (`[LibraryImport]`, `NativeLibrary`) on the server and `[JSImport]` in the browser, and choose the binding with `OperatingSystem.IsBrowser()` | Putting the interop in an unanalyzed assembly would move the marshalling, which must be deterministic, outside every rule. The exemption admits only the interop members; time, randomness, hash order, `double`, FMA and locks stay at Error |
+| **Analyzer exemption: MMO1008's native-interop members in the Jolt and Rapier adapters** (FR-004) | The adapters must call native code (`[LibraryImport]`, `NativeLibrary`) on the server and `[JSImport]` in the browser; the hosts choose the binding and pass it in, so no platform query is admitted | Putting the interop in an unanalyzed assembly would move the marshalling, which must be deterministic, outside every rule. The exemption admits only the interop members; time, randomness, hash order, `double`, FMA and locks stay at Error |
 | **Native engine code on the tick path is not analyzed** (Principle II asks gameplay assemblies to enforce the no-lock rule mechanically) | Jolt is C++ and no Roslyn analyzer can read it | The mechanical check is the lock test (FR-034): an interposer counts every pthread lock, condition-variable, semaphore and futex call from the engine library over 1,000 steps, its own count is tested on a library that takes one mutex per step, and the shipped library's imported lock symbols must be none. Bepu's assemblies are checked the same way, by instrumented execution (R16) |
 | **Jolt built for a single-threaded platform (`JPH_PLATFORM_BLUE` with our no-op lock header)** | Stock Jolt takes 31 uncontended locks per step in `PhysicsSystem::Update` whatever the job system, which Principle II forbids (R10) | Patching Jolt changes its sources and identity; accepting Failed (`TakesLock`) would remove the fallback engine on a technicality the header removes; interposing no-op locks would hide locks from the test. The header is Jolt's documented hook, recorded in the identity, and the lock test plus the linked-symbol check prove it |
 | **Licensing: the platform-runtime reading of Principle VII** | Every `.so` the system linker builds contains GCC's `crtbeginS.o`/`crtendS.o` and glibc's startup objects, and the Jolt shim contains header-instantiated libstdc++ code (`GPL-3.0-or-later WITH GCC-exception-3.1`); the core-only .NET server already loads those libraries (R18) | A file-level reading would make every native candidate LicenseBlocked by the platform's own linker, which the spec rejects as "None by construction". A static libc++ build (Apache-2.0 WITH LLVM-exception) would remove the libstdc++ header code but not the startup objects, and is unverified. The component-level reading is the spec's; it decides nothing about Principle VII, and the question goes to the maintainer as patch-notes follow-up 1 |
+
+### Decisions made during implementation
+
+- **Pre-implementation analysis**: slice 1's planned section in spec.md (tasks.md T137) now holds every
+  statement that only slice 2 can test: besides the original list, SC-001; FR-001's Jolt clause and its
+  browser builds; FR-020's browser export; FR-022's browser loading; FR-027's 1- and 4-thread evidence
+  run and committed-record sentence; FR-031's real browser scan, its non-NuGet collectors and its
+  emmalloc bullet; FR-035's browser build; the native half of US1 scenario 12; the Jolt halves of US2
+  scenario 12, US4 scenario 4 and SC-005; the measurement half of US4 scenario 5; the first sentence of
+  the US6 Independent Test; SC-002's "Match in every required build" and 10-minute bound (its pinning
+  test is T177); SC-003's committed-record sentence; the module-memory Edge Case; the shim clause of
+  Quality gates; and the "Executable and living spec" sentence on committing the record and report.
+  The ones beyond the review's list came from the index check, which reads scenarios from the
+  Scenario coverage rows that name a slice-2 task (so a cross-reference such as T185's "US3 scenario
+  5" is not taken for coverage) and FR and SC citations from the slice-2 task text. FR-027's record
+  evidence members stay current in slice 1, because T100a tests them on fixture reports. T149's Jolt
+  test gained a coverage entry so the Jolt half of US2 scenario 12 has a test.
+- **Pre-implementation analysis**: each follow-up is told to the maintainer once. Slice 1's
+  patch-notes entry (T140) carries plan follow-ups 1, 5, 6 and 7, with the two PATCH amendments (1
+  and 5) stated with what is needed and the exact text; slice 2's entry (T198) links to it and adds
+  only 2 and 3 when a mode is NonExact and 4 when the crossing decided. spec.md's Licensing bullet and
+  its "Follow-ups for the patch notes" assumption now say which entry carries what.
+- **Pre-implementation analysis**: the slice-1 refusal text change reaches 015's Node runner:
+  `tools/agreement/node/agreement.test.mjs` checks the manifest's `unsupported-version` text, so T122
+  and T127 update its `EXPECTED_REFUSALS` in slice 1, or 015's `agreement` job would fail on slice 1's
+  pull request. T140 lists that change, `GoldenJson`'s stream versions 1 and 2, and `BuildNames`'
+  three builds for version 2 work directories only.
+- **Pre-implementation analysis**: slice 1's work branch is `016-vehicle-physics-selection-slice-1`,
+  cut from `main` at 514baf0, because PR #77 merged and closed `016-vehicle-physics-selection`. tasks.md
+  and this plan's Delivery say so directly rather than through T137, since the tasks header, Phase 10's
+  goal and T139 are read before T137 runs. The plan's and spec's `Branch` headers keep the Spec Kit
+  feature name, which is also the `specs/` directory.
+- **Pre-implementation analysis**: FR-034's managed path is instrumented execution, as R16 has it.
+  It is listed under "Deviations from the spec's text", and T137 rewrites the FR-034 managed bullet
+  and the "Adapters under the analyzer" assumption at the slice-1 merge, naming the self-test and
+  Mono.Cecil (MIT, tooling only). The spec keeps its current text until then because spec.md states
+  built behavior at each merge.
+- **Pre-implementation analysis**: US1 scenario 9 now says "on one engine instance, reloaded from the
+  initial state between the runs", edited in spec.md now because it sharpens the scenario T057 tests
+  rather than describing built behavior. `vehicles checks` names its two exceptions (scenario 9 on one
+  instance, scenario 8 in two child `streams verify` processes). No `--hashes-out` option was added:
+  two processes that each print `match` for every stream both equal the committed hashes, so they equal
+  each other. `VehiclesChecksCommandTests.StateSurvivesReloadFailsOnlyUs19ThroughTheCommand` proves the
+  command keeps the one-instance reload.
+- **Pre-implementation analysis**: the MMO1008 exemption admits no platform query. The hosts pass the
+  binding into the adapter's factory (`EngineCatalog` the native one, the Jolt browser host the
+  `[JSImport]` one), so FR-004's "Every other member of MMO1008 stays at Error" holds and `OperatingSystem`
+  is not admitted; T013 now expects MMO1008 on `OperatingSystem.IsBrowser()`, and the binding-choice
+  tests moved to the hosts (T147, T161). MMO1001's exemption admits exactly `Vector3`, `Quaternion` and
+  `Vector<T>`: BepuUtilities' wide types are not MMO1001 types, and their lanes are `Vector<T>`, so
+  naming them admitted nothing FR-004 does not; T013 gained rows showing `Vector4`, `Matrix4x4` and
+  `Vector256<float>` still report. FR-004's text needed no change, so the review's alternative (amending
+  it) was not taken.
+- **Pre-implementation analysis**: FR-027's evidence has an owner in both slices. Slice 1 writes each
+  candidate's top-level `vectorPin` (Bepu's from its pin file) and `parallelEvidence` with `made: false`
+  and the reason that the run is not built yet (FR-027: "Where it was not made, the record states
+  why"), validates both (T089, T094, T095), and copies them and each winner's US1.10 verdict into the
+  record's `evidence` block (T100a, T101). Slice 2 adds the run (T180a, T183a) in Phase 17, before the
+  selection run of T184: Bepu through an evidence-only factory in its analyzed adapter (so it takes no
+  lock itself), never built by the gameplay catalog; Jolt on the `evidence-threaded` build with its
+  thread count in an engine-settings entry only that build reads; Rapier and the fixtures not made,
+  with reasons. T187 checks the committed report carries no placeholder reason.
+- **Pre-implementation analysis**: the lock and allocation tests step a generated steady-state source
+  (`SteadyStateSource`, `steady-<n>`, data-model.md), not committed streams, which are too short and
+  would repeat sequence numbers. A position governor keeps the vehicles in the flat arena, every
+  command is valid, and each test asserts its counted window (1,000 steps, or ten windows of 1,000)
+  had no rejection; `vehicles lockcount` exits 2 if one did. The source lives in
+  `MmoEngine.SimCore.Vehicles.Server` beside the other generators, is implemented by T077 (the first
+  task that needs it) and is tested by `SteadyStateSourceTests` in T060.

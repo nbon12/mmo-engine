@@ -173,8 +173,9 @@ do not use the engine under test (FR-011).
 8. **Given** any committed vehicle stream of a candidate, **When** it is stepped in two separate
    processes on that candidate's server build, **Then** the check passes only if the per-step state
    hashes are identical and equal the stream's committed expected hashes.
-9. **Given** a vehicle stream made for 20, 30 or 60 Hz, **When** it is stepped twice, **Then** the
-   check passes only if both runs give identical per-step hashes.
+9. **Given** a vehicle stream made for 20, 30 or 60 Hz, **When** it is stepped twice on one engine
+   instance, reloaded from the initial state between the runs, **Then** the check passes only if both
+   runs give identical per-step hashes.
 10. **Given** a world stepped on a candidate's server build from a stream's initial state to its last
     step, **When** a second world on the same build is loaded with the first world's committed state
     at step j and stepped on with the same commands, for every j that starts a divergence window
@@ -1022,10 +1023,10 @@ unknown-version vehicle streams and states to the decoders and check each refusa
   that needs a package outside MIT and Apache-2.0 is LicenseBlocked. Adding that package would take a
   PATCH amendment, which no automation makes. The scan's boundary decides nothing about how Principle
   VII treats platform and toolchain runtime libraries or licenses with exceptions. That question is
-  reported once, in the implementing pull request's patch-notes entry (Assumptions, "Follow-ups for
-  the patch notes"), and it does not block the merge. Design sources (Bepu's documentation and
-  roadmap, Jolt's determinism documentation, Rapier's determinism guide, and the vehicle-model
-  references) are recorded in `research.md`.
+  reported once, in the patch-notes entry of slice 1's pull request, which slice 2's entry points to
+  rather than repeating (Assumptions, "Follow-ups for the patch notes"), and it does not block the
+  merge. Design sources (Bepu's documentation and roadmap, Jolt's determinism documentation, Rapier's
+  determinism guide, and the vehicle-model references) are recorded in `research.md`.
 - **Accessibility**: N/A. No web surface.
 - **Quality gates**: 95% line coverage for changed `src/` files, the C++ and Rust shims included, each
   measured with its own toolchain's coverage tool. Theories cover each candidate, each scenario, each
@@ -1323,8 +1324,11 @@ unknown-version vehicle streams and states to the decoders and check each refusa
   catch a generator, or an engine, whose vehicles sit still or never meet and so agree trivially.
   One airborne phase over 50 seeds is enough, because the named ramp-jump stream covers jumps
   directly.
-- **Follow-ups for the patch notes.** The pull request that builds this feature lists these under
-  Open follow-ups in its `docs/patch-notes.md` entry. None of them blocks its merge.
+- **Follow-ups for the patch notes.** The feature is built in two pull requests (`plan.md`,
+  Delivery), and each follow-up is listed once under Open follow-ups in a `docs/patch-notes.md`
+  entry. Slice 1's entry lists follow-up 1. Slice 2's entry lists 2 and 3 when a mode is NonExact and
+  4 when the crossing decided the outcome, and points to slice 1's entry for the rest. None of them
+  blocks a merge.
   1. How Principle VII treats platform and toolchain runtime libraries, and licenses with exceptions
      such as the LLVM exception. This is a PATCH amendment the maintainer may make (License scan
      boundary).

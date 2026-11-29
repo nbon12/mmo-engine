@@ -646,6 +646,10 @@ might drop foldhash, and a bump is a new identity anyway.
   (`src/MmoEngine.SimCore.Vehicles.Jolt/`, `.Rapier/`) holding: an internal engine-call interface; a
   `[LibraryImport]` binding for the server; a `[SupportedOSPlatform("browser")]` `[JSImport]` binding;
   and the choice between them by `OperatingSystem.IsBrowser()`, made once in the binding factory.
+  *Revised in the pre-implementation analysis (plan.md, Decisions made during implementation):* the
+  choice moves to the hosts, which pass the binding into the adapter's factory (the server's
+  `EngineCatalog` the native one, the browser host the `[JSImport]` one), so the adapter makes no
+  platform query and MMO1008's exemption stays at FR-004's interop members.
 - **Server**: `[LibraryImport]` with blittable pointers from `fixed` spans, and
   `NativeLibrary.SetDllImportResolver` resolving the engine library from the directory the engine
   registry is given.
@@ -1242,7 +1246,8 @@ separate build. Rapier documents bitwise-identical results for any thread-pool s
   marshalling (body records, load payloads, result codes and fault mapping) sits behind an internal
   engine-call interface that tests drive with a fake; the `[LibraryImport]` and `[JSImport]`
   declarations are bodiless partial methods with no coverable lines; the binding factory's choice is
-  one tested line.
+  one tested line (revised: the hosts pass the binding in, and each host's choice is a tested line in
+  the host's own tests; see R13).
 - **Native-dependent .NET tests** (real Jolt through P/Invoke, the lock counter's self-test, Jolt's
   calibration of resting offsets) live in `tests/MmoEngine.SimCore.Vehicles.Native.Tests/`, outside
   `MmoEngine.sln`, and run in the `vehicle-engines` job with `MMO_VEHICLE_NATIVE_DIR`; that job also runs

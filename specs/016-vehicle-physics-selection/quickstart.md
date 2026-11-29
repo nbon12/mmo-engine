@@ -119,8 +119,10 @@ echo $?   # 0 no lock taken, 1 a lock taken, 2 the counter is missing
 DOTNET_PreferredVectorBitWidth=128 dotnet src/MmoEngine.SimCore.Cli/bin/Release/net10.0/simcore.dll vehicles lockcount --engine bepu
 ```
 
-Expected: each prints the steps measured, 0 lock calls and the lock symbols the engine links (none), and
-exits 0. Without `LD_PRELOAD`, the Jolt run exits 2, because it cannot find the counter.
+Expected: each prints `<engine>: <n> lock calls over 1000 steps of steady-8 after 300 warm-up steps, 0
+rejections` (the steady-state source of [data-model.md](data-model.md#steady-state-stepping-source)),
+then the lock symbols the engine links, and exits 0 when no lock was taken. Without `LD_PRELOAD`, the
+Jolt run exits 2, because it cannot find the counter.
 
 ## Run the agreement suite for one candidate and mode
 

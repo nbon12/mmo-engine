@@ -35,7 +35,11 @@ mode, and the skipped phases are listed.
 8. **Windowed runs and divergence** per required build and mode (US5, research R23).
 9. **Measurements**: the server benchmarks (one process per candidate) and `lib/measure-vehicles.mjs`
    per mode.
-10. **Parallel-phase evidence** (FR-027; research R27).
+10. **Parallel-phase evidence** (FR-027; research R27), outside every status: Bepu's committed streams
+    with `Simulation.Deterministic = true` and a `ThreadDispatcher` of 1 and then 4 threads, through an
+    evidence-only factory that the gameplay catalog never builds; Jolt's committed streams on the
+    `evidence-threaded` build at 1 and 4 threads; Rapier and the fixture pair not made, each with its
+    reason.
 11. **Statuses**: FR-037's table, per candidate and mode.
 
 ## Example (abridged)
@@ -136,8 +140,8 @@ The numbers above are placeholders that show the shape, not results.
 | `divergence[]` | per mode, required build and stream: maxima, p99s, their step and vehicle, the window in steps, and the verdict |
 | `server` | the benchmarks at 1, 16, 64 and 256 vehicles, `label: "measurement"`; Bepu's carries `vectorPin` |
 | `browser[]` | per mode: `produced` and its `reason`; download added (raw, Brotli, gzip); startup over 10 cold starts; step cost in `node` and `chromium-worker` at 1, 16 and 64 vehicles, `meanMicros` and `p99Micros` with three decimals |
-| `parallelEvidence` | FR-027's evidence |
-| `vectorPin` | Bepu only: the setting and its server-wide effect (research R8) |
+| `parallelEvidence` | FR-027's evidence, for every candidate and fixture: `documented` (with its `citation`), `made`, and when made `threads` [1, 4] and `sameHashes`, else the `reason` it was not made; the record copies it into `evidence.parallelPhases` |
+| `vectorPin` | Bepu only: the setting from its pin file and its server-wide effect (research R8); null for every other candidate and the fixtures; the record copies it into `evidence.bepuVectorPin` |
 
 Reason details, per code (FR-037): `FitCheckFailed` `{criterion}`; `BuildFailed`/`BuildTimedOut`
 `{build, step, lastLines}`; `ModeNotProduced`/`BuildNotRun` `{build, reason}`; `LicenseNotAllowed`

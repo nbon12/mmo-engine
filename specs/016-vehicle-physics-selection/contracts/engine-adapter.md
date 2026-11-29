@@ -132,8 +132,14 @@ returns `{ load, begin, step, abiVersion, identity }`. Each function copies `inV
 with `inView.copyTo(...)`, calls the export, and copies the result back with `outView.set(...)` before it
 returns, because a MemoryView is valid only during the call (research R14).
 
-**Binding choice**: `JoltCalls.Create()` returns the browser binding when `OperatingSystem.IsBrowser()`,
-else the server one. The marshalling (`JoltEngine`) is the same code in both builds.
+**Binding choice**: the adapter makes no platform query, because `OperatingSystem` stays at Error
+under MMO1008 (FR-004). `JoltEngineFactory(IVehicleEngineCalls calls, EngineIdentity identity)` takes
+its binding from the host that builds it, and each host knows its platform: the server's
+`EngineCatalog` (`src/MmoEngine.SimCore.Vehicles.Server/`, not analyzed) passes `JoltNativeCalls`, and
+the Jolt browser host's `Program.cs` (`src/MmoEngine.SimCore.Vehicles.Jolt.Wasm/`, not analyzed)
+passes `JoltJsCalls`, which is `[SupportedOSPlatform("browser")]`. Rapier's adapter has the same shape
+(`RapierNativeCalls`, `RapierJsCalls`); while Rapier is not built, no host constructs it. The
+marshalling (`JoltEngine`) is the same code in both builds.
 
 ## Browser hosts
 
@@ -257,8 +263,8 @@ adapters, with exactly these values).
 | Project | `MmoDeterminismExemption` | Members admitted |
 | --- | --- | --- |
 | `MmoEngine.SimCore.Vehicles.Fixture` | none | |
-| `MmoEngine.SimCore.Vehicles.Bepu` | `MMO1001:system-numerics` | `System.Numerics.Vector3`, `Quaternion`, `Vector<T>` and the BepuUtilities wide types in Bepu's API and callbacks |
-| `MmoEngine.SimCore.Vehicles.Jolt`, `.Rapier` | `MMO1008:interop` | `extern` and `[LibraryImport]` declarations, `NativeLibrary`, `Marshal`, `OperatingSystem.IsBrowser()` in the binding factory, and in the browser build `[JSImport]` declarations with the generator's `JSFunctionBinding` and `JSMarshalerArgument` code |
+| `MmoEngine.SimCore.Vehicles.Bepu` | `MMO1001:system-numerics` | `System.Numerics.Vector3`, `Quaternion` and `Vector<T>`, wherever Bepu's API and callbacks use them, the lanes of BepuUtilities' wide types (`Vector3Wide`, `QuaternionWide`, `BodyVelocityWide`) included; the wide types are not MMO1001 types themselves, and no other System.Numerics type or System.Runtime.Intrinsics member is admitted |
+| `MmoEngine.SimCore.Vehicles.Jolt`, `.Rapier` | `MMO1008:interop` | `extern` and `[LibraryImport]` declarations, `NativeLibrary`, `Marshal`, and in the browser build `[JSImport]` declarations with the generator's `JSFunctionBinding` and `JSMarshalerArgument` code; no platform query (`OperatingSystem` stays at Error, and the hosts pass the binding in, [Native ABI](#native-abi)) |
 
 MMO1006 (locks) is never exempt. The analyzer's backstop test compiles each adapter's sources and
 requires zero diagnostics outside its declared exemption, suppressed ones included
