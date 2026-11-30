@@ -577,7 +577,7 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
 
 | Violation | Why Needed | Simpler Alternative Rejected Because |
 |-----------|------------|-------------------------------------|
-| **Analyzer exemption: MMO1001 in the Bepu adapter** (FR-004) for the `System.Numerics` vector types | Bepu's API and its callbacks (`INarrowPhaseCallbacks`, `IPoseIntegratorCallbacks`) take and return `Vector3`, `Quaternion` and `Vector<float>`-wide bundles; the adapter cannot call Bepu without them | Converting at the core boundary still needs the types in the adapter; a reflection wrapper breaks MMO1008. Every other rule, MMO1006 included, stays at Error, the backstop compiles the adapter with only this exemption, and a member allowlist test bans Bepu's vendor-dependent and double-trig members (R7) |
+| **Analyzer exemption: MMO1001 in the Bepu adapter** (FR-004) for the `System.Numerics` vector types | Bepu's API and its callbacks (`INarrowPhaseCallbacks`, `IPoseIntegratorCallbacks`) take and return `Vector3`, `Quaternion` and `Vector<float>`-wide bundles; the adapter cannot call Bepu without them | Converting at the core boundary still needs the types in the adapter; a reflection wrapper breaks MMO1008. Every other rule, MMO1006 included, stays at Error, the exemption admits only the three types' data-carrier members and lane-wise arithmetic ([engine-adapter.md](contracts/engine-adapter.md#numerics-member-allowlist)), the backstop compiles the adapter with only this exemption, and a member allowlist test bans Bepu's vendor-dependent and double-trig members (R7) |
 | **Analyzer exemption: MMO1008's native-interop members in the Jolt and Rapier adapters** (FR-004) | The adapters must call native code (`[LibraryImport]`, `NativeLibrary`) on the server and `[JSImport]` in the browser; the hosts choose the binding and pass it in, so no platform query is admitted. The JSImport generator's own output calls `Unsafe.SkipInit`, which is admitted in that generated tree only | Putting the interop in an unanalyzed assembly would move the marshalling, which must be deterministic, outside every rule. The exemption admits only the interop members; time, randomness, hash order, `double`, FMA and locks stay at Error |
 | **Native engine code on the tick path is not analyzed** (Principle II asks gameplay assemblies to enforce the no-lock rule mechanically) | Jolt is C++ and no Roslyn analyzer can read it | The mechanical check is the lock test (FR-034): an interposer counts every pthread lock, condition-variable, semaphore and futex call from the engine library over 1,000 steps, its own count is tested on a library that takes one mutex per step, and the shipped library's imported lock symbols must be none. Bepu's assemblies are checked the same way, by instrumented execution (R16) |
 | **Jolt built for a single-threaded platform (`JPH_PLATFORM_BLUE` with our no-op lock header)** | Stock Jolt takes 31 uncontended locks per step in `PhysicsSystem::Update` whatever the job system, which Principle II forbids (R10) | Patching Jolt changes its sources and identity; accepting Failed (`TakesLock`) would remove the fallback engine on a technicality the header removes; interposing no-op locks would hide locks from the test. The header is Jolt's documented hook, recorded in the identity, and the lock test plus the linked-symbol check prove it |
@@ -1172,3 +1172,56 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   full-lock turn at 7 m/s and when struck broadside at 6 m/s (its static stability factor, about 1.0, is
   below `tireGrip` 1.2); R21's Risks note what that means for `collide-side`, whose 8 m/s strike is above
   it.
+- T030: the Phase 2 review measured that admitting `Vector3`, `Quaternion` and `Vector<T>` whole let Bepu's
+  adapter call members whose .NET 10 bodies reach `MultiplyAddEstimate` (fused on x64 with FMA, unfused in
+  WebAssembly: `Quaternion`'s product, `Concatenate`, `Divide` and `Lerp`, `Vector3.Transform`,
+  `TransformNormal`, `Reflect` and `Lerp`) or platform trigonometry (`Slerp`, `CreateFromAxisAngle`,
+  `CreateFromYawPitchRoll`, `Vector3.Sin` and its relatives) with no diagnostic, because the analyzer sees
+  only the call site. The exemption now admits the three types wherever they appear and only a fail-closed
+  list of their members (`Tables.SystemNumericsAdmittedMembers`, contracts/engine-adapter.md#numerics-member-allowlist),
+  the data carriers and the lane-wise exact arithmetic, as 015's Vector128 allowlist does, so a member a
+  later runtime adds stays banned. A member not on the list reports MMO1001 under the exemption, exactly as
+  without it (015's fused members keep MMO1003 by name). The review proposed MMO1003 and MMO1002 for the
+  estimate and transcendental members; that was not taken, because the member is reported for being outside
+  the admitted set, which is MMO1001's own rule, and one rule keeps a single table that the IL scan pins
+  rather than two classification tables a runtime upgrade could make wrong. The horizontal members (`Dot`,
+  `Length`, `Normalize`, `Cross`) are left out as 015 leaves out `Vector128.Sum` and `Dot`: the IL scan
+  reads the managed body, not the order a JIT's expansion sums lanes in. `Vector<T>.Count` is admitted,
+  since Bepu's vector pin fixes it at 4 (R8), and a conversion is still checked by its target type.
+  `NumericsAllowlistTests` pins the table to the contract, shows each entry admitted and 50 other members
+  reported, and scans each listed member's IL in the running CoreLib; its own Theory shows the scan finds
+  the 19 members the review measured, a horizontal one and a minimum. FR-004, the Bepu row of Complexity Tracking and 015's
+  analyzer-rules.md MMO1001 row say so. The member list for the adapter is a minimum: T075 adds a member
+  only if it is lane-wise and exact, and the scan then checks it.
+- T020: the tie rows compile a contact tolerance of 0.03125 m, not the placeholder's 0.03 m, because no
+  float placement puts the separation at exactly 0.03 m; 2⁻⁵ is inside the field's [0.001, 0.5] bounds and the
+  separation at x = 2.03125 m is exact, which `TheTieRowsPosesSitExactlyAtAndOneUlpPastTheTolerance` pins so
+  a change to the box arithmetic cannot quietly weaken the rows. They pin both sides of the rule: exactly at
+  the tolerance at the end of the step begins a contact, and exactly at it at the end of the step before
+  means already in contact.
+- T024: `TheFirstStepAfterAResetDerivesContactsFromTheLoadedPoses` takes the "loaded state's poses for the
+  first step after a load" from the standalone stage to the world: a history apart then a reset in contact
+  begins nothing, and a history in contact then a reset apart still begins the contact the step brings, each
+  equal byte for byte to a fresh world.
+- T039: float rounding of rest − (rest − travel) can put a bottomed-out wheel's compression one step above the
+  travel (6,646 of the 44,850 two-decimal pairs, 0.1/0.02 and 0.35/0.12 m among them, though not the
+  placeholders), which the world then committed and refused on reload (`SimWorld.CheckVehicleFits`), so the
+  record could not seed a window (R23). `WheelModel` caps the result, `Min(rest − Clamp(…), travel)`, which
+  leaves every value already in range bit for bit, so no committed stream or golden changes;
+  `Clamp(rest − (d − radius), 0, travel)` was not used because it rounds in-range values differently.
+  data-model.md's `Compression` row says so; `WheelModelTests.ABottomedOutWheelsCompressionIsAtMostTheTravel`
+  and `SimWorldVehicleTests.ABottomedOutWheelsCommittedStateReloads` test it.
+- T034, T043: `IVehicleEngine` is `IDisposable`, and the caller of `IVehicleEngineFactory.Create` owns the
+  instance and disposes it once on every path (contracts/engine-adapter.md#interface, Ownership). The review
+  found that `StreamRunner` dropped one engine per run and per window, and Bepu's world-owned `BufferPool`
+  allocates native memory that no finalizer frees. A finalizer in the Bepu adapter, the other option, was
+  not taken: its timing is not deterministic and the collector cannot see the native memory's pressure.
+  `SimWorld` does not own the engine, so 015's world API is unchanged; `StreamRunner` creates the instance
+  after the vehicle configuration compiles, disposes it in a `finally` around the run and in a `catch` when
+  the world's constructor or `Reset` refuses, and `StreamRunnerEngineOwnershipTests` holds both collision
+  overloads of `Run` and `RunWindow` to one `Dispose` per path. T072, T075, T090, T118 and T150 now say how
+  their engines are disposed.
+- T043a: 015's `state-serialization.md` (Divergence report) and `wasm-api.md` (the agreement runner's refusal
+  check) still showed stream version 2 as the unknown version after T043 made it decode; both now show
+  `unsupported version 3; this reader supports versions 1 and 2` with the same "016 prevails" note, and
+  T043a names them. The task's list of 015 contract edits had missed them.

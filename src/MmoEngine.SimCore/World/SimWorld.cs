@@ -144,7 +144,9 @@ public sealed class SimWorld
     /// <c>vehicles.maxVehicles</c>, and the <c>byte[MaxStateLengthV2(maxVehicles)]</c> state buffer. It calls the
     /// engine's <see cref="IVehicleEngine.Load"/> once, here, with every kept static triangle of the collision
     /// world (<see cref="CollisionWorld.CopyStaticTriangles"/>) and the compiled vehicle configuration. It
-    /// starts empty: step 0, no characters, no vehicles.
+    /// starts empty: step 0, no characters, no vehicles. The world does not own the engine: the caller of
+    /// <see cref="IVehicleEngineFactory.Create"/> disposes it after the world's last call, this constructor's
+    /// refusal included.
     /// </summary>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     /// <exception cref="ArgumentException">The vehicle configuration was compiled at another step rate.</exception>

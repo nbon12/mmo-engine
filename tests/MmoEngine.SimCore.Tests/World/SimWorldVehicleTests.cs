@@ -168,6 +168,31 @@ public sealed class SimWorldVehicleTests
     /// <summary>Rows <c>(hz, substeps)</c>: K = 1, 2 and 4 at 20, 30 and 60 Hz.</summary>
     public static TheoryData<int, int> RatesAndSubsteps => TestRates.With(1, 2, 4);
 
+    /// <summary>
+    /// Rows <c>(case, hz, substeps)</c> of <see cref="TheFirstStepAfterAResetDerivesContactsFromTheLoadedPoses"/>: each
+    /// case at K = 1, 2 and 4 and 20, 30 and 60 Hz.
+    /// </summary>
+    public static TheoryData<string, int, int> ResetContactCases
+    {
+        get
+        {
+            string[] cases = ["loaded-in-contact", "loaded-in-contact-after-an-apart-history", "loaded-apart-after-an-in-contact-history"];
+            var data = new TheoryData<string, int, int>();
+            foreach (var caseName in cases)
+            {
+                foreach (var substeps in (int[])[1, 2, 4])
+                {
+                    foreach (var hz in TestRates.Hz)
+                    {
+                        data.Add(caseName, hz, substeps);
+                    }
+                }
+            }
+
+            return data;
+        }
+    }
+
     /// <summary>Rows <c>(substeps, the substep whose engine call faults, from 0, the engine's detail)</c>.</summary>
     public static TheoryData<int, int, int> EngineFaults => new()
     {
@@ -635,6 +660,150 @@ public sealed class SimWorldVehicleTests
     }
 
     /// <summary>
+    /// FR-012 and US1 scenario 6 (a contact begins when the separation "is at most the contact tolerance" at the
+    /// end of the step and was above it at the end of the step before, the loaded state's poses for the first step
+    /// after a load; contracts/vehicle-formats.md#vehicle-events), through the world: the previous poses of the
+    /// first step after <c>Reset</c> are the loaded ones, never the poses the world committed before the reset.
+    /// Given vehicles 2, 5 and 9 upright at the spawn height, 9 far from both:
+    /// <list type="bullet">
+    /// <item><description><c>loaded-in-contact</c>: a fresh world Reset with 2 and 5 0.01 m apart, When step 1
+    /// runs with no command and no edit, Then no contact begins, in the step's events or in the committed state's
+    /// <c>events.vehicleContacts</c>;</description></item>
+    /// <item><description><c>loaded-in-contact-after-an-apart-history</c>: a world that committed a step with the
+    /// pair 20 m apart, then Reset to the same in-contact state, When its next step runs, Then no contact begins,
+    /// and its state and hash are byte for byte the fresh world's of the first case (stale apart poses would begin
+    /// (2, 5));</description></item>
+    /// <item><description><c>loaded-apart-after-an-in-contact-history</c>: a world that committed a step with the
+    /// pair in contact, then Reset to the pair 20 m apart, When its next step runs with an engine that brings
+    /// vehicle 5 0.01 m beside vehicle 2 in the step's last substep, Then exactly (2, 5) begins, and the state and
+    /// hash are byte for byte a fresh world's first step from the apart state with the same edit (stale in-contact
+    /// poses would begin nothing).</description></item>
+    /// </list>
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ResetContactCases))]
+    public void TheFirstStepAfterAResetDerivesContactsFromTheLoadedPoses(string caseName, int hz, int substeps)
+    {
+        var label = $"{caseName} at {hz} Hz, K = {substeps}";
+        var vehicles = CompiledVehicles(hz, substeps);
+        var inContact = State(0, [], PairInContact(vehicles), vehicles.SpawnCompression);
+        var apart = State(0, [], ThreeVehicles(vehicles), vehicles.SpawnCompression);
+        var (world, engine) = NewWorld(hz, vehicles);
+
+        var bringsTogether = caseName == "loaded-apart-after-an-in-contact-history";
+        if (caseName != "loaded-in-contact")
+        {
+            world.Reset(bringsTogether ? inContact : apart, Salt);
+            var history = world.Step([], []);
+            Assert.True(history.Fault.Code == StepFaultCode.None, $"{label}: the history step faulted with {history.Fault.Code} at {history.Fault.Path}");
+            var historyContacts = ReadVehiclePart(history.State, EmptyV1PartLength).Contacts;
+            Assert.True(historyContacts.Length == 0, $"{label}: the history step began [{string.Join(", ", historyContacts)}]; it must begin nothing");
+        }
+
+        var loaded = bringsTogether ? apart : inContact;
+        world.Reset(loaded, Salt);
+        if (bringsTogether)
+        {
+            BringFiveBesideTwo(engine, substeps);
+        }
+
+        var report = world.Step([], []);
+        Assert.True(report.Fault.Code == StepFaultCode.None, $"{label}: the first step after the reset faulted with {report.Fault.Code} at {report.Fault.Path}");
+        Assert.Equal(1u, report.Step);
+        var state = report.State.ToArray();
+        var hash = report.Hash;
+        var events = report.Events.VehicleContacts.ToArray().Select(c => (c.LowerId, c.HigherId)).ToArray();
+        var committed = ReadVehiclePart(state, EmptyV1PartLength).Contacts;
+
+        var expected = bringsTogether ? new (uint, uint)[] { (2, 5) } : [];
+        Assert.True(
+            events.SequenceEqual(expected),
+            $"{label}: the step's contact events are [{string.Join(", ", events)}], expected the loaded poses' [{string.Join(", ", expected)}]");
+        Assert.True(
+            committed.SequenceEqual(expected),
+            $"{label}: the committed events.vehicleContacts are [{string.Join(", ", committed)}], expected [{string.Join(", ", expected)}]");
+
+        if (caseName != "loaded-in-contact")
+        {
+            var (fresh, freshEngine) = NewWorld(hz, vehicles);
+            fresh.Reset(loaded, Salt);
+            if (bringsTogether)
+            {
+                BringFiveBesideTwo(freshEngine, substeps);
+            }
+
+            var expectedStep = fresh.Step([], []);
+            Assert.True(expectedStep.Fault.Code == StepFaultCode.None, $"{label}: the fresh world's first step faulted with {expectedStep.Fault.Code}");
+            Assert.True(expectedStep.Hash == hash, $"{label}: the hash {hash:x16} after the reset is not the fresh world's {expectedStep.Hash:x16}");
+            Assert.Equal(expectedStep.State.ToArray(), state);
+        }
+    }
+
+    /// <summary>
+    /// data-model.md, WheelState (<c>Compression</c> "in [0, <c>suspensionTravel</c>]") and research R23 (a committed
+    /// record's state, its events cleared, reloads for a window): Given a configuration whose rest length 0.35 m and
+    /// travel 0.12 m make rest − (rest − travel) round one float step above the travel, and vehicles 2, 5 and 9
+    /// upright on flat ground with their attach points radius + (rest − travel) / 2 above it, so every wheel is
+    /// bottomed out, When step 1 commits, Then every committed wheel is in contact with compression exactly the
+    /// travel, never above it; a fresh world Resets from the committed state with its events cleared
+    /// (<c>StateSerializer.ClearEvents</c>) without a refusal, at step 1; and its next step commits the same state
+    /// and hash as the first world's step 2.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RatesAndSubsteps))]
+    public void ABottomedOutWheelsCommittedStateReloads(int hz, int substeps)
+    {
+        var label = $"{hz} Hz, K = {substeps}";
+        var placeholders = VehicleConfigRuleTableTests.Placeholders();
+        placeholders.Substeps = substeps;
+        placeholders.SuspensionTravel = 0.12f;
+        var vehicles = CompiledVehicleConfig.Create(placeholders, hz);
+        var travel = vehicles.SuspensionTravel;
+        var shortest = vehicles.SuspensionRestLength - travel;
+        Assert.True(
+            vehicles.SuspensionRestLength - shortest > travel,
+            $"{label}: rest {vehicles.SuspensionRestLength:R} - (rest - travel) is {vehicles.SuspensionRestLength - shortest:R}, not above the travel {travel:R}; the row tests nothing");
+
+        var y = (WheelRadius + (shortest / 2f)) - AttachY;
+        VehicleSpec[] spawn =
+        [
+            new(2, new Vec3(-20f, y, 10f), Upright, 0),
+            new(5, new Vec3(0f, y, 10f), Upright, 0),
+            new(9, new Vec3(20f, y, 10f), Upright, 0),
+        ];
+        var (world, _) = NewWorld(hz, vehicles);
+        world.Reset(State(0, [], spawn, travel), Salt);
+
+        var first = world.Step([], []);
+        Assert.True(first.Fault.Code == StepFaultCode.None, $"{label}: step 1 faulted with {first.Fault.Code} at {first.Fault.Path}");
+        var state = first.State.ToArray();
+        foreach (var vehicle in ReadVehiclePart(state, EmptyV1PartLength).Vehicles)
+        {
+            for (var w = 0; w < WheelCount; w++)
+            {
+                var wheel = vehicle.Wheels[w];
+                var wheelLabel = $"{label}: vehicle {vehicle.Id} wheels[{w}]";
+                Assert.True(wheel.Contact == 1, $"{wheelLabel} is out of contact; the row needs it bottomed out");
+                Assert.True(
+                    Bits(wheel.Compression) == Bits(travel),
+                    $"{wheelLabel}.compression is {wheel.Compression:R} (0x{Bits(wheel.Compression):x8}), expected the travel {travel:R} (0x{Bits(travel):x8})");
+            }
+        }
+
+        var reload = StateSerializer.ClearEvents(state, 2);
+        var (fresh, _) = NewWorld(hz, vehicles);
+        var refusal = Record.Exception(() => fresh.Reset(reload, Salt));
+        Assert.True(refusal is null, $"{label}: the committed state with its events cleared was refused on reload: {refusal}");
+        Assert.Equal(1u, fresh.CurrentStep);
+
+        var continued = world.Step([], []);
+        var reloaded = fresh.Step([], []);
+        Assert.True(continued.Fault.Code == StepFaultCode.None && reloaded.Fault.Code == StepFaultCode.None, $"{label}: step 2 faulted ({continued.Fault.Code}, {reloaded.Fault.Code})");
+        Assert.True(reloaded.Hash == continued.Hash, $"{label}: the reloaded world's step 2 hash {reloaded.Hash:x16} is not {continued.Hash:x16}");
+        Assert.Equal(continued.State.ToArray(), reloaded.State.ToArray());
+    }
+
+    /// <summary>
     /// FR-009 ("MUST NOT accept a measured frame time"). Given <c>SimWorld</c>'s public <c>Step</c> overloads,
     /// read by reflection, Then 015's <c>Step(ReadOnlySpan&lt;CharacterCommand&gt;)</c> and the vehicle
     /// <c>Step(ReadOnlySpan&lt;CharacterCommand&gt;, ReadOnlySpan&lt;VehicleCommand&gt;)</c> exist, and every
@@ -697,6 +866,38 @@ public sealed class SimWorldVehicleTests
             new(5, new Vec3(0f, y, 10f), Upright, secondLastSequence),
             new(9, new Vec3(20f, y, 10f), Upright, 0),
         ];
+    }
+
+    /// <summary>
+    /// Vehicles 2, 5 and 9 upright and at rest at the spawn height at z = 10: 2 and 5 0.01 m apart
+    /// (<see cref="BesideDistance"/> between their centres along X), 9 20 m away.
+    /// </summary>
+    private static VehicleSpec[] PairInContact(CompiledVehicleConfig vehicles)
+    {
+        var y = SpawnHeight(vehicles);
+        return
+        [
+            new(2, new Vec3(-20f, y, 10f), Upright, 0),
+            new(5, new Vec3(-20f + BesideDistance, y, 10f), Upright, 0),
+            new(9, new Vec3(20f, y, 10f), Upright, 0),
+        ];
+    }
+
+    /// <summary>
+    /// Makes the engine's next step move vehicle 5 (body index 1) to <see cref="BesideDistance"/> beside vehicle 2
+    /// along X in that step's last substep; the engine's earlier calls are counted, so the edit hits the next step.
+    /// </summary>
+    private static void BringFiveBesideTwo(FakeVehicleEngine engine, int substeps)
+    {
+        var lastCall = engine.StepCount + substeps - 1;
+        engine.EditBodies = (call, bodies) =>
+        {
+            if (call == lastCall)
+            {
+                var beside = bodies[0].Position;
+                bodies[1].Position = new Vec3(beside.X + BesideDistance, beside.Y, beside.Z);
+            }
+        };
     }
 
     /// <summary>A valid <c>Forward</c> command with <paramref name="sequence"/>.</summary>

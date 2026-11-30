@@ -9,7 +9,14 @@ namespace MmoEngine.SimCore.Vehicles;
 /// chassis-against-chassis contacts, nothing else (FR-033). An instance belongs to one world, which is its
 /// only caller, and it keeps every buffer it needs from <see cref="Load"/> and <see cref="Begin"/>.
 /// </summary>
-public interface IVehicleEngine
+/// <remarks>
+/// The caller of <see cref="IVehicleEngineFactory.Create"/> owns the instance: it disposes it once, after its
+/// world's last call, on every path, a refused <see cref="Load"/> or <see cref="Begin"/> and a faulted step
+/// included. <see cref="IDisposable.Dispose"/> releases what <see cref="Load"/> and <see cref="Begin"/> kept (an
+/// engine library's world-owned native memory, which no finalizer frees), may be called more than once, is
+/// never called from <see cref="Step"/>, and no other member is called after it.
+/// </remarks>
+public interface IVehicleEngine : IDisposable
 {
     /// <summary>The engine's identity: its code, its pinned release and its fingerprint (FR-002).</summary>
     EngineIdentity Identity { get; }

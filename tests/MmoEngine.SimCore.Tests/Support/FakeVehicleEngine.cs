@@ -22,9 +22,11 @@ namespace MmoEngine.SimCore.Tests.Support;
 /// <para>
 /// The fake holds the core to the interface's call contract and throws
 /// <see cref="InvalidOperationException"/> when it is broken: <see cref="Begin"/> before a successful
-/// <see cref="Load"/> or with IDs not strictly ascending, and <see cref="Step"/> before a successful
+/// <see cref="Load"/> or with IDs not strictly ascending, <see cref="Step"/> before a successful
 /// <see cref="Begin"/>, with spans of different lengths, or with bodies whose IDs are not exactly the
-/// ones <see cref="Begin"/> was given, in that order.
+/// ones <see cref="Begin"/> was given, in that order, and <see cref="Load"/>, <see cref="Begin"/> or
+/// <see cref="Step"/> after <see cref="Dispose"/>. <see cref="DisposeCount"/> counts the
+/// <see cref="Dispose"/> calls, so an owner's test can assert each engine it created is disposed once.
 /// </para>
 /// <para>
 /// Recording copies every call's inputs and outputs, which allocates. An allocation test creates the
@@ -89,6 +91,9 @@ public sealed class FakeVehicleEngine : IVehicleEngine
     /// <summary>The number of <see cref="Step"/> calls, recorded or not.</summary>
     public int StepCount { get; private set; }
 
+    /// <summary>The number of <see cref="Dispose"/> calls, recorded or not.</summary>
+    public int DisposeCount { get; private set; }
+
     /// <summary>The number of static triangles the last <see cref="Load"/> was given, recorded or not.</summary>
     public int TriangleCount { get; private set; }
 
@@ -112,6 +117,7 @@ public sealed class FakeVehicleEngine : IVehicleEngine
     public EngineResult Load(ReadOnlySpan<StaticTriangle> triangles, CompiledVehicleConfig config)
     {
         ArgumentNullException.ThrowIfNull(config);
+        ThrowIfDisposed(nameof(Load));
         var index = LoadCount++;
         if (RecordsCalls)
         {
@@ -132,6 +138,7 @@ public sealed class FakeVehicleEngine : IVehicleEngine
     /// <inheritdoc />
     public EngineResult Begin(ReadOnlySpan<uint> vehicleIds)
     {
+        ThrowIfDisposed(nameof(Begin));
         var index = BeginCount++;
         if (!_loaded)
         {
@@ -162,6 +169,7 @@ public sealed class FakeVehicleEngine : IVehicleEngine
     /// <inheritdoc />
     public EngineResult Step(ReadOnlySpan<VehicleBody> bodiesIn, Span<VehicleBody> bodiesOut, float substepLength)
     {
+        ThrowIfDisposed(nameof(Step));
         var index = StepCount++;
         CheckStep(index, bodiesIn, bodiesOut);
         for (var i = 0; i < bodiesIn.Length; i++)
@@ -181,6 +189,25 @@ public sealed class FakeVehicleEngine : IVehicleEngine
         }
 
         return Result(_stepScript, index);
+    }
+
+    /// <inheritdoc />
+    /// <remarks>Counted in <see cref="DisposeCount"/> and recorded as <see cref="FakeEngineCallKind.Dispose"/>; a second call is counted too.</remarks>
+    public void Dispose()
+    {
+        DisposeCount++;
+        if (RecordsCalls)
+        {
+            _calls.Add(FakeEngineCallKind.Dispose);
+        }
+    }
+
+    private void ThrowIfDisposed(string member)
+    {
+        if (DisposeCount > 0)
+        {
+            throw new InvalidOperationException($"{member} was called after Dispose.");
+        }
     }
 
     private static EngineResult Result(Dictionary<int, EngineResult> script, int index) =>
@@ -226,6 +253,7 @@ public enum FakeEngineCallKind
     Load,
     Begin,
     Step,
+    Dispose,
 }
 
 /// <summary>A recorded <see cref="FakeVehicleEngine.Load"/> call: a copy of the static triangles and the configuration.</summary>

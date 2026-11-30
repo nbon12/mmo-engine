@@ -27,8 +27,9 @@ namespace MmoEngine.SimCore.Tests.Vehicles;
 /// </para>
 /// <para>
 /// Every chassis here has the contract's placeholders: half-extents (1.0, 0.75, 2.25) m, the box 0.25 m above
-/// the centre of mass, and a contact tolerance of 0.03 m. Two upright, unrotated chassis side by side along X
-/// with their centres dx apart are separated by dx − 2.0 m.
+/// the centre of mass, and a contact tolerance of 0.03 m, except in the tie rows, which compile 0.03125 m, a
+/// tolerance a separation can equal exactly. Two upright, unrotated chassis side by side along X with their
+/// centres dx apart are separated by dx − 2.0 m.
 /// </para>
 /// </remarks>
 public sealed class VehicleContactsTests
@@ -38,23 +39,46 @@ public sealed class VehicleContactsTests
     private const uint FirstId = 3;
     private const uint SecondId = 7;
 
-    /// <summary>The second vehicle's poses per row, in the order the steps reach them: index 0 is the loaded state.</summary>
-    private static readonly (string Name, Pose[] Frames, bool[] Begins)[] CrossingRows =
+    /// <summary>The placeholder contact tolerance, 0.03 m.</summary>
+    private const float PlaceholderTolerance = 0.03f;
+
+    /// <summary>
+    /// A contact tolerance a separation can equal exactly: 0.03125 = 2⁻⁵ m. A second chassis at x = 2.03125 m is
+    /// exactly that far from the first (|2.03125| − (1.0 + 1.0), every step exact), which no placement reaches
+    /// with the placeholder's 0.03 m.
+    /// </summary>
+    private const float ExactTolerance = 0.03125f;
+
+    /// <summary>The second chassis' centre x at which the separation is exactly <see cref="ExactTolerance"/>.</summary>
+    private const float ExactlyAtX = 2.03125f;
+
+    /// <summary>
+    /// The second vehicle's poses per row, in the order the steps reach them (index 0 is the loaded state), and
+    /// the contact tolerance the row compiles with.
+    /// </summary>
+    private static readonly (string Name, Pose[] Frames, bool[] Begins, float Tolerance)[] CrossingRows =
     [
-        ("apart-then-within", Gaps(0.5, 0.02), Steps(true)),
-        ("apart-then-touching", Gaps(0.5, 0.0), Steps(true)),
-        ("apart-then-overlapping", Gaps(0.5, -0.3), Steps(true)),
-        ("just-outside-then-just-inside", Gaps(0.035, 0.025), Steps(true)),
-        ("apart-then-just-outside", Gaps(0.5, 0.035), Steps(false)),
-        ("apart-then-apart", Gaps(2.0, 1.0), Steps(false)),
-        ("already-within", Gaps(0.02, 0.01), Steps(false)),
-        ("already-overlapping", Gaps(-0.2, -0.25), Steps(false)),
-        ("within-then-apart", Gaps(0.02, 0.5), Steps(false)),
-        ("just-inside-then-just-outside", Gaps(0.025, 0.035), Steps(false)),
-        ("leaves-and-comes-back", Gaps(0.5, 0.02, 0.01, 0.5, 0.02, -0.1), Steps(true, false, false, true, false)),
-        ("yawed-90-apart-then-within", Yawed(3.75, 3.27), Steps(true)),
-        ("yawed-90-overlaps-only-because-it-is-rotated", Yawed(4.0, 3.0), Steps(true)),
-        ("roof-down-above-the-offset-is-applied", RoofDownAbove(3.85, 2.87), Steps(true)),
+        ("apart-then-within", Gaps(0.5, 0.02), Steps(true), PlaceholderTolerance),
+        ("apart-then-touching", Gaps(0.5, 0.0), Steps(true), PlaceholderTolerance),
+        ("apart-then-overlapping", Gaps(0.5, -0.3), Steps(true), PlaceholderTolerance),
+        ("just-outside-then-just-inside", Gaps(0.035, 0.025), Steps(true), PlaceholderTolerance),
+        ("apart-then-just-outside", Gaps(0.5, 0.035), Steps(false), PlaceholderTolerance),
+        ("apart-then-apart", Gaps(2.0, 1.0), Steps(false), PlaceholderTolerance),
+        ("already-within", Gaps(0.02, 0.01), Steps(false), PlaceholderTolerance),
+        ("already-overlapping", Gaps(-0.2, -0.25), Steps(false), PlaceholderTolerance),
+        ("within-then-apart", Gaps(0.02, 0.5), Steps(false), PlaceholderTolerance),
+        ("just-inside-then-just-outside", Gaps(0.025, 0.035), Steps(false), PlaceholderTolerance),
+        ("leaves-and-comes-back", Gaps(0.5, 0.02, 0.01, 0.5, 0.02, -0.1), Steps(true, false, false, true, false), PlaceholderTolerance),
+        ("yawed-90-apart-then-within", Yawed(3.75, 3.27), Steps(true), PlaceholderTolerance),
+        ("yawed-90-overlaps-only-because-it-is-rotated", Yawed(4.0, 3.0), Steps(true), PlaceholderTolerance),
+        ("roof-down-above-the-offset-is-applied", RoofDownAbove(3.85, 2.87), Steps(true), PlaceholderTolerance),
+
+        // The tie, at a tolerance the separation can equal: "at most" the tolerance at the end of the step, and
+        // "above" it at the end of the step before.
+        ("apart-then-exactly-at-the-tolerance", [Beside(0.5), BesideAt(ExactlyAtX)], Steps(true), ExactTolerance),
+        ("exactly-at-the-tolerance-then-within", [BesideAt(ExactlyAtX), Beside(0.02)], Steps(false), ExactTolerance),
+        ("apart-then-one-ulp-past-the-tolerance", [Beside(0.5), BesideAt(float.BitIncrement(ExactlyAtX))], Steps(false), ExactTolerance),
+        ("one-ulp-past-then-exactly-at-the-tolerance", [BesideAt(float.BitIncrement(ExactlyAtX)), BesideAt(ExactlyAtX)], Steps(true), ExactTolerance),
     ];
 
     /// <summary>The 2 × 2 grid of chassis whose neighbours, diagonals included, are 0.01 m apart.</summary>
@@ -87,11 +111,17 @@ public sealed class VehicleContactsTests
     /// FR-012 and US1 scenario 6 ("the vehicle contact event for the pair appears exactly at the first step at
     /// which their chassis' oriented-box separation ... is at most the contact tolerance"): Given two vehicles
     /// (IDs 3 and 7) whose poses at the end of each step are the row's, When each step's contacts are derived,
-    /// Then the pair's contact begins exactly in the steps where the separation is ≤ 0.03 m at the end of the
-    /// step and was &gt; 0.03 m at the end of the step before:
+    /// Then the pair's contact begins exactly in the steps where the separation is ≤ the tolerance (the
+    /// placeholder 0.03 m, or 0.03125 m in the tie rows) at the end of the step and was &gt; it at the end of
+    /// the step before:
     /// <list type="bullet">
     /// <item><description>it begins when the separation crosses into the tolerance, whether the pair ends
     /// within it, touching or overlapping, and just across it (0.035 → 0.025 m);</description></item>
+    /// <item><description>the tie counts as within: a separation of exactly the tolerance at the end of the
+    /// step begins the contact (0.5 m → exactly 0.03125 m, and one ulp past it → exactly at it), a separation
+    /// of exactly the tolerance at the end of the step before means the pair was already in contact (exactly
+    /// 0.03125 m → 0.02 m begins nothing), and one ulp past the tolerance is outside it (0.5 m → one ulp past
+    /// 0.03125 m begins nothing);</description></item>
     /// <item><description>a pair already in contact at the end of the step before begins nothing (0.02 → 0.01 m,
     /// overlapping → overlapping), nor does a pair that stays outside (0.5 → 0.035 m) or leaves; a pair that
     /// leaves and comes back begins again;</description></item>
@@ -110,13 +140,13 @@ public sealed class VehicleContactsTests
     {
         var row = CrossingRows.Single(r => r.Name == caseName);
         Assert.True(row.Frames.Length == row.Begins.Length + 1, $"{caseName}: the row has {row.Frames.Length} poses for {row.Begins.Length} steps");
-        var config = Compiled(maxVehicles: 64);
+        var config = Compiled(maxVehicles: 64, row.Tolerance);
         var fresh = new VehicleContacts(config);
         var withHistory = new VehicleContacts(config);
 
         // An unrelated history before the load: the pair crossing into contact if the loaded poses are apart,
         // and out of it if they are within the tolerance.
-        var loadedWithin = row.Frames[0].Gap <= 0.03;
+        var loadedWithin = row.Frames[0].Gap <= row.Tolerance;
         var historyBefore = Pair(loadedWithin ? Beside(0.02) : Beside(0.5));
         var historyAfter = Pair(loadedWithin ? Beside(0.5) : Beside(0.02));
         var historyStep = withHistory.Derive(historyBefore, historyAfter);
@@ -143,6 +173,29 @@ public sealed class VehicleContactsTests
                 afterHistory.SequenceEqual(expected),
                 $"{label}, after an unrelated history: the begun contacts are [{string.Join(", ", afterHistory)}], expected the loaded poses' [{string.Join(", ", expected)}]");
         }
+    }
+
+    /// <summary>
+    /// The tie rows' premise: with identity orientations, the oriented-box separation of the second chassis at
+    /// x = 2.03125 m is exactly 0.03125 m, bit for bit, and at the next float above it is strictly greater, so
+    /// those rows test the tie itself and a later change to the box arithmetic that loses the exactness fails
+    /// here rather than quietly weakening them.
+    /// </summary>
+    [Fact]
+    public void TheTieRowsPosesSitExactlyAtAndOneUlpPastTheTolerance()
+    {
+        var config = Compiled(maxVehicles: 64, ExactTolerance);
+        var origin = new Vec3(0f, CentreHeight, 0f);
+        var atTie = ChassisBox.Separation(origin, Pose.Identity, BesideAt(ExactlyAtX).Position, Pose.Identity, config.ChassisHalfExtents, config.ChassisOffsetY);
+        var pastTie = ChassisBox.Separation(origin, Pose.Identity, BesideAt(float.BitIncrement(ExactlyAtX)).Position, Pose.Identity, config.ChassisHalfExtents, config.ChassisOffsetY);
+
+        Assert.True(
+            BitConverter.SingleToUInt32Bits(config.ContactTolerance) == BitConverter.SingleToUInt32Bits(ExactTolerance),
+            $"the compiled tolerance is {config.ContactTolerance:R}, expected {ExactTolerance:R}");
+        Assert.True(
+            BitConverter.SingleToUInt32Bits(atTie) == BitConverter.SingleToUInt32Bits(ExactTolerance),
+            $"the separation at x = {ExactlyAtX:R} is {atTie:R} (0x{BitConverter.SingleToUInt32Bits(atTie):x8}), expected exactly {ExactTolerance:R}");
+        Assert.True(pastTie > ExactTolerance, $"the separation one ulp past x = {ExactlyAtX:R} is {pastTie:R}, expected above {ExactTolerance:R}");
     }
 
     /// <summary>
@@ -274,11 +327,12 @@ public sealed class VehicleContactsTests
 
     private static Vec3[] Reversed(Vec3[] slots) => [slots[3], slots[2], slots[1], slots[0]];
 
-    /// <summary>The placeholders with <paramref name="maxVehicles"/>, compiled at 30 Hz.</summary>
-    private static CompiledVehicleConfig Compiled(int maxVehicles)
+    /// <summary>The placeholders with <paramref name="maxVehicles"/> and <paramref name="contactTolerance"/>, compiled at 30 Hz.</summary>
+    private static CompiledVehicleConfig Compiled(int maxVehicles, float contactTolerance = PlaceholderTolerance)
     {
         var vehicles = VehicleConfigRuleTableTests.Placeholders();
         vehicles.MaxVehicles = maxVehicles;
+        vehicles.ContactTolerance = contactTolerance;
         return CompiledVehicleConfig.Create(vehicles, StepRateHz);
     }
 
@@ -304,6 +358,12 @@ public sealed class VehicleContactsTests
     private static Pose Beside(double gap) => new(new Vec3((float)(2.0 + gap), CentreHeight, 0f), Pose.Identity, gap, "upright");
 
     private static Pose[] Gaps(params double[] gaps) => [.. gaps.Select(Beside)];
+
+    /// <summary>
+    /// The second chassis upright and unrotated beside the first along +X with its centre at exactly
+    /// <paramref name="x"/>, with no rounding through double; its separation is x − 2.0 m.
+    /// </summary>
+    private static Pose BesideAt(float x) => new(new Vec3(x, CentreHeight, 0f), Pose.Identity, (double)x - 2.0, "upright");
 
     /// <summary>
     /// The second chassis yawed 90° about Y at x = <paramref name="xs"/>: its length lies along X, so the gap is

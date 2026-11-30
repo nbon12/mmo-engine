@@ -35,7 +35,10 @@ namespace MmoEngine.SimCore.Batch;
 /// collision world (5, at offset 84); the configuration (6); the vehicle configuration at the stream's rate (7);
 /// and a world with one new engine instance from the factory, reset from the initial state (8). The collision
 /// file overloads, the hosts' <c>RunStream</c> and <c>RunWindow</c>, decode the collision file after check 4, in
-/// 015's order.
+/// 015's order. The runner owns that engine instance and disposes it exactly once when the run ends, however
+/// it ends: the records returned, a refusal after the instance was created (its <c>Load</c> or <c>Begin</c>,
+/// the initial state, a window's arguments or start state) or a step fault. A configuration that does not
+/// compile creates no instance.
 /// </para>
 /// <para>
 /// Then each entry runs as one <see cref="SimWorld.Step(ReadOnlySpan{CharacterCommand}, ReadOnlySpan{VehicleCommand})"/>
@@ -124,8 +127,15 @@ public static class StreamRunner
     {
         var recorded = Decode(stream, engines);
         var collision = CollisionFile.Decode(collisionFile);
-        var world = Open(recorded, stream, [collision], engines);
-        return RunWhole(world, recorded, perturbStep);
+        var (world, engine) = Open(recorded, stream, [collision], engines);
+        try
+        {
+            return RunWhole(world, recorded, perturbStep);
+        }
+        finally
+        {
+            engine?.Dispose();
+        }
     }
 
     /// <summary>
@@ -142,8 +152,15 @@ public static class StreamRunner
     {
         ArgumentNullException.ThrowIfNull(collisionWorlds);
         var recorded = Decode(stream, engines);
-        var world = Open(recorded, stream, collisionWorlds, engines);
-        return RunWhole(world, recorded, perturbStep);
+        var (world, engine) = Open(recorded, stream, collisionWorlds, engines);
+        try
+        {
+            return RunWhole(world, recorded, perturbStep);
+        }
+        finally
+        {
+            engine?.Dispose();
+        }
     }
 
     /// <summary>
@@ -175,8 +192,15 @@ public static class StreamRunner
     {
         var recorded = Decode(stream, engines);
         var collision = CollisionFile.Decode(collisionFile);
-        var world = Open(recorded, stream, [collision], engines);
-        return RunFrom(world, recorded, startState, startStep, count, perturbStep);
+        var (world, engine) = Open(recorded, stream, [collision], engines);
+        try
+        {
+            return RunFrom(world, recorded, startState, startStep, count, perturbStep);
+        }
+        finally
+        {
+            engine?.Dispose();
+        }
     }
 
     /// <summary>
@@ -201,8 +225,15 @@ public static class StreamRunner
     {
         ArgumentNullException.ThrowIfNull(collisionWorlds);
         var recorded = Decode(stream, engines);
-        var world = Open(recorded, stream, collisionWorlds, engines);
-        return RunFrom(world, recorded, startState, startStep, count, perturbStep);
+        var (world, engine) = Open(recorded, stream, collisionWorlds, engines);
+        try
+        {
+            return RunFrom(world, recorded, startState, startStep, count, perturbStep);
+        }
+        finally
+        {
+            engine?.Dispose();
+        }
     }
 
     // ------------------------------------------------------------------------------- opening
@@ -300,12 +331,13 @@ public static class StreamRunner
     /// The open checks after the decoded stream's own: for a version 1 stream 015's 3 to 5 (the collision world,
     /// the configuration, the world reset from the initial state); for a version 2 stream 5 to 8 (the collision
     /// world, the configuration, the vehicle configuration at the stream's rate, and a world with a new engine
-    /// instance reset from the initial state). Returns the world, at the initial state.
+    /// instance reset from the initial state). Returns the world, at the initial state, and the engine instance
+    /// it steps (null for a version 1 stream), which the caller owns and disposes once the run ends. The engine
+    /// is created only after the vehicle configuration compiles, and a refusal after it is created (the
+    /// engine's <c>Load</c> or <c>Begin</c>, or the initial state) disposes it before the exception leaves.
     /// </summary>
-    private static SimWorld Open(RecordedStream stream, ReadOnlySpan<byte> bytes, IReadOnlyList<CollisionWorld> collisionWorlds, IVehicleEngineFactory? engines)
+    private static (SimWorld World, IVehicleEngine? Engine) Open(RecordedStream stream, ReadOnlySpan<byte> bytes, IReadOnlyList<CollisionWorld> collisionWorlds, IVehicleEngineFactory? engines)
     {
-        SimWorld world;
-        long initialStateOffset;
         if (stream.Version == RecordedStream.FormatVersionV1)
         {
             // 3: the collision world the stream names, matched by checksum, never by name.
@@ -313,25 +345,36 @@ public static class StreamRunner
 
             // 4: the configuration; a guard failure throws ConfigValidationException.
             var config = CompiledConfig.Create(stream.Config);
-            world = new SimWorld(config, collision);
-            initialStateOffset = RecordedStream.HeaderLength + (long)BinaryPrimitives.ReadUInt32LittleEndian(bytes[ConfigLengthOffset..]);
-        }
-        else
-        {
-            // 5: the collision world; 6: the configuration; 7: the vehicle configuration, whose VR07 and substep
-            // length need the rate; then the engine instance this world steps.
-            var collision = Find(collisionWorlds, stream.CollisionChecksum, CollisionChecksumOffsetV2);
-            var config = CompiledConfig.Create(stream.Config);
-            var vehicleConfig = CompiledVehicleConfig.Create(stream.VehicleConfig!, config.StepRateHz);
-            world = new SimWorld(config, collision, vehicleConfig, engines!.Create());
-            initialStateOffset = RecordedStream.HeaderLengthV2
-                + (long)BinaryPrimitives.ReadUInt32LittleEndian(bytes[ConfigLengthOffsetV2..])
-                + BinaryPrimitives.ReadUInt32LittleEndian(bytes[VehicleConfigLengthOffsetV2..]);
+            var world = new SimWorld(config, collision);
+
+            // 5: the initial state, with the checks that need the configuration and the world.
+            var initialStateOffset = RecordedStream.HeaderLength + (long)BinaryPrimitives.ReadUInt32LittleEndian(bytes[ConfigLengthOffset..]);
+            world.Reset(stream.InitialState.Span, stream.MatchSalt, StateErrorContext.StreamInitialState(initialStateOffset));
+            return (world, null);
         }
 
-        // 5 (version 1) or 8 (version 2): the initial state, with the checks that need the configuration and the world.
-        world.Reset(stream.InitialState.Span, stream.MatchSalt, StateErrorContext.StreamInitialState(initialStateOffset));
-        return world;
+        // 5: the collision world; 6: the configuration; 7: the vehicle configuration, whose VR07 and substep
+        // length need the rate; then the engine instance this world steps.
+        var vehicleCollision = Find(collisionWorlds, stream.CollisionChecksum, CollisionChecksumOffsetV2);
+        var vehicleWorldConfig = CompiledConfig.Create(stream.Config);
+        var vehicleConfig = CompiledVehicleConfig.Create(stream.VehicleConfig!, vehicleWorldConfig.StepRateHz);
+        var engine = engines!.Create();
+        try
+        {
+            var world = new SimWorld(vehicleWorldConfig, vehicleCollision, vehicleConfig, engine);
+
+            // 8: the initial state, with the checks that need the configuration and the world.
+            var initialStateOffset = RecordedStream.HeaderLengthV2
+                + (long)BinaryPrimitives.ReadUInt32LittleEndian(bytes[ConfigLengthOffsetV2..])
+                + BinaryPrimitives.ReadUInt32LittleEndian(bytes[VehicleConfigLengthOffsetV2..]);
+            world.Reset(stream.InitialState.Span, stream.MatchSalt, StateErrorContext.StreamInitialState(initialStateOffset));
+            return (world, engine);
+        }
+        catch
+        {
+            engine.Dispose();
+            throw;
+        }
     }
 
     private static CollisionWorld Find(IReadOnlyList<CollisionWorld> collisionWorlds, ulong checksum, int offset)

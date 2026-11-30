@@ -22,7 +22,7 @@ public interface IVehicleEngineFactory
     IVehicleEngine Create();                       // one engine instance per world
 }
 
-public interface IVehicleEngine
+public interface IVehicleEngine : IDisposable
 {
     EngineIdentity Identity { get; }
 
@@ -36,6 +36,8 @@ public interface IVehicleEngine
     // One substep (FR-009): bodies in ascending vehicle ID, written into the engine, integrated with
     // gravity, contacts resolved, read back. Allocates nothing; takes no lock (FR-025, FR-034).
     EngineResult Step(ReadOnlySpan<VehicleBody> bodiesIn, Span<VehicleBody> bodiesOut, float substepLength);
+
+    // IDisposable.Dispose: by the instance's owner, once its world's last call is made (Ownership, below).
 }
 
 public readonly record struct EngineIdentity(EngineCode Engine, string Release, ulong Fingerprint);
@@ -75,7 +77,18 @@ public enum EngineResultCode : byte { Ok = 0, Faulted = 1, LoadRefused = 2 }
 - **The core's use** (data-model.md, World step order V2–V3): per substep, after the wheel model updates
   the velocities, one `Step` call for all vehicles. K = 1 is one call per world step.
 - **Ownership.** An engine instance belongs to one world; its world is its only caller (Principle II).
-  The adapter keeps every buffer it needs from `Load` and `Begin`.
+  The adapter keeps every buffer it needs from `Load` and `Begin`. The caller of
+  `IVehicleEngineFactory.Create` owns the instance and disposes it once, after its world's last call, on
+  every path: the run finished, a step faulted, or `Load`, `Begin`, the initial state or a later argument
+  refused. `Dispose` releases what `Load` and `Begin` kept; it may be called more than once, it is never
+  called from `Step`, and no other member is called after it. `SimWorld` does not own its engine, so 015's
+  world API is unchanged. Bepu's adapter disposes its `Simulation` and clears its world-owned `BufferPool`,
+  whose native memory no finalizer frees; the fixture releases nothing (it holds managed memory only), and
+  neither do the native adapters, whose shim keeps no handle and whose next `veh_load` replaces the
+  loaded world ([Native ABI](#native-abi)). `StreamRunner` creates the instance only after the vehicle
+  configuration compiles and disposes it when the run or window ends, however it ends
+  (`StreamRunnerEngineOwnershipTests`); the checks, `BatchStepper` and the selection runner dispose each
+  instance they create the same way.
 
 ## Adapters
 
@@ -347,7 +360,7 @@ adapters, with exactly these values).
 | Project | `MmoDeterminismExemption` | Members admitted |
 | --- | --- | --- |
 | `MmoEngine.SimCore.Vehicles.Fixture` | none | |
-| `MmoEngine.SimCore.Vehicles.Bepu` | `MMO1001:system-numerics` | `System.Numerics.Vector3`, `Quaternion` and `Vector<T>`, wherever Bepu's API and callbacks use them, the lanes of BepuUtilities' wide types (`Vector3Wide`, `QuaternionWide`, `BodyVelocityWide`) included; the wide types are not MMO1001 types themselves, and no other System.Numerics type or System.Runtime.Intrinsics member is admitted |
+| `MmoEngine.SimCore.Vehicles.Bepu` | `MMO1001:system-numerics` | `System.Numerics.Vector3`, `Quaternion` and `Vector<T>` as types, wherever Bepu's API and callbacks use them, the lanes of BepuUtilities' wide types (`Vector3Wide`, `QuaternionWide`, `BodyVelocityWide`) included, and only the members of those types in the [member allowlist](#numerics-member-allowlist) below; the wide types are not MMO1001 types themselves, and no other System.Numerics type or System.Runtime.Intrinsics member is admitted |
 | `MmoEngine.SimCore.Vehicles.Jolt`, `.Rapier` | `MMO1008:interop` | `extern` and `[LibraryImport]` declarations, `NativeLibrary`, `Marshal`, and in the browser build `[JSImport]` declarations with the generator's `JSFunctionBinding` and `JSMarshalerArgument` code and, only in the JSImport generator's own output (the tree whose path ends `Microsoft.Interop.JavaScript.JSImportGenerator/JSImports.g.cs`), its `Unsafe.SkipInit` calls (FR-004: "the interop code their generator emits"); `Unsafe` stays at Error in every other tree; no platform query (`OperatingSystem` stays at Error, and the hosts pass the binding in, [Native ABI](#native-abi)) |
 
 MMO1006 (locks) is never exempt. A `[JSImport]` declaration is MMO1008 without the exemption, beside
@@ -359,3 +372,34 @@ memory from its committed sources) and the adapter's package references (Bepu's 
 project's options (`AllowUnsafeBlocks` for Jolt and Rapier), and with the interop source generators run,
 so their output is analyzed too. The wasm hosts stay outside the
 analyzer, as 015's host does.
+
+### Numerics member allowlist
+
+`MMO1001:system-numerics` admits a member of `Vector3`, `Quaternion` or `Vector<T>` only when it is listed
+here, by name with every overload (`Tables.SystemNumericsAdmittedMembers`). The list mirrors the
+[Vector128 allowlist](../../015-shared-simulation-core/contracts/analyzer-rules.md#vector128-allowlist-mmo1001):
+data carriers and lane-wise exact arithmetic.
+
+| Type | Admitted members |
+| --- | --- |
+| `Vector3` | constructors, `Create`, `X`, `Y`, `Z`, `Zero`, `One`, `UnitX`, `UnitY`, `UnitZ`, the indexer (`Item`), the operators `+`, `-`, `*`, `/`, unary `-`, unary `+`, `==`, `!=`, and `Add`, `Subtract`, `Multiply`, `Divide`, `Negate`, `Abs`, `SquareRoot` |
+| `Quaternion` | constructors, `Create`, `X`, `Y`, `Z`, `W`, `Zero`, `Identity`, the indexer (`Item`), the operators `+`, `-`, unary `-`, `==`, `!=`, and `Add`, `Subtract`, `Negate`, `Conjugate` |
+| `Vector<T>` | constructors, `Zero`, `One`, `AllBitsSet`, `Count` (Bepu's vector pin fixes it at 4, research R8), the indexer (`Item`), and the operators `+`, `-`, `*`, `/`, unary `-`, unary `+`, `&`, `\|`, `^`, `~`, `==`, `!=` |
+
+Every other member of these types reports MMO1001 under the exemption, as without it (and the fused
+members, `FusedMultiplyAdd` and `MultiplyAddEstimate`, MMO1003). That includes the members whose .NET 10
+bodies reach `MultiplyAddEstimate`, which is fused on x64 with FMA and unfused in WebAssembly
+(`Quaternion`'s quaternion `*` and `Multiply`, `Concatenate`, `Divide`, `/` and `Lerp`; `Vector3.Transform`,
+`TransformNormal`, `Reflect` and `Lerp`), the ones that reach platform trigonometry or polynomials
+(`Slerp`, `CreateFromAxisAngle`, `CreateFromYawPitchRoll`, `Vector3.Sin`, `Cos`, `SinCos`, `Exp`, `Log`,
+`Log2`, `Hypot`), the horizontal ones (`Dot`, `Cross`, `Length`, `LengthSquared`, `Normalize`,
+`Distance`, `DistanceSquared`, `Inverse`), the float `Min`, `Max` and `Clamp`, the instance `Equals`,
+`GetHashCode` and `ToString`, and every member a later runtime adds. `Quaternion`'s `*` and `Multiply` are
+not admitted even by a scalar, because their quaternion overloads are not lane-wise. A member of an
+admitted type whose signature names another vector type (`new Vector3(Vector2, float)`) still reports for
+that type. A conversion is checked by its target type, so `Vector<T>`'s explicit reinterpreting
+conversions are admitted with the type. `NumericsAllowlistTests`
+(`tests/MmoEngine.SimCore.Analyzers.Tests/`) pins the list against this table, shows each entry admitted
+and the other members reported, and scans every listed member's IL in the running runtime: a listed
+member that reaches a fused, estimated, transcendental, horizontal or float minimum or maximum operation
+fails it, so a runtime upgrade cannot reopen the gap.

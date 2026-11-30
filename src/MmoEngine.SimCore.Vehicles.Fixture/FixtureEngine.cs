@@ -78,6 +78,14 @@ public sealed class FixtureEngine : IVehicleEngine
     /// <summary>The fixture's identity: <see cref="EngineCode.Fixture"/>, its pin file's release and fingerprint.</summary>
     public EngineIdentity Identity { get; }
 
+    /// <summary>
+    /// Releases nothing: every buffer the fixture keeps is managed memory, which the collector frees with the
+    /// instance. It exists because the interface's owner disposes every engine it creates.
+    /// </summary>
+    public void Dispose()
+    {
+    }
+
     /// <summary>The fault this instance runs with.</summary>
     public FaultCode Fault { get; }
 

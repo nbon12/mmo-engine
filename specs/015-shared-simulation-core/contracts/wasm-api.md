@@ -635,8 +635,10 @@ also runs:
 - **the perturbation check**: `RunStream(stream, collision, perturbation.step)` for the manifest's
   perturbation entry must match the server's records before that step and differ at it (SC-002);
 - **the refusal checks**: each manifest refusal must throw an `Error` whose message contains the
-  entry's expected text, for example `unsupported version 2; this reader supports version 1`
-  (US2 scenario 5, US6 scenario 5);
+  entry's expected text, for example `unsupported version 3; this reader supports versions 1 and 2`
+  (US2 scenario 5, US6 scenario 5; 016 prevails: it made stream version 2 decode, so the unknown version
+  is one past the newest supported,
+  [vehicle-formats.md](../../016-vehicle-physics-selection/contracts/vehicle-formats.md#decoding));
 - **the tables check**: `EvaluateTables(tables/inputs.bin, tables/config.bin)` from the manifest's
   `tables` entry, written to `AGREEMENT_WORK/<build>/tables.bin`, must match `server/tables.bin` under
   the [comparison rule](#cross-build-tables); a failure names the first mismatching row (US3

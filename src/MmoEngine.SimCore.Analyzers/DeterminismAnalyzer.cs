@@ -530,8 +530,10 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
 
     /// <summary>
     /// The banned vector or intrinsic type behind a member: its containing type when that is a
-    /// System.Numerics vector type <paramref name="exemption"/> does not admit, or an intrinsics type and
-    /// the member is not on the Vector128 allowlist; otherwise the first banned type in its signature.
+    /// System.Numerics vector type and <paramref name="exemption"/> does not admit the member (an admitted
+    /// type's members are admitted only when listed, <see cref="Tables.SystemNumericsAdmittedMembers"/>), or
+    /// an intrinsics type and the member is not on the Vector128 allowlist; otherwise the first banned type
+    /// in its signature.
     /// </summary>
     private static ITypeSymbol? BannedVectorMember(ISymbol member, Exemption exemption)
     {
@@ -541,7 +543,7 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
         }
 
         var name = Tables.FullName(containing);
-        if (exemption.IsBannedNumericsVectorType(name)
+        if (exemption.IsBannedNumericsVectorMember(name, member)
             || (name.StartsWith(Tables.IntrinsicsPrefix, StringComparison.Ordinal) && !Tables.Vector128Allowlist.Contains(Tables.MemberKey(member))))
         {
             return containing;
@@ -1348,6 +1350,18 @@ public sealed class DeterminismAnalyzer : DiagnosticAnalyzer
         /// <summary>True for a <see cref="Tables.NumericsVectorTypes"/> entry, by metadata name, that this exemption does not admit.</summary>
         public bool IsBannedNumericsVectorType(string name) =>
             Tables.NumericsVectorTypes.Contains(name) && !(_admitsSystemNumerics && Tables.SystemNumericsAdmittedTypes.Contains(name));
+
+        /// <summary>
+        /// True for a member of a <see cref="Tables.NumericsVectorTypes"/> entry (<paramref name="typeName"/>,
+        /// by metadata name) that this exemption does not admit: the exemption admits a member only when its
+        /// type is admitted and the member is on <see cref="Tables.SystemNumericsAdmittedMembers"/>, so every
+        /// other member, a later runtime's new one included, reports as it does without the exemption.
+        /// </summary>
+        public bool IsBannedNumericsVectorMember(string typeName, ISymbol member) =>
+            Tables.NumericsVectorTypes.Contains(typeName)
+            && !(_admitsSystemNumerics
+                && Tables.SystemNumericsAdmittedTypes.Contains(typeName)
+                && Tables.SystemNumericsAdmittedMembers.Contains(Tables.MemberKey(member)));
 
         /// <summary>True for a <see cref="Tables.PlatformPathAttributes"/> entry, by metadata name, that this exemption does not admit.</summary>
         public bool IsBannedPlatformPathAttribute(string name) =>

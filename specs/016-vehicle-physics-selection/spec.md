@@ -588,7 +588,9 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   The analyzer MUST also be attached to each adapter assembly and to the fixture engine (FR-035),
   with every rule at Error, except for one declared exemption per adapter:
   - Bepu's adapter: MMO1001, for the `System.Numerics` vector types that Bepu's API and callbacks
-    use.
+    use, as types, and for their data-carrier members and lane-wise exact arithmetic only. Every other
+    member of those types, such as the quaternion product, the transforms, the interpolations and the
+    trigonometric and horizontal members, stays at Error.
   - Jolt's and Rapier's adapters: the native-interop members of MMO1008 (`extern` and
     `[LibraryImport]` declarations, `NativeLibrary` and `Marshal`), plus, in the browser build,
     `[JSImport]` declarations and the interop code their generator emits. Every other member of

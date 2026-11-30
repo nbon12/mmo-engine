@@ -462,7 +462,10 @@ internal static class Tables
     /// </summary>
     public const string ExemptionOption = "build_property.MmoDeterminismExemption";
 
-    /// <summary>Bepu's adapter's exemption: MMO1001 for <see cref="SystemNumericsAdmittedTypes"/> only.</summary>
+    /// <summary>
+    /// Bepu's adapter's exemption: MMO1001 for <see cref="SystemNumericsAdmittedTypes"/> as types, and for
+    /// their <see cref="SystemNumericsAdmittedMembers"/> only.
+    /// </summary>
     public const string SystemNumericsExemption = "MMO1001:system-numerics";
 
     /// <summary>
@@ -475,8 +478,10 @@ internal static class Tables
 
     /// <summary>
     /// The System.Numerics vector types Bepu's API and callbacks use, which <see cref="SystemNumericsExemption"/>
-    /// admits wherever they appear, so the <c>Vector&lt;T&gt;</c> lanes of BepuUtilities' wide types
-    /// (<c>Vector3Wide</c>, <c>QuaternionWide</c>, <c>BodyVelocityWide</c>) are admitted too. The wide types
+    /// admits as types wherever they appear (a signature, a local, a field, a type argument, a
+    /// <c>default</c> or a <c>typeof</c>), so the <c>Vector&lt;T&gt;</c> lanes of BepuUtilities' wide types
+    /// (<c>Vector3Wide</c>, <c>QuaternionWide</c>, <c>BodyVelocityWide</c>) are admitted too. Their own
+    /// members are admitted only when listed in <see cref="SystemNumericsAdmittedMembers"/>. The wide types
     /// are not MMO1001 types themselves, and every other <see cref="NumericsVectorTypes"/> entry and every
     /// System.Runtime.Intrinsics member stays MMO1001.
     /// </summary>
@@ -484,6 +489,94 @@ internal static class Tables
         "System.Numerics.Vector3",
         "System.Numerics.Quaternion",
         "System.Numerics.Vector`1");
+
+    /// <summary>
+    /// The members of <see cref="SystemNumericsAdmittedTypes"/> that <see cref="SystemNumericsExemption"/>
+    /// admits, by <see cref="MemberKey"/>, every overload included: the data-carrier members (constructors,
+    /// <c>Create</c>, the component fields, the constant properties and the indexer) and the lane-wise exact
+    /// arithmetic, mirroring the Vector128 allowlist (specs/016-vehicle-physics-selection/contracts/engine-adapter.md#analyzer).
+    /// Every other member of these types stays MMO1001 under the exemption, as without it. That includes
+    /// the horizontal ones (<c>Dot</c>, <c>Length</c>, <c>Normalize</c>, <c>Distance</c>, <c>Cross</c>), the
+    /// float <c>Min</c>, <c>Max</c> and <c>Clamp</c>, the ones whose .NET 10 bodies reach
+    /// <c>MultiplyAddEstimate</c> (<c>Quaternion</c>'s quaternion product, <c>Concatenate</c>, <c>Divide</c>
+    /// and <c>Lerp</c>; <c>Vector3.Transform</c>, <c>TransformNormal</c>, <c>Reflect</c> and <c>Lerp</c>), the
+    /// ones that reach platform trigonometry or polynomials (<c>Slerp</c>, <c>CreateFromAxisAngle</c>,
+    /// <c>CreateFromYawPitchRoll</c>, <c>Vector3.Sin</c>, <c>Cos</c>, <c>SinCos</c>, <c>Exp</c>, <c>Log</c>,
+    /// <c>Log2</c>, <c>Hypot</c>), and the instance <c>Equals</c>, <c>GetHashCode</c> and <c>ToString</c>.
+    /// <c>Quaternion</c>'s <c>*</c> and <c>Multiply</c> are not listed at all, because their quaternion
+    /// overloads reach <c>MultiplyAddEstimate</c>. <c>Vector&lt;T&gt;.Count</c> is listed because Bepu's
+    /// vector pin fixes it at 4 in every build (research R8). <c>NumericsAllowlistTests</c> scans each listed
+    /// member's body in the running runtime and fails if it reaches a fused, estimated, transcendental,
+    /// horizontal or float <c>Min</c>/<c>Max</c> operation.
+    /// </summary>
+    public static readonly ImmutableHashSet<string> SystemNumericsAdmittedMembers = Members(
+            ["System.Numerics.Vector3"],
+            ".ctor",
+            "Create",
+            "X",
+            "Y",
+            "Z",
+            "Zero",
+            "One",
+            "UnitX",
+            "UnitY",
+            "UnitZ",
+            "Item",
+            "op_Addition",
+            "op_Subtraction",
+            "op_Multiply",
+            "op_Division",
+            "op_UnaryNegation",
+            "op_UnaryPlus",
+            "op_Equality",
+            "op_Inequality",
+            "Add",
+            "Subtract",
+            "Multiply",
+            "Divide",
+            "Negate",
+            "Abs",
+            "SquareRoot")
+        .Union(Members(
+            ["System.Numerics.Quaternion"],
+            ".ctor",
+            "Create",
+            "X",
+            "Y",
+            "Z",
+            "W",
+            "Zero",
+            "Identity",
+            "Item",
+            "op_Addition",
+            "op_Subtraction",
+            "op_UnaryNegation",
+            "op_Equality",
+            "op_Inequality",
+            "Add",
+            "Subtract",
+            "Negate",
+            "Conjugate"))
+        .Union(Members(
+            ["System.Numerics.Vector`1"],
+            ".ctor",
+            "Zero",
+            "One",
+            "AllBitsSet",
+            "Count",
+            "Item",
+            "op_Addition",
+            "op_Subtraction",
+            "op_Multiply",
+            "op_Division",
+            "op_UnaryNegation",
+            "op_UnaryPlus",
+            "op_BitwiseAnd",
+            "op_BitwiseOr",
+            "op_ExclusiveOr",
+            "op_OnesComplement",
+            "op_Equality",
+            "op_Inequality"));
 
     /// <summary>The native-code routes of <see cref="PlatformPathTypes"/> every member of which <see cref="InteropExemption"/> admits.</summary>
     public static readonly ImmutableHashSet<string> InteropAdmittedTypes = Set(

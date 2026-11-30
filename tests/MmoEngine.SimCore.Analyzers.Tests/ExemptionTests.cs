@@ -14,8 +14,9 @@ namespace MmoEngine.SimCore.Analyzers.Tests;
 /// makes it visible in the build, and admits exactly the members its value names:
 /// <list type="bullet">
 /// <item><c>MMO1001:system-numerics</c> (Bepu's adapter): <c>System.Numerics.Vector3</c>, <c>Quaternion</c> and
-/// <c>Vector&lt;T&gt;</c>, wherever they appear, the lanes of BepuUtilities' wide types included; no other
-/// System.Numerics type and no System.Runtime.Intrinsics member.</item>
+/// <c>Vector&lt;T&gt;</c> as types, wherever they appear, the lanes of BepuUtilities' wide types included, and only
+/// their listed members (the data carriers and the lane-wise arithmetic, <see cref="NumericsAllowlistTests"/>); no
+/// other System.Numerics type and no System.Runtime.Intrinsics member.</item>
 /// <item><c>MMO1008:interop</c> (Rapier's and Jolt's adapters): 015's native-code members of MMO1008 (every
 /// <c>extern</c> declaration, <c>[LibraryImport]</c> declarations, <c>NativeLibrary</c> and <c>Marshal</c>), <c>[JSImport]</c>
 /// declarations, and <c>Unsafe.SkipInit</c> only in the JSImport generator's own <c>JSImports.g.cs</c>. Every other
@@ -176,8 +177,11 @@ public sealed class ExemptionTests
     private static readonly Sample[] Samples =
     [
         // MMO1001:system-numerics admits Vector3, Quaternion and Vector<T> wherever they appear, the lanes of a
-        // BepuUtilities-style wide struct included (the struct itself is not an MMO1001 type).
-        new("public static float M(float x) => Vector3.Dot(new Vector3(x), Vector3.UnitX);", [Mmo1001], [], [Mmo1001]),
+        // BepuUtilities-style wide struct included (the struct itself is not an MMO1001 type), and their listed
+        // members only (NumericsAllowlistTests): a constructor, a constant, a lane-wise operator and a field are
+        // admitted, Dot, a horizontal member, still reports.
+        new("public static float M(float x) => (new Vector3(x) + Vector3.UnitX).X;", [Mmo1001], [], [Mmo1001]),
+        new("public static float M(float x) => Vector3.Dot(new Vector3(x), Vector3.UnitX);", [Mmo1001], [Mmo1001], [Mmo1001]),
         new("public static object M() => new List<Quaternion>();", [Mmo1001], [], [Mmo1001]),
         new("public static int M() => Vector<float>.Count;", [Mmo1001], [], [Mmo1001]),
         new("public static float M(in BepuStyle.Vector3Wide w) => w.X[0];", [Mmo1001], [], [Mmo1001]),
@@ -284,7 +288,7 @@ public sealed class ExemptionTests
         new("public static void M() => Thread.Sleep(1);", [Mmo1006]),
         new("public static void M(Task t) => t.Wait();", [Mmo1006]),
         new("[System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.Synchronized)] public static void M() { }", [Mmo1006]),
-        new("public static float M(float x) => Vector3.Dot(new Vector3(x), Vector3.UnitX);", [Mmo1001]),
+        new("public static float M(float x) => (new Vector3(x) + Vector3.UnitX).X;", [Mmo1001]),
         new("public static int M() => System.Runtime.InteropServices.Marshal.SizeOf<int>();", [Mmo1008]),
         new("public static bool M(string s) => System.Runtime.InteropServices.NativeLibrary.TryLoad(s, out _);", [Mmo1008]),
     ];

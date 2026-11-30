@@ -32,8 +32,9 @@ public readonly record struct WheelModelResult(int Rays, int TirePasses);
 /// <see cref="VehicleCommands.SteerToward"/>; the rear wheels' is 0.</description></item>
 /// <item><description>Each wheel's ray, from its attach point <c>position + R·attach</c> along the chassis down
 /// axis, <c>WheelRayLength</c> (rest + radius) long. A hit at fraction T is at distance d = T · length; the
-/// suspension length is <c>Clamp(d − radius, rest − travel, rest)</c>, the compression <c>rest − length</c> and the
-/// contact 1. A miss gives compression 0 and contact 0 and leaves the spin as it was. The hit triangle's unit
+/// suspension length is <c>Clamp(d − radius, rest − travel, rest)</c>, the compression <c>Min(rest − length, travel)</c>
+/// (the cap only catches <c>rest − (rest − travel)</c> rounding one float step above travel when bottomed out, so the
+/// compression stays in [0, travel] and the committed state reloads) and the contact 1. A miss gives compression 0 and contact 0 and leaves the spin as it was. The hit triangle's unit
 /// normal, turned to face against the ray, is the contact normal n, and the hit point is the contact point.</description></item>
 /// <item><description>The suspension: <c>F = Max(0, (k · s) + ((c · (s − s_prev)) / dt))</c> with s the
 /// compression and s_prev the wheel's stored compression (the change read as ṡ), applied as the impulse
@@ -160,8 +161,10 @@ public sealed class WheelModel
                 continue;
             }
 
+            // rest − (rest − travel) can round one float step above travel, so the result is capped at travel;
+            // every value already in [0, travel] keeps its bits.
             var distance = hit.T * rayLength;
-            var compression = rest - SimMath.Clamp(distance - radius, shortest, rest);
+            var compression = SimMath.Min(rest - SimMath.Clamp(distance - radius, shortest, rest), config.SuspensionTravel);
             wheel.Compression = compression;
             wheel.Contact = WheelState.InContact;
             wheels[w] = wheel;

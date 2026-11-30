@@ -129,6 +129,28 @@ public sealed class WheelModelTests
 
     public static TheoryData<string, int> ContactCases => TestRates.WithRateLast<string>([.. ContactRows.Select(r => r.Pose.Name)]);
 
+    /// <summary>
+    /// Rows <c>(rest length, travel, whether rest − (rest − travel) rounds above the travel in float, hz)</c>: the two
+    /// pairs the review measured overshooting, the placeholders and a pair that rounds below, at every rate.
+    /// </summary>
+    public static TheoryData<float, float, bool, int> BottomedOutCases
+    {
+        get
+        {
+            (float RestLength, float SuspensionTravel, bool RoundsAbove)[] pairs = [(0.1f, 0.02f, true), (0.35f, 0.12f, true), (0.35f, 0.25f, false), (0.3f, 0.1f, false)];
+            var data = new TheoryData<float, float, bool, int>();
+            foreach (var (rest, travel, roundsAbove) in pairs)
+            {
+                foreach (var hz in TestRates.Hz)
+                {
+                    data.Add(rest, travel, roundsAbove, hz);
+                }
+            }
+
+            return data;
+        }
+    }
+
     public static TheoryData<string, int> SpinCases => TestRates.WithRateLast(
         "rolling-forward",
         "rolling-backward",
@@ -221,6 +243,53 @@ public sealed class WheelModelTests
             Assert.True(
                 wheels[w].Compression >= 0f && wheels[w].Compression <= Travel,
                 $"{wheelLabel}: compression {wheels[w].Compression:R} m is outside [0, {Travel}]");
+        }
+    }
+
+    /// <summary>
+    /// data-model.md, WheelState (<c>Compression</c> "in [0, <c>suspensionTravel</c>]", capped at the travel): Given a
+    /// configuration with the row's rest length and travel (each valid, travel ≤ rest) and an upright vehicle on
+    /// flat ground whose attach points stand radius + (rest − travel) / 2 above it, so every wheel is bottomed out
+    /// (its length clamped to rest − travel), When one substep runs, Then every wheel is in contact with a
+    /// compression of at most the travel: where float rounding makes rest − (rest − travel) one step above the
+    /// travel (0.1/0.02 and 0.35/0.12 m), the compression is the travel, bit for bit; elsewhere (the placeholders'
+    /// 0.35/0.25 m, and 0.3/0.1 m, which rounds one step below), it is rest − (rest − travel), bit for bit, which
+    /// the cap leaves unchanged.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(BottomedOutCases))]
+    public void ABottomedOutWheelsCompressionIsAtMostTheTravel(float rest, float travel, bool roundsAboveTravel, int hz)
+    {
+        var shortest = rest - travel;
+        var uncapped = rest - shortest;
+        Assert.True(
+            (uncapped > travel) == roundsAboveTravel,
+            $"rest {rest:R} and travel {travel:R}: rest - (rest - travel) is {uncapped:R}, so the row's roundsAboveTravel must be {uncapped > travel}");
+
+        var vehicles = VehicleConfigRuleTableTests.Placeholders();
+        vehicles.SuspensionRestLength = rest;
+        vehicles.SuspensionTravel = travel;
+        var config = CompiledVehicleConfig.Create(vehicles, hz);
+        var world = World("flat");
+        var clearance = WheelRadius + ((double)shortest / 2.0);
+        var position = Rounded(new D3(0.0, world.GroundHeight(0f, 0f) + clearance - AttachY, 0.0));
+        var vehicle = Vehicle(position, Rot.Identity, default, default, SpawnWheels(config));
+        var model = new WheelModel(config, world.World);
+
+        model.Substep(ref vehicle, NoButtons);
+
+        var expected = roundsAboveTravel ? travel : uncapped;
+        var wheels = WheelsOf(vehicle);
+        for (var w = 0; w < WheelCount; w++)
+        {
+            var label = $"rest {rest:R}, travel {travel:R} at {hz} Hz, wheel {w}";
+            Assert.True(wheels[w].Contact == 1, $"{label}: the bottomed-out wheel is out of contact");
+            Assert.True(
+                wheels[w].Compression <= travel,
+                $"{label}: compression {wheels[w].Compression:R} (0x{Bits(wheels[w].Compression):x8}) is above the travel {travel:R} (0x{Bits(travel):x8})");
+            Assert.True(
+                Bits(wheels[w].Compression) == Bits(expected),
+                $"{label}: compression {wheels[w].Compression:R} (0x{Bits(wheels[w].Compression):x8}), expected {expected:R} (0x{Bits(expected):x8})");
         }
     }
 

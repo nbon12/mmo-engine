@@ -10,6 +10,9 @@ public interface IVehicleEngineFactory
     /// <summary>The identity of every engine this factory creates.</summary>
     EngineIdentity Identity { get; }
 
-    /// <summary>A new engine instance for one world, which is its only caller (Principle II).</summary>
+    /// <summary>
+    /// A new engine instance for one world, which is its only caller (Principle II). The caller owns it and
+    /// disposes it once after the world's last call, on every path (<see cref="IVehicleEngine"/>).
+    /// </summary>
     IVehicleEngine Create();
 }

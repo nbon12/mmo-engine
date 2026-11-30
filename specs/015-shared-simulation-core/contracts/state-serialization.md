@@ -442,9 +442,12 @@ DIVERGED stream jump-land, build server, first divergent step 12, against the ex
 (US2 scenario 5). The report names both values and lists no steps:
 
 ```text
-NOT COMPARABLE stream jump-land: unsupported version 2; this reader supports version 1
+NOT COMPARABLE stream jump-land: unsupported version 3; this reader supports versions 1 and 2
 NOT COMPARABLE stream jump-land: rules revision 1 in the stream; this core implements rules revision 2
 ```
+
+016 prevails: it made stream version 2 decode, so the unknown version is one past the newest supported
+([vehicle-formats.md](../../016-vehicle-physics-selection/contracts/vehicle-formats.md#decoding)).
 
 ## API
 

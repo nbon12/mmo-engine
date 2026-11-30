@@ -98,7 +98,7 @@ One vehicle, inside canonical state version 2 (FR-012).
 | --- | --- | --- | --- |
 | `SteeringAngle` | `f32` | real | radians, within ±`MaxSteerAngle`; 0 on the rear wheels |
 | `Spin` | `f32` | output | rad/s: forward contact speed / radius in contact, held while airborne; never read by a force |
-| `Compression` | `f32` | real | `rest − length` in [0, `suspensionTravel`], where length = (ray hit distance − radius) clamped to [rest − travel, rest], and 0 when the ray misses; the next substep's damping reads its change as ṡ |
+| `Compression` | `f32` | real | `rest − length` capped at `suspensionTravel`, so in [0, `suspensionTravel`], where length = (ray hit distance − radius) clamped to [rest − travel, rest], and 0 when the ray misses (the cap catches a bottomed-out wheel's rest − (rest − travel), which float rounding can put one step above the travel, and leaves every other value's bits unchanged); the next substep's damping reads its change as ṡ |
 | `Contact` | `u8` | output | 1 when the wheel's ray hit, else 0 |
 
 A vehicle that rolls onto its roof or side stays valid and keeps stepping (spec Edge Cases).
