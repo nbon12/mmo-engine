@@ -11,7 +11,9 @@ namespace MmoEngine.SimCore.Tests.Architecture;
 /// no test reaches the writer. The only other code that encodes and writes stream files is
 /// <c>simcore agreement prepare</c>'s work directory writer, which writes under <c>--work</c> only. The
 /// check reads the sources as text: every <c>*.cs</c> under <c>src/</c> and <c>tests/</c>, outside
-/// <c>bin</c> and <c>obj</c>, through <see cref="RepoPaths"/>, read-only.
+/// <c>bin</c> and <c>obj</c>, through <see cref="RepoPaths"/>, read-only. 016 adds the vehicle streams'
+/// folder, <c>simcore/vehicles/streams/</c>, which <c>streams record --engine</c> writes through the same three
+/// calls (specs/016-vehicle-physics-selection/contracts/vehicles-cli.md, "Regenerations with <c>--engine</c>").
 /// </summary>
 public sealed class StreamWriterTests
 {
@@ -38,6 +40,13 @@ public sealed class StreamWriterTests
 
     private static readonly string[] WriterCalls =
         [WriterPrefix + "WriteCommitted(", WriterPrefix + "RemoveCommitted(", WriterPrefix + "AppendRegenerations("];
+
+    /// <summary>
+    /// The texts that name the vehicle streams' folder in code: the path literal, whole or as its parts (016,
+    /// specs/016-vehicle-physics-selection/contracts/vehicles-cli.md). A doc comment's <c>&lt;c&gt;</c> path has no
+    /// leading quote, so it does not count.
+    /// </summary>
+    private static readonly string[] VehicleStreamsFolderNames = ["\"simcore/vehicles/streams", "\"vehicles\", \"streams\""];
 
     /// <summary>The texts of the calls that create, replace, copy or append to a file.</summary>
     private static readonly string[] FileWrites =
@@ -154,6 +163,41 @@ public sealed class StreamWriterTests
         Assert.False(
             workDirectory.Contains(WriterPrefix, StringComparison.Ordinal),
             $"{WorkDirectoryFile} must not use the committed streams writer `{WriterPrefix}`");
+    }
+
+    /// <summary>
+    /// FR-017, specs/016-vehicle-physics-selection/contracts/vehicles-cli.md ("Regenerations with <c>--engine</c>":
+    /// the <c>--engine</c> path writes, removes and logs through the same single calls as 015's): Given every
+    /// <c>src/**/*.cs</c> outside <c>bin</c> and <c>obj</c>, Then the vehicle streams' folder is named in code
+    /// (<c>"simcore/vehicles/streams</c>, or the parts <c>"vehicles", "streams"</c>) only in
+    /// <c>src/MmoEngine.SimCore.Cli/Commands/StreamsCommand.cs</c>, every other command reaching an engine's folder
+    /// through its constant; and that file writes no file itself: of the file-writing texts
+    /// (<c>AtomicFile.</c>, <c>File.WriteAll</c>, a creating <c>FileMode</c>, …) it holds only
+    /// <c>StreamFiles.WriteCommitted(</c>, exactly once. With <see cref="OnlyTheRecordCommandWritesStreamFiles"/>'s
+    /// exactly-once rule for each writer call, unchanged, <c>StreamFiles</c> stays the only writer of
+    /// <c>simcore/vehicles/streams/</c>.
+    /// </summary>
+    [Fact]
+    public void TheVehicleStreamsFolderIsWrittenOnlyThroughStreamFiles()
+    {
+        var sources = ReadSources("src");
+        Assert.True(sources.TryGetValue(StreamsCommandFile, out var streamsCommand), $"{StreamsCommandFile} does not exist");
+
+        var namers = sources
+            .Where(source => VehicleStreamsFolderNames.Any(name => source.Value.Contains(name, StringComparison.Ordinal)))
+            .Select(source => source.Key)
+            .ToArray();
+        Assert.True(
+            namers is [StreamsCommandFile],
+            $"only {StreamsCommandFile} may name the vehicle streams' folder in src/ code; it is named in: [{string.Join(", ", namers)}]");
+
+        var writes = FileWrites
+            .Where(write => write != WriterPrefix + "WriteCommitted(" && streamsCommand!.Contains(write, StringComparison.Ordinal))
+            .ToArray();
+        Assert.True(
+            writes.Length == 0,
+            $"{StreamsCommandFile} must write files only through `{WriterPrefix}`; it also holds: {string.Join(", ", writes)}");
+        Assert.Equal(1, Occurrences(streamsCommand!, WriterPrefix + "WriteCommitted("));
     }
 
     /// <summary>How many times <paramref name="text"/> holds <paramref name="value"/>, counting non-overlapping occurrences.</summary>

@@ -211,9 +211,9 @@ compression (`SpawnCompression`), upright, unless the row says otherwise.
 | Stream | Rate | Vehicles and commands | Backs |
 | --- | --- | --- | --- |
 | `flat-accel-20hz`, `flat-accel-30hz`, `flat-accel-60hz` | 20, 30, 60 Hz | one vehicle at rest in the lane; `Forward` for 10 s | US1.1, US1.9 |
-| `brake-to-stop` | 30 Hz | one vehicle; `Forward` until it is within 1% of top speed (recorded), then `Back` until at rest plus 1 s | US1.2 |
+| `brake-to-stop` | 30 Hz | one vehicle; `Forward` until it is within 1% of top speed (recorded), then `Back` until at rest, then 1 s with no button | US1.2 |
 | `turning-circle` | 30 Hz | one vehicle at 5 m/s on the pad; `Right` held 15 s; `Forward` on exactly the steps that start below 5 m/s (the recording governor, US1.3) | US1.3 |
-| `rolling-terrain` | 30 Hz | one vehicle; `Forward` 30 s across the rolling zone along +X, then a diagonal pass | US1.4 |
+| `rolling-terrain` | 30 Hz | one vehicle; `Forward` 30 s, steered across the rolling zone along +X, then round a circle whose first quarter crosses it diagonally | US1.4 |
 | `ramp-jump` | 30 Hz | one vehicle starting 60 m before the lip; `Forward` until 15 m/s (recorded), then held; 8 s | US1.5 |
 | `collide-head-on` | 30 Hz | two vehicles 40 m apart in the arena, facing, coasting at 8 m/s each | US1.6 |
 | `collide-side` | 30 Hz | one at rest broadside; one coasting at 8 m/s into its side | US1.6 |
@@ -222,6 +222,26 @@ compression (`SpawnCompression`), upright, unless the row says otherwise.
 | `thin-wall` | 30 Hz | one vehicle at top speed 30 m before the wall; `Forward` held | US1.7 |
 | `rejected-commands` | 30 Hz | one vehicle; commands with unknown button bits, pitch out of range, a slot outside `input.weaponSlots` and a repeated sequence, between valid ones | US1.11 |
 | `characters-and-vehicles` | 30 Hz | two characters from 015's flat-run start set on the vehicle world, and two vehicles in the arena | US7.7 |
+
+The catalog settles what the table leaves open (plan.md, T069). Every step carries one command per vehicle:
+valid, its sequence one more than the vehicle's last applied one, the step number as the client step, yaw,
+pitch and slot 0, and no button for a coasting vehicle. The lane runs (`flat-accel-*`, `brake-to-stop`,
+`rejected-commands`) start at rest at (60, 28) facing +X. `brake-to-stop` switches to `Back` at the first step
+that starts at 0.99 × top speed or more and holds it through the first step that ends below 0.1 m/s; its last
+second holds no button, since `Back` at rest engages reverse; and each phase ends after 15 s at the latest, so
+an engine that never reaches the speed or never stops still records a stream whose check fails.
+`turning-circle` starts on the pad at (70, 90) facing +Z. `rolling-terrain` starts at rest at (110, 85) facing
++X; its course follows z = 85 until x = 245 and then the circle of radius 130 m about (245, 215), anticlockwise
+seen from above, steered toward a point 30 m ahead with a 1° dead band, a steering button being pressed only
+while the front wheels are steered less than 4.5° to that side (so at most 6° at 30 Hz). `ramp-jump` starts at
+(370, 90). The collision streams last 5 s in the arena: head-on from (100, 260) facing +Z and (100, 300) facing
+−Z; side-on with the struck vehicle at the centre facing +Z and the striker at (120, 280) facing −X; rear-on
+with vehicles facing +Z at (100, 240), 12 m/s, and (100, 260), 4 m/s; and the pile-up from 24 m on the
+centre's four axes. `thin-wall` starts at (400, 28) and lasts 3 s. `rejected-commands` holds `Forward` for 2 s,
+its invalid commands at steps 10, 20, 30 and 40 (a reserved button bit, pitch 16385, slot `input.weaponSlots`,
+a repeated sequence), each holding `Back` and `Left`. `characters-and-vehicles` lasts 5 s: its characters
+stand at 015's flat-run start (4, 0.01, 16) and 4 m to its +X side, facing +Z and holding `Forward`, and its
+vehicles at (80, 240) and (120, 240) facing +Z hold `Forward`.
 
 Generated streams `vseed-001` to `vseed-050` (research R21): 8 vehicles in the arena, 20 s of simulated
 time (20 × rate steps), the rate `{20, 30, 60}[seed % 3]` Hz, every draw `SplitMix64.At(seed, counter)`.

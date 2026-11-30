@@ -1291,3 +1291,31 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   so their red is at run time once the project compiles: `streams record --engine`, `--fault` and `vehicles
   checks` are unknown to 015's parser (exit 2) until T070 and T072. Their "Red:" text says so; the project as
   a whole does not compile until T069 to T078 add the types the other red files name.
+- T069: data-model.md's rows left the places, lengths and two phases open; `VehicleScenarioCatalog` settles
+  them, and data-model.md's Vehicle scenarios now lists them. `rolling-terrain`'s course runs along z = 85
+  across the zone, then round a 130 m circle about (245, 215), whose first quarter is the diagonal pass, so a
+  faster or slower engine only ends elsewhere on the circle and never reaches a wall. It is steered by pulses
+  toward a point 30 m ahead, pressing a steering button only while the front wheels are steered less than
+  4.5° that way. A 0/3° pulse alone was measured first: on the fixture a one-step 3° pulse at 20 m/s turned
+  the vehicle by only about 0.34°, so the course drifted to a 225 m radius and ended 10 m from the north wall;
+  with the 6° cap it holds the circle, at most 12.4° of tilt, and ends upright on the flat ground north of the
+  zone. `brake-to-stop`'s last second holds no button, because `Back` at rest engages reverse, so "`Back` until
+  at rest plus 1 s" now reads "then 1 s with no button"; each of its phases ends after 15 s at the latest, so
+  an engine that never reaches 99% of top speed or never stops still records a stream (whose check then
+  fails) rather than refusing to record. Every step carries a command for every vehicle, the coasting ones
+  holding no button, so `rejected-commands`' invalid commands, each holding `Back` and `Left`, sit between
+  valid ones. A recording reads the committed vehicles at the vehicle record's offsets rather than through the
+  loader, so an engine's state that a reload would refuse still records.
+- T070: `streams verify --engine` reports a step whose version 1 part hash differs with 015's `DIVERGED` line
+  and a `  v1PartHash  expected <x16>  server <x16>` line (after the `  hash` line when the full hash differs
+  too), which the contract had not spelled; the line is built in `StreamsCommand`, so 015's `DivergenceReport`
+  is unchanged. `--fault` without `--engine fixture` is refused before the engine is built and before any
+  folder is read, so `verify`'s refusal names the fault even when the engine's folder is empty or absent. An
+  engine that is not built prints `EngineNotBuiltException`'s own line (`rapier: not built; …`), as T044
+  intended. With `--engine`, `record` refuses a configuration with no `vehicles` section (exit 2), which
+  contracts/vehicles-cli.md now says. The vehicle streams' folder is the constant
+  `StreamsCommand.VehicleStreamsRoot`, and `StreamWriterTests.TheVehicleStreamsFolderIsWrittenOnlyThroughStreamFiles`
+  requires every `src/` file to name it through that constant and `StreamsCommand.cs` to write no file but
+  through `StreamFiles`, beside the unchanged exactly-once rule, so later commands that default to an
+  engine's streams (`vehicles checks`, `agreement prepare --engine`) take it from `StreamsCommand`.
+  `StreamFiles.cs`, which T070 names, needed no change: its three calls take any folder and stream.
