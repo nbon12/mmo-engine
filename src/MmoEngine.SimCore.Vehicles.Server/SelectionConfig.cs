@@ -9,11 +9,17 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Config;
 /// the behavior tolerances of US1 scenarios 1 to 7, the divergence window and bounds, and the decision rule's
 /// tie band, read from <c>simcore/vehicles/selection.json</c>. It is kept apart from the vehicle configuration
 /// streams carry, so changing it changes no stream and no rules revision; the decision record fingerprints it
-/// (<see cref="SelectionConfigFingerprint"/>). Every number is a <see cref="decimal"/>, read with
+/// (<c>SelectionConfigFingerprint</c>). Every number is a <see cref="decimal"/>, read with
 /// <see cref="System.Text.Json.Utf8JsonReader.GetDecimal"/>, so <c>tieBand</c> 0.1 is exactly one tenth (research
 /// R25); the checks convert to <see cref="double"/> only where they compare with a measured value. A value
-/// that exists has passed <see cref="SelectionConfigValidator.Check"/>.
+/// that exists has passed <c>SelectionConfigValidator.Check</c>.
 /// </summary>
+/// <remarks>
+/// The record lives in the server library, under the selection's namespace, because the behavior checks
+/// (<c>MmoEngine.SimCore.Vehicles.Server.Checks</c>) read their bounds from it and the server library cannot reference
+/// the selection library, which references it (plan.md, the T071 decision). The validator and the fingerprint, with
+/// FluentValidation, stay in <c>MmoEngine.SimCore.Vehicles.Selection</c>.
+/// </remarks>
 public sealed record SelectionConfig
 {
     /// <summary>The file's members in the contract's order: <c>formatVersion</c>, then each group with its members.</summary>

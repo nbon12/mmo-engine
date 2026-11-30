@@ -328,9 +328,10 @@ src/MmoEngine.SimCore.Vehicles.Bepu.Wasm/
 src/MmoEngine.SimCore.Vehicles.Jolt.Wasm/      #   + wwwroot/engine/ from the vehicle-engines artifact
 src/MmoEngine.SimCore.Vehicles.Server/         # server-only: EngineCatalog, VectorWidthGuard, EngineIdentityFingerprint,
 │                                              #   VehicleWorldGenerator, VehicleScenarioCatalog, VehicleStreamGenerator,
-│                                              #   SteadyStateSource (lock and allocation tests),
+│                                              #   SteadyStateSource (lock and allocation tests), SelectionConfig
+│                                              #   (the record, which the checks read; T071 decision),
 │                                              #   Checks/ (oracles, US1.1-11), DivergenceMeasurement, Coverage
-src/MmoEngine.SimCore.Vehicles.Selection/      # Config/ (SelectionConfig, validator, WindowCheck), License/, FitCheck/,
+src/MmoEngine.SimCore.Vehicles.Selection/      # Config/ (validator, fingerprint, WindowCheck), License/, FitCheck/,
 │                                              #   Locks/ (BepuLockSites via Mono.Cecil), Orchestration/ (SelectionRun,
 │                                              #   StatusTable, StreamMutation), Report/ (model, validator, InputFingerprint), Decision/ (rule, record,
 │                                              #   staleness, gate plan)
@@ -1319,3 +1320,44 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   through `StreamFiles`, beside the unchanged exactly-once rule, so later commands that default to an
   engine's streams (`vehicles checks`, `agreement prepare --engine`) take it from `StreamsCommand`.
   `StreamFiles.cs`, which T070 names, needed no change: its three calls take any folder and stream.
+- T071: the checks live in the server library, as the plan places them, but take the `SelectionConfig` record
+  of T046, which lived in the selection library, and the selection library references the server library. So
+  the record (with `SelectionConfigLoad` and its setting records) moved to
+  `src/MmoEngine.SimCore.Vehicles.Server/SelectionConfig.cs`, keeping its namespace
+  `MmoEngine.SimCore.Vehicles.Selection.Config`, so every caller and test is unchanged; the validator and the
+  fingerprint, with FluentValidation, stay in the selection library, which reaches the record's internal
+  `FromLeaves` through the server library's `InternalsVisibleTo`. The states' reading, the double geometry and
+  the penetration measure the seven oracles share are in `Checks/CheckStates.cs`. Where a sibling test left a
+  detail open, the checks settle it: a clause names the first step it fails at (the top speed fraction and the
+  heading change name none); braking with no rest step measures its lowest speed and its path to the last step;
+  turning's direction is the sign of the summed heading changes, and points on one line give the largest finite
+  radius error; a wheel's distance d is the plane distance, in double, of the triangle the core's
+  `SegmentQuery` returns for the float ray, and the chassis box meets the triangles `QueryBox` returns for its
+  horizontal extent at every height; the ramp's and wall's chassis centre is the state's position. A clause that
+  needs something to happen at all (an airborne run, a landing, a pair that meets, every wheel down) has its own
+  measured count and bound (`airbornePhases`/`minAirbornePhases`, `landings`/`minLandings`,
+  `contactPairs`/`minContactPairs`, `wheelsInContact`/`minWheelsInContact`) and condition (`no airborne
+  phase`, `no landing`, `no contact`), so such a run fails rather than passing vacuously; contracts/selection-report.md's
+  Check values table lists them.
+- T072: US1.6's closing-speed clause applies to runs of exactly two vehicles, the scenario's Given ("two vehicles
+  coasting into each other"), so to `collide-head-on`, `collide-side` and `collide-rear`; `pile-up` is held to the
+  event and penetration clauses for every pair. Its four vehicles meet in a pinwheel, each front against a
+  neighbour's side, and slide past one another, so a pair's centre-to-centre closing speed need not fall however
+  well the contacts are resolved (the fixture measured 0.51 of the speed before the event, three steps on).
+  `VehicleChecks` runs a scenario's streams side by side, each in its own worlds on its own engine instances, and
+  reads them in order, so its result is the one running them one by one gives (US1.10 over the 14 streams took
+  69 s one by one in a Debug build, 20 s of it `rolling-terrain`'s 60 reloads). Its scenarios over several
+  streams give the first failing stream's result, else the first stream's; a step fault is the check's
+  `StepFaulted` failure and a stream the build cannot compare its `StreamNotComparable` failure, and anything
+  else that stops a check (a missing folder or stream, a refused stream, an engine that will not load, a child
+  that cannot run) is `VehicleChecksException`, which `vehicles checks` exits 2 for. `vehicles checks` gains
+  `--seeds` with the coverage check (T092). Measured on the fixture's 14 streams recorded in the scratchpad
+  (`streams record --engine fixture --all`, not committed), every check passes but three, which fail against the
+  committed placeholders, not through the checks: US1.3's least-squares radius is 5.12 m against the ideal 4.0 m
+  (radius error 0.279 against 0.25); US1.4's front right and rear right wheels bottom out on the rolling
+  terrain's crests during the circle, the ray from the attach point reaching the ground 0.154 m inside the
+  bottomed-out wheel at step 399 (the chassis box never touches it); and US1.5's airborne run starts 4 steps after
+  the lip crossing against `lipAirborneWithinSteps` 3, because with `substeps` 1 each committed state's wheel
+  contacts are those of the rays cast at the start of its step, one step behind its pose, which research R20's
+  2.8-step estimate did not count. T061's row for each, and T068's two unfaulted rows, pass once T074 resolves them
+  in the fixture, the placeholders or the bound, with the tests and contracts that state those values.

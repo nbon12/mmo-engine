@@ -1,0 +1,427 @@
+using System.Collections.Immutable;
+using MmoEngine.SimCore.Batch;
+using MmoEngine.SimCore.Collision;
+using MmoEngine.SimCore.Config;
+using MmoEngine.SimCore.Formats;
+using MmoEngine.SimCore.Inputs;
+using MmoEngine.SimCore.Vehicles.Selection.Config;
+
+namespace MmoEngine.SimCore.Vehicles.Server.Checks;
+
+/// <summary>
+/// The checks of <c>simcore vehicles checks</c> (specs/016-vehicle-physics-selection/contracts/vehicles-cli.md): US1
+/// scenarios 1 to 11 on an engine's server build over its committed streams, each check on a fresh engine instance
+/// except scenario 9, which loads one instance twice, and scenario 8, which runs two child <c>streams verify</c>
+/// processes. Each check disposes every instance it creates once it is done with it
+/// (contracts/engine-adapter.md#interface, Ownership).
+/// </summary>
+/// <remarks>
+/// <para>
+/// The streams each scenario reads (data-model.md, Vehicle scenarios, "Backs"): US1.1 and US1.9 the three
+/// flat-acceleration streams; US1.2 <c>brake-to-stop</c>, braking from the first step whose command to vehicle 0 holds
+/// <c>Back</c>; US1.3 <c>turning-circle</c>; US1.4 <c>rolling-terrain</c>; US1.5 <c>ramp-jump</c> over the ramp mesh;
+/// US1.6 the three collision streams and <c>pile-up</c>; US1.7 <c>thin-wall</c> against the thin wall's mesh; US1.8 every
+/// stream of the folder; US1.10 every named stream; US1.11 <c>rejected-commands</c>. Scenarios 1 to 7 run their streams
+/// on a fresh instance each and read the records with the stream's own vehicle configuration at its rate. A scenario
+/// over several streams gives the result of the first that fails, in that order, else the first's.
+/// </para>
+/// <para>
+/// A step fault is that check's <c>StepFaulted</c> failure, and a stream the build cannot compare (another engine
+/// identity or revision) its <c>StreamNotComparable</c> failure. Anything else that stops a check from running (a
+/// missing folder or stream, a refused stream or configuration, a collision world that is not supplied, an engine that
+/// refuses to load) throws <see cref="VehicleChecksException"/>, which <c>vehicles checks</c> exits 2 for. The engine is
+/// built first, by <see cref="EngineCatalog.Create"/>, so its own refusals come before any folder is read.
+/// </para>
+/// </remarks>
+public static class VehicleChecks
+{
+    /// <summary>The scenarios the checks give, in order.</summary>
+    public static ImmutableArray<string> Scenarios { get; } =
+    [
+        AccelerationCheck.Scenario,
+        BrakingCheck.Scenario,
+        TurningCheck.Scenario,
+        TerrainPenetrationCheck.Scenario,
+        RampJumpCheck.Scenario,
+        CollisionCheck.Scenario,
+        ThinWallCheck.Scenario,
+        ReproducibilityCheck.Scenario,
+        RepeatRunCheck.Scenario,
+        ServerResetCheck.Scenario,
+        RejectionCheck.Scenario,
+    ];
+
+    private const string BrakeToStop = "brake-to-stop";
+    private const string TurningCircle = "turning-circle";
+    private const string RollingTerrain = "rolling-terrain";
+    private const string RampJump = "ramp-jump";
+    private const string ThinWall = "thin-wall";
+    private const string RejectedCommands = "rejected-commands";
+
+    private static readonly string[] FlatAcceleration = ["flat-accel-20hz", "flat-accel-30hz", "flat-accel-60hz"];
+
+    private static readonly string[] Collisions = ["collide-head-on", "collide-side", "collide-rear", "pile-up"];
+
+    /// <summary>
+    /// Runs the checks of <paramref name="scenarios"/> (every scenario when null), in scenario order, on
+    /// <paramref name="engine"/>'s server build with <paramref name="fault"/> (the fixture only), over the streams of
+    /// <paramref name="streamsDirectory"/> and the collision worlds of <paramref name="contentDirectory"/>. The engine's
+    /// pin file and identity inputs are read under <paramref name="repositoryRoot"/>.
+    /// </summary>
+    /// <returns>One result per scenario run, in scenario order.</returns>
+    /// <exception cref="ArgumentException">An argument is null or empty, a scenario is not one of <see cref="Scenarios"/>, or the engine or fault is refused.</exception>
+    /// <exception cref="EngineNotBuiltException">The engine has no server factory.</exception>
+    /// <exception cref="VehicleChecksException">A check cannot run; the message says why.</exception>
+    public static IReadOnlyList<CheckResult> Run(
+        string engine,
+        string repositoryRoot,
+        string streamsDirectory,
+        string contentDirectory,
+        SelectionConfig selection,
+        string? fault = null,
+        IReadOnlyCollection<string>? scenarios = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(engine);
+        ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
+        ArgumentException.ThrowIfNullOrEmpty(streamsDirectory);
+        ArgumentException.ThrowIfNullOrEmpty(contentDirectory);
+        ArgumentNullException.ThrowIfNull(selection);
+        if (scenarios?.FirstOrDefault(s => !Scenarios.Contains(s, StringComparer.Ordinal)) is { } unknown)
+        {
+            throw new ArgumentException($"\"{unknown}\" is not a scenario of the checks; they run {string.Join(", ", Scenarios)}.", nameof(scenarios));
+        }
+
+        var selected = Scenarios.Where(s => scenarios is null || scenarios.Contains(s, StringComparer.Ordinal)).ToArray();
+        IVehicleEngineFactory engines;
+        try
+        {
+            engines = EngineCatalog.Create(engine, repositoryRoot, fault);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            throw new VehicleChecksException($"{engine}: {ex.Message}", ex);
+        }
+
+        var streams = ReadStreams(streamsDirectory, selected.SelectMany(StreamsOf).Distinct(StringComparer.Ordinal).ToArray());
+        var worlds = ReadWorlds(contentDirectory);
+        var context = new Context(engine, repositoryRoot, streamsDirectory, contentDirectory, selection, fault, engines, streams, worlds);
+        return [.. selected.Select(scenario => Check(scenario, context))];
+    }
+
+    /// <summary>The named streams <paramref name="scenario"/> reads; US1.8 reads every stream of the folder, these among them.</summary>
+    private static string[] StreamsOf(string scenario) => scenario switch
+    {
+        AccelerationCheck.Scenario or RepeatRunCheck.Scenario => FlatAcceleration,
+        BrakingCheck.Scenario => [BrakeToStop],
+        TurningCheck.Scenario => [TurningCircle],
+        TerrainPenetrationCheck.Scenario => [RollingTerrain],
+        RampJumpCheck.Scenario => [RampJump],
+        CollisionCheck.Scenario => Collisions,
+        ThinWallCheck.Scenario => [ThinWall],
+        ReproducibilityCheck.Scenario or ServerResetCheck.Scenario => [.. VehicleScenarioCatalog.Names],
+        RejectionCheck.Scenario => [RejectedCommands],
+        _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Not a scenario of the checks."),
+    };
+
+    private static CheckResult Check(string scenario, Context context) => scenario switch
+    {
+        AccelerationCheck.Scenario => Trajectories(
+            scenario,
+            FlatAcceleration,
+            context,
+            AccelerationCheck.Bounds,
+            (run, vehicles) => AccelerationCheck.Evaluate(run.InitialState, run.Records, vehicles, context.Selection)),
+        BrakingCheck.Scenario => Trajectories(
+            scenario,
+            [BrakeToStop],
+            context,
+            BrakingCheck.Bounds,
+            (run, vehicles) => BrakingCheck.Evaluate(run.InitialState, run.Records, vehicles, context.Selection, BrakeStep(run))),
+        TurningCheck.Scenario => Trajectories(
+            scenario,
+            [TurningCircle],
+            context,
+            TurningCheck.Bounds,
+            (run, vehicles) => TurningCheck.Evaluate(run.InitialState, run.Records, vehicles, context.Selection)),
+        TerrainPenetrationCheck.Scenario => Trajectories(
+            scenario,
+            [RollingTerrain],
+            context,
+            TerrainPenetrationCheck.Bounds,
+            (run, vehicles) => TerrainPenetrationCheck.Evaluate(run.InitialState, run.Records, vehicles, context.Selection, run.World, context.Engines)),
+        RampJumpCheck.Scenario => Trajectories(
+            scenario,
+            [RampJump],
+            context,
+            RampJumpCheck.Bounds,
+            (run, vehicles) => RampJumpCheck.Evaluate(run.InitialState, run.Records, vehicles, context.Selection, run.World, VehicleWorldGenerator.RampMeshId)),
+        CollisionCheck.Scenario => Trajectories(
+            scenario,
+            Collisions,
+            context,
+            CollisionCheck.Bounds,
+            (run, vehicles) => CollisionCheck.Evaluate(run.InitialState, run.Records, vehicles, context.Selection)),
+        ThinWallCheck.Scenario => Trajectories(
+            scenario,
+            [ThinWall],
+            context,
+            ThinWallCheck.Bounds,
+            (run, vehicles) => ThinWallCheck.Evaluate(run.InitialState, run.Records, vehicles, context.Selection, run.World, VehicleWorldGenerator.ThinWallMeshId)),
+        ReproducibilityCheck.Scenario => ReproducibilityCheck.Evaluate(
+            context.Engine,
+            context.RepositoryRoot,
+            context.StreamsDirectory,
+            context.ContentDirectory,
+            context.Fault),
+        RepeatRunCheck.Scenario => Steppings(
+            scenario,
+            FlatAcceleration,
+            context,
+            RepeatRunCheck.Bounds,
+            (name, bytes) => RepeatRunCheck.Evaluate(name, bytes, context.Worlds, context.Engines)),
+        ServerResetCheck.Scenario => Steppings(
+            scenario,
+            [.. VehicleScenarioCatalog.Names],
+            context,
+            ServerResetCheck.Bounds,
+            (name, bytes) => ServerResetCheck.Evaluate(name, bytes, context.Worlds, context.Engines, context.Selection)),
+        RejectionCheck.Scenario => Steppings(
+            scenario,
+            [RejectedCommands],
+            context,
+            RejectionCheck.Bounds,
+            (name, bytes) => RejectionCheck.Evaluate(name, bytes, context.Worlds, context.Engines)),
+        _ => throw new ArgumentOutOfRangeException(nameof(scenario), scenario, "Not a scenario of the checks."),
+    };
+
+    /// <summary>
+    /// A trajectory check (US1 scenarios 1 to 7) over <paramref name="names"/>: each stream run on a fresh instance, its
+    /// records evaluated with the stream's vehicle configuration at its rate; the first failing stream's result, else the first's.
+    /// </summary>
+    private static CheckResult Trajectories(
+        string scenario,
+        string[] names,
+        Context context,
+        Func<CompiledVehicleConfig, SelectionConfig, CheckValues> bounds,
+        Func<TrajectoryRun, CompiledVehicleConfig, CheckResult> evaluate) => FirstFailing(names, name =>
+        {
+            var bytes = context.Streams[name];
+            var stream = Decode(name, bytes);
+            var vehicles = Refusing(name, () => CompiledVehicleConfig.Create(
+                stream.VehicleConfig ?? throw new VehicleChecksException($"{name}: the stream is version {stream.Version}, not a vehicle stream"),
+                stream.StepHz));
+            try
+            {
+                var records = StreamRunner.Run(bytes, context.Worlds, context.Engines);
+                var world = context.Worlds.First(w => w.Checksum == stream.CollisionChecksum);
+                return evaluate(new TrajectoryRun(stream.InitialState.ToArray(), records, world, stream), vehicles) with { Stream = name };
+            }
+            catch (StepFaultException ex)
+            {
+                return CheckResults.StepFaulted(scenario, name, ex, bounds(vehicles, context.Selection));
+            }
+            catch (CoreFormatException ex) when (CheckResults.IsNotComparable(ex.Error))
+            {
+                return CheckResults.NotComparable(scenario, name, ex.Error, bounds(vehicles, context.Selection));
+            }
+            catch (Exception ex) when (ex is CoreFormatException or ConfigValidationException or InvalidOperationException)
+            {
+                throw new VehicleChecksException($"{name}: {ex.Message}", ex);
+            }
+        });
+
+    /// <summary>
+    /// A stepping check (US1 scenarios 9 to 11) over <paramref name="names"/>, each evaluated by the check itself; the
+    /// first failing stream's result, else the first's.
+    /// </summary>
+    private static CheckResult Steppings(
+        string scenario,
+        string[] names,
+        Context context,
+        CheckValues bounds,
+        Func<string, byte[], CheckResult> evaluate) => FirstFailing(names, name =>
+        {
+            var bytes = context.Streams[name];
+            Decode(name, bytes);
+            try
+            {
+                return evaluate(name, bytes);
+            }
+            catch (CoreFormatException ex) when (CheckResults.IsNotComparable(ex.Error))
+            {
+                return CheckResults.NotComparable(scenario, name, ex.Error, bounds);
+            }
+            catch (Exception ex) when (ex is CoreFormatException or ConfigValidationException or InvalidOperationException or ArgumentException)
+            {
+                throw new VehicleChecksException($"{name}: {ex.Message}", ex);
+            }
+        });
+
+    /// <summary>
+    /// Evaluates each of <paramref name="names"/>, the streams side by side on the machine's cores (each in its own
+    /// worlds on its own engine instances, so the order they run in changes nothing), then reads them in order: the
+    /// first stream's exception, or the first result that is not a pass, else the first stream's result. So the
+    /// outcome is the one evaluating them one by one in that order gives.
+    /// </summary>
+    private static CheckResult FirstFailing(string[] names, Func<string, CheckResult> evaluate)
+    {
+        var results = new CheckResult?[names.Length];
+        var errors = new Exception?[names.Length];
+        Parallel.For(0, names.Length, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, i =>
+        {
+            try
+            {
+                results[i] = evaluate(names[i]);
+            }
+            catch (Exception ex)
+            {
+                errors[i] = ex;
+            }
+        });
+
+        for (var i = 0; i < names.Length; i++)
+        {
+            if (errors[i] is { } error)
+            {
+                System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error).Throw();
+            }
+
+            if (results[i]!.Verdict != CheckVerdict.Pass)
+            {
+                return results[i]!;
+            }
+        }
+
+        return results[0]!;
+    }
+
+    /// <summary>The first step of <c>brake-to-stop</c> whose command to vehicle 0 holds <c>Back</c>: the step the brake is held from.</summary>
+    private static uint BrakeStep(TrajectoryRun run)
+    {
+        foreach (var step in run.Stream.Steps)
+        {
+            if (step.VehicleCommands.Any(c => c.VehicleIndex == 0 && (c.Command.Buttons & Buttons.Back) != 0))
+            {
+                return step.Step;
+            }
+        }
+
+        throw new VehicleChecksException($"{BrakeToStop}: no command to vehicle 0 holds Back, so the stream has no braking step");
+    }
+
+    /// <summary>Decodes a stream, a refusal meaning the checks cannot run.</summary>
+    private static RecordedStream Decode(string name, byte[] bytes) => Refusing(name, () => RecordedStream.Decode(bytes));
+
+    private static T Refusing<T>(string name, Func<T> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (Exception ex) when (ex is CoreFormatException or ConfigValidationException)
+        {
+            throw new VehicleChecksException($"{name}: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>The streams <paramref name="names"/> of <paramref name="directory"/>, each read once, read-only.</summary>
+    private static Dictionary<string, byte[]> ReadStreams(string directory, string[] names)
+    {
+        if (!Directory.Exists(directory))
+        {
+            throw new VehicleChecksException($"{directory}: the directory does not exist");
+        }
+
+        try
+        {
+            if (Directory.GetFiles(directory, "*.mmrs").Length == 0)
+            {
+                throw new VehicleChecksException($"{directory}: the directory holds no stream");
+            }
+
+            var streams = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+            foreach (var name in names)
+            {
+                var path = Path.Combine(directory, name + ".mmrs");
+                if (!File.Exists(path))
+                {
+                    throw new VehicleChecksException($"{directory}: the stream {name} ({name}.mmrs) is missing");
+                }
+
+                using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                var bytes = new byte[file.Length];
+                file.ReadExactly(bytes);
+                streams.Add(name, bytes);
+            }
+
+            return streams;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new VehicleChecksException($"{directory}: the streams cannot be read ({ex.Message})", ex);
+        }
+    }
+
+    /// <summary>Every <c>*.mmcd</c> of <paramref name="directory"/>, decoded, in ordinal name order.</summary>
+    private static CollisionWorld[] ReadWorlds(string directory)
+    {
+        if (!Directory.Exists(directory))
+        {
+            throw new VehicleChecksException($"{directory}: the content directory does not exist");
+        }
+
+        var paths = Directory.GetFiles(directory, "*.mmcd").Where(p => p.EndsWith(".mmcd", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
+        var worlds = new CollisionWorld[paths.Length];
+        for (var i = 0; i < paths.Length; i++)
+        {
+            try
+            {
+                using var file = new FileStream(paths[i], FileMode.Open, FileAccess.Read, FileShare.Read);
+                var bytes = new byte[file.Length];
+                file.ReadExactly(bytes);
+                worlds[i] = CollisionFile.Decode(bytes);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or CoreFormatException)
+            {
+                throw new VehicleChecksException($"content {Path.GetFileName(paths[i])}: {ex.Message}", ex);
+            }
+        }
+
+        return worlds;
+    }
+
+    /// <summary>What every check of one run shares.</summary>
+    private sealed record Context(
+        string Engine,
+        string RepositoryRoot,
+        string StreamsDirectory,
+        string ContentDirectory,
+        SelectionConfig Selection,
+        string? Fault,
+        IVehicleEngineFactory Engines,
+        IReadOnlyDictionary<string, byte[]> Streams,
+        IReadOnlyList<CollisionWorld> Worlds);
+
+    /// <summary>A trajectory check's run: the stream's initial state, the records of its run, the collision world it ran on and the decoded stream.</summary>
+    private sealed record TrajectoryRun(byte[] InitialState, byte[] Records, CollisionWorld World, RecordedStream Stream);
+}
+
+/// <summary>
+/// Thrown when a check cannot run (contracts/vehicles-cli.md, <c>vehicles checks</c>, exit 2): a missing folder or
+/// stream, a refused stream or configuration, a collision world that is not supplied, an engine that refuses to load,
+/// or a child process that cannot run. Its message is the line <c>vehicles checks</c> prints after its name.
+/// </summary>
+public sealed class VehicleChecksException : Exception
+{
+    /// <summary>An exception whose message is <paramref name="message"/>.</summary>
+    public VehicleChecksException(string message)
+        : base(message)
+    {
+    }
+
+    /// <summary>An exception whose message is <paramref name="message"/>, caused by <paramref name="inner"/>.</summary>
+    public VehicleChecksException(string message, Exception inner)
+        : base(message, inner)
+    {
+    }
+}

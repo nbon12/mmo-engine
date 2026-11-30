@@ -11,5 +11,8 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="MmoEngine.SimCore.Vehicles.Tests" />
+    <!-- SelectionConfigValidator builds the SelectionConfig record, which lives here so the checks can read it,
+         through its internal SelectionConfig.FromLeaves (plan.md, the T071 decision). -->
+    <InternalsVisibleTo Include="MmoEngine.SimCore.Vehicles.Selection" />
   </ItemGroup>
 </Project>

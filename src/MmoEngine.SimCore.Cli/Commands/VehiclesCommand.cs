@@ -1,9 +1,12 @@
 using System.Buffers.Binary;
 using System.CommandLine;
 using System.Globalization;
+using System.Text;
 using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Vehicles;
+using MmoEngine.SimCore.Vehicles.Selection.Config;
 using MmoEngine.SimCore.Vehicles.Server;
+using MmoEngine.SimCore.Vehicles.Server.Checks;
 using Serilog;
 
 namespace MmoEngine.SimCore.Cli.Commands;
@@ -31,6 +34,20 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// <c>vehicles identity: &lt;engine&gt;: &lt;reason&gt;</c> on stderr and exits 2 (Jolt's and Rapier's pin files
 /// land with their adapters).
 /// </para>
+/// <para>
+/// <c>vehicles checks --engine &lt;engine&gt; [--streams simcore/vehicles/streams/&lt;engine&gt;] [--content
+/// simcore/vehicles/content] [--selection-config simcore/vehicles/selection.json] [--out &lt;file&gt;] [--fault
+/// &lt;code&gt;]</c> runs <see cref="VehicleChecks.Run"/> with the repository in the working directory and prints one
+/// <c>&lt;scenario&gt; &lt;stream&gt;: pass|fail &lt;measured&gt; (bound &lt;bound&gt;)</c> line per check, in scenario
+/// order, the values as <c>&lt;name&gt;=&lt;value&gt;</c> pairs joined by <c>", "</c> in invariant round-trip form; a
+/// <c>fail</c> line's measured part adds <c>step=&lt;n&gt;</c> when its failure names a step, and a check that measured
+/// nothing (its stream not comparable) prints its reason code in place of the values. Then the total
+/// <c>vehicles checks: &lt;n&gt; checks, &lt;p&gt; pass, &lt;f&gt; fail</c>; <c>--out</c> receives the same text, written
+/// atomically. It exits 0 when every check passed and 1 when any failed. <c>--fault</c> takes <c>--engine fixture</c>
+/// only; a refused fault or engine, a selection configuration that does not validate, or a check that cannot run
+/// (<see cref="VehicleChecksException"/>) prints a <c>vehicles checks: </c> line on stderr, writes nothing and exits 2.
+/// The coverage check of the generated streams and its <c>--seeds</c> option land with tasks.md T092.
+/// </para>
 /// </remarks>
 internal static class VehiclesCommand
 {
@@ -44,6 +61,7 @@ internal static class VehiclesCommand
         {
             CreateContent(stdout, stderr, logger),
             CreateIdentity(stdout, stderr, logger),
+            CreateChecks(stdout, stderr, logger),
         };
     }
 
@@ -61,6 +79,11 @@ internal static class VehiclesCommand
 
     /// <summary>Where the vehicle world is written when <c>--out</c> is not given.</summary>
     public const string DefaultWorldOut = "simcore/vehicles/content/vehicle-world.mmcd";
+
+    /// <summary>The selection configuration <c>--selection-config</c> defaults to.</summary>
+    public const string DefaultSelectionConfig = "simcore/vehicles/selection.json";
+
+    private const string ChecksName = "vehicles checks";
 
     private static Command CreateContent(TextWriter stdout, TextWriter stderr, ILogger logger)
     {
@@ -120,4 +143,146 @@ internal static class VehiclesCommand
         logger.Information("Engine {Engine}: release {Release}, fingerprint {Fingerprint:x16}", engine, identity.Release, identity.Fingerprint);
         return CliExitCodes.Success;
     }
+
+    private static Command CreateChecks(TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        var engine = EngineOption(required: true);
+        var streams = PathOptions.RequireNonEmpty(new Option<string>("--streams") { Description = $"The engine's committed streams; {StreamsCommand.VehicleStreamsRoot}/<engine>." });
+        var content = PathOptions.RequireNonEmpty(new Option<string>("--content")
+        {
+            Description = "The folder of collision files.",
+            DefaultValueFactory = _ => StreamsCommand.DefaultVehicleContent,
+        });
+        var selection = PathOptions.RequireNonEmpty(new Option<string>("--selection-config")
+        {
+            Description = "The selection configuration.",
+            DefaultValueFactory = _ => DefaultSelectionConfig,
+        });
+        var output = PathOptions.RequireNonEmpty(new Option<string>("--out") { Description = "A file that also receives the output." });
+        var fault = StreamsCommand.FaultOption();
+        var checks = new Command("checks", "Runs US1 scenarios 1 to 11 on the engine's server build.") { engine, streams, content, selection, output, fault };
+        checks.SetAction(parse =>
+        {
+            var name = parse.GetValue(engine)!;
+            return Checks(
+                new ChecksOptions(
+                    name,
+                    parse.GetValue(streams) ?? StreamsCommand.VehicleStreams(name),
+                    parse.GetValue(content)!,
+                    parse.GetValue(selection)!,
+                    parse.GetValue(output),
+                    parse.GetValue(fault)),
+                stdout,
+                stderr,
+                logger);
+        });
+        return checks;
+    }
+
+    /// <summary>Runs <c>vehicles checks</c> with <paramref name="options"/> and returns the exit code.</summary>
+    internal static int Checks(ChecksOptions options, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        if (StreamsCommand.FaultProblem(options.Engine, options.Fault) is { } faultProblem)
+        {
+            stderr.Write($"{ChecksName}: {faultProblem}\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (!StreamsCommand.TryCreateEngine(ChecksName, options.Engine, options.Fault, stderr, out _))
+        {
+            return CliExitCodes.Usage;
+        }
+
+        var load = SelectionConfigValidator.Load(options.SelectionConfig);
+        if (load.Config is not { } selection)
+        {
+            foreach (var error in load.Errors)
+            {
+                stderr.Write($"{ChecksName}: {options.SelectionConfig}: {error.Path}: {error.Message}\n");
+            }
+
+            return CliExitCodes.Usage;
+        }
+
+        IReadOnlyList<CheckResult> results;
+        try
+        {
+            results = VehicleChecks.Run(options.Engine, Directory.GetCurrentDirectory(), options.Streams, options.Content, selection, options.Fault);
+        }
+        catch (VehicleChecksException ex)
+        {
+            stderr.Write($"{ChecksName}: {ex.Message}\n");
+            return CliExitCodes.Usage;
+        }
+        catch (EngineNotBuiltException ex)
+        {
+            stderr.Write($"{ex.Message}\n");
+            return CliExitCodes.Usage;
+        }
+
+        var text = new StringBuilder();
+        foreach (var result in results)
+        {
+            text.Append(CheckLine(result)).Append('\n');
+        }
+
+        var failed = results.Count(r => r.Verdict != CheckVerdict.Pass);
+        text.Append(string.Create(CultureInfo.InvariantCulture, $"{ChecksName}: {results.Count} checks, {results.Count - failed} pass, {failed} fail\n"));
+        if (options.Out is { } path)
+        {
+            try
+            {
+                AtomicFile.WriteAllText(path, text.ToString());
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                stderr.Write($"{ChecksName}: --out {path}: the file cannot be written ({ex.Message})\n");
+                return CliExitCodes.Usage;
+            }
+        }
+
+        stdout.Write(text.ToString());
+        logger.Information(
+            "Ran {Count} checks on {Engine} over {Streams}: {Passed} pass, {Failed} fail",
+            results.Count,
+            options.Engine,
+            options.Streams,
+            results.Count - failed,
+            failed);
+        return failed == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
+    }
+
+    /// <summary>
+    /// One check's line: <c>&lt;scenario&gt; &lt;stream&gt;: pass|fail &lt;measured&gt; (bound &lt;bound&gt;)</c>, a
+    /// failure's step added to the measured part as <c>step=&lt;n&gt;</c>, its reason code in place of measured values
+    /// when there are none.
+    /// </summary>
+    internal static string CheckLine(CheckResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        var measured = Pairs(result.Measured);
+        if (result.Failure?.Step is { } step)
+        {
+            measured.Add(string.Create(CultureInfo.InvariantCulture, $"step={step}"));
+        }
+
+        if (measured.Count == 0)
+        {
+            measured.Add(result.Failure?.Reason ?? "none");
+        }
+
+        var verdict = result.Verdict switch
+        {
+            CheckVerdict.Pass => "pass",
+            CheckVerdict.Fail => "fail",
+            _ => "notrun",
+        };
+        return $"{result.Scenario} {result.Stream ?? "none"}: {verdict} {string.Join(", ", measured)} (bound {string.Join(", ", Pairs(result.Bounds))})";
+    }
+
+    private static List<string> Pairs(IReadOnlyDictionary<string, double> values) =>
+        [.. values.Select(pair => string.Concat(pair.Key, "=", pair.Value.ToString("R", CultureInfo.InvariantCulture)))];
+
+    /// <summary><c>vehicles checks</c>' options, with <see cref="Streams"/> already defaulted for the engine.</summary>
+    internal sealed record ChecksOptions(string Engine, string Streams, string Content, string SelectionConfig, string? Out, string? Fault);
 }

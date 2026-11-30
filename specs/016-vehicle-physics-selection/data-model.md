@@ -218,7 +218,7 @@ compression (`SpawnCompression`), upright, unless the row says otherwise.
 | `collide-head-on` | 30 Hz | two vehicles 40 m apart in the arena, facing, coasting at 8 m/s each | US1.6 |
 | `collide-side` | 30 Hz | one at rest broadside; one coasting at 8 m/s into its side | US1.6 |
 | `collide-rear` | 30 Hz | two in line, coasting at 12 and 4 m/s | US1.6 |
-| `pile-up` | 30 Hz | four vehicles converging on the arena centre at 8 m/s | US1.6, FR-010 |
+| `pile-up` | 30 Hz | four vehicles converging on the arena centre at 8 m/s | US1.6 (its event and penetration clauses; the closing-speed clause is the two-vehicle streams', plan.md's T072 decision), FR-010 |
 | `thin-wall` | 30 Hz | one vehicle at top speed 30 m before the wall; `Forward` held | US1.7 |
 | `rejected-commands` | 30 Hz | one vehicle; commands with unknown button bits, pitch out of range, a slot outside `input.weaponSlots` and a repeated sequence, between valid ones | US1.11 |
 | `characters-and-vehicles` | 30 Hz | two characters from 015's flat-run start set on the vehicle world, and two vehicles in the arena | US7.7 |

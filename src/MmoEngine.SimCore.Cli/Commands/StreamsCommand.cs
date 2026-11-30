@@ -754,14 +754,14 @@ internal static class StreamsCommand
         return VehicleStreamsRoot + "/" + engine;
     }
 
-    /// <summary>The <c>--fault</c> option of <c>record</c> and <c>verify</c>: any code, checked when the command runs.</summary>
-    private static Option<string> FaultOption() => new("--fault")
+    /// <summary>The <c>--fault</c> option of <c>record</c>, <c>verify</c> and <c>vehicles checks</c>: any code, checked when the command runs.</summary>
+    internal static Option<string> FaultOption() => new("--fault")
     {
         Description = $"A fault of the {EngineCatalog.Fixture} engine's fault table, with --engine {EngineCatalog.Fixture} only.",
     };
 
     /// <summary>Why <paramref name="fault"/> is refused before any engine is built, or null: it takes <c>--engine fixture</c> only.</summary>
-    private static string? FaultProblem(string? engine, string? fault)
+    internal static string? FaultProblem(string? engine, string? fault)
     {
         if (fault is null || string.Equals(engine, EngineCatalog.Fixture, StringComparison.Ordinal))
         {
@@ -821,7 +821,7 @@ internal static class StreamsCommand
     /// that is not built prints its own line (such as <c>rapier: not built; …</c>); a refused fault, pin file or
     /// identity input prints a <c>&lt;command&gt;: </c> line; each returns false, which the command exits 2 for.
     /// </summary>
-    private static bool TryCreateEngine(string commandName, string engine, string? fault, TextWriter stderr, out IVehicleEngineFactory engines)
+    internal static bool TryCreateEngine(string commandName, string engine, string? fault, TextWriter stderr, out IVehicleEngineFactory engines)
     {
         try
         {

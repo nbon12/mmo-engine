@@ -229,14 +229,22 @@ Each `checks[]` entry's `measured` and `bounds` use these names, which `vehicles
 
 | Scenario | Measured | Bounds |
 | --- | --- | --- |
-| US1.1 | `fractionOfTopSpeed` (at least), `overshootFraction` (at most), `maxTiltDeg` (at most) | `minFractionOfTopSpeed`, `maxOvershootFraction`, `maxTiltDeg` |
+| US1.1 | `fractionOfTopSpeed` (at least), `overshootFraction` (at most), `maxTiltDeg` (at most), `wheelsInContact` (the fewest after the first second, at least) | `minFractionOfTopSpeed`, `maxOvershootFraction`, `maxTiltDeg`, `minWheelsInContact` (4) |
 | US1.2 | `distanceFraction` (at most), `speedAtRest` (below), `maxTiltDeg` (at most) | `maxDistanceFraction`, `restSpeed`, `maxTiltDeg` |
 | US1.3 | `headingChangeDeg` (at least), `headingReversals`, `maxSpeedError`, `radiusError` (at most) | `minHeadingChangeDeg` (360), `maxHeadingReversals` (0), `speedBand`, `maxRadiusError` |
 | US1.4 | `maxPenetration`, `finalTiltDeg` (at most) | `contactTolerance`, `maxTiltDeg` |
-| US1.5 | `lipAirborneOffsetSteps`, `landingPenetration`, `settleSteps` (at most); `landingPastLipMetres` (above 0) | `lipAirborneWithinSteps`, `contactTolerance`, `maxSettleSteps` (⌈`settleSeconds` × rate⌉) |
-| US1.6 | `contactEventOffsetSteps` (exactly), `maxPenetration`, `closingSpeedFraction` (at most) | `contactEventOffsetSteps` (0), `contactTolerance`, `maxClosingSpeedFraction` |
+| US1.5 | `lipAirborneOffsetSteps`, `landingPenetration`, `settleSteps` (at most); `landingPastLipMetres` (above 0); `airbornePhases`, `landings` (at least) | `lipAirborneWithinSteps`, `contactTolerance`, `maxSettleSteps` (⌈`settleSeconds` × rate⌉), `minAirbornePhases` (1), `minLandings` (1) |
+| US1.6 | `contactEventOffsetSteps` (exactly), `maxPenetration`, `closingSpeedFraction` (at most), `contactPairs` (at least) | `contactEventOffsetSteps` (0), `contactTolerance`, `maxClosingSpeedFraction`, `minContactPairs` (1) |
 | US1.7 | `maxPastFarFace` (at most) | `maxPastFarFace` (0) |
 | US1.8 to US1.11 | `differingSteps` (at most); US1.8 also `processes`, the child `streams verify` runs (2) | `maxDifferingSteps` (0) |
+
+A measured value a failed check could not reach is left out: US1.5's offset, landing and settling values when the
+vehicle never leaves the ramp airborne (`airbornePhases` 0) or never lands (`landings` 0), and every value of a check
+whose step faulted (`StepFaulted`) or whose stream is not comparable (`StreamNotComparable`). `airbornePhases`,
+`landings` and `contactPairs` count what the scenario needs to happen at all (an airborne run after the lip, a landing
+after it, a pair of vehicles that meet), so a run in which it never happens fails on its own clause (`no airborne
+phase`, `no landing`, `no contact`) rather than passing vacuously. US1.6's `closingSpeedFraction` is measured on the
+two-vehicle collision streams only, and is 0 for `pile-up` (plan.md, the T072 decision).
 
 ## Statuses
 
