@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using MmoEngine.SimCore.Vehicles.Fixture;
 
 namespace MmoEngine.SimCore.Vehicles.Server;
 
@@ -14,8 +15,9 @@ namespace MmoEngine.SimCore.Vehicles.Server;
 /// An engine that has no server factory is refused with <see cref="EngineNotBuiltException"/>, whose
 /// message a command prints on stderr before it exits 2: Rapier, while its fit check fails (research R12),
 /// with <c>rapier: not built; its fit check failed criterion (c), see the selection report</c>; Jolt, in
-/// slice 1, with <c>jolt: not built in this slice</c>. The fixture's and Bepu's entries are added with their
-/// factories (tasks.md T047 and T075); until then they are refused the same way, naming the task.
+/// slice 1, with <c>jolt: not built in this slice</c>. Bepu's entry is added with its factory (tasks.md T075);
+/// until then it is refused the same way, naming the task. The fixture's factory runs with the fault in effect
+/// (the pin file's <c>fault</c> member or <c>--fault</c>), which must be one of its <see cref="FaultCode"/>s.
 /// </para>
 /// <para>
 /// Names are matched ordinally: <c>Fixture</c> is not <c>fixture</c>.
@@ -120,11 +122,31 @@ public static class EngineCatalog
             Rapier => throw new EngineNotBuiltException(RapierNotBuilt),
             Jolt => throw new EngineNotBuiltException(JoltNotBuilt),
 
-            // tasks.md T047 builds the fixture's factory and T075 Bepu's, each with Identity(engine, repositoryRoot, fault).
-            Fixture => throw new EngineNotBuiltException($"{Fixture}: its engine factory is not built yet (tasks.md T047)"),
+            Fixture => CreateFixture(repositoryRoot, fault),
+
+            // tasks.md T075 builds Bepu's factory, with Identity(engine, repositoryRoot, fault).
             Bepu => throw new EngineNotBuiltException($"{Bepu}: its engine factory is not built yet (tasks.md T075)"),
             _ => throw Unknown(engine),
         };
+    }
+
+    /// <summary>
+    /// The fixture's factory: its identity, as <see cref="Identity"/> gives it, and the fault in effect
+    /// (<paramref name="fault"/>, else the pin file's <c>fault</c> member), which must be one of the fixture's
+    /// <see cref="FaultCode"/>s.
+    /// </summary>
+    /// <exception cref="ArgumentException">The fault in effect is not a fault code, or not one the fixture holds.</exception>
+    private static FixtureEngineFactory CreateFixture(string repositoryRoot, string? fault)
+    {
+        var pin = ReadPinFile(Fixture, repositoryRoot);
+        var inEffect = EngineIdentityFingerprint.FaultInEffect(pin, fault);
+        if (!FaultCodes.TryParse(inEffect, out var code))
+        {
+            throw new ArgumentException($"\"{inEffect}\" is not a fault of the {Fixture} engine's fault table.", nameof(fault));
+        }
+
+        var identity = new EngineIdentity(EngineCode.Fixture, pin.Release, EngineIdentityFingerprint.Compute(pin, repositoryRoot, fault));
+        return new FixtureEngineFactory(identity, code);
     }
 
     private static ArgumentException Unknown(string? engine) =>

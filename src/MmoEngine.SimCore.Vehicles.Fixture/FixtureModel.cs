@@ -1,0 +1,741 @@
+using System;
+using MmoEngine.SimCore.Geometry;
+using MmoEngine.SimCore.Math;
+
+namespace MmoEngine.SimCore.Vehicles.Fixture;
+
+/// <summary>
+/// The fixture's rigid-body model (FR-035; specs/016-vehicle-physics-selection/research.md R22): one chassis
+/// box per vehicle, with the configured half-extents offset by <c>chassisOffsetY</c> above the centre of mass,
+/// the configured mass and the compiled diagonal inertia, friction <c>chassisFriction</c> and restitution 0.
+/// </summary>
+/// <remarks>
+/// <para>
+/// One <see cref="Step"/> of length dt, every operation in float with the parenthesisation written here and
+/// every loop bounded by the bodies, <see cref="InternalSubsteps"/> (at most 64), the eight corners, the query
+/// buffer and <see cref="ContactIterations"/>:
+/// </para>
+/// <list type="number">
+/// <item><description>Gravity, semi-implicit Euler: each body's linear velocity loses <c>gravity · dt</c> in y,
+/// once, before any position moves, so a chassis the core's wheel model holds up with a suspension impulse of
+/// exactly <c>gravity · dt</c> stays at rest.</description></item>
+/// <item><description>Then <see cref="InternalSubsteps"/> internal substeps of h = dt / n, each: the chassis's
+/// static contacts; the chassis-against-chassis contacts; <see cref="ContactIterations"/> sequential-impulse
+/// passes over them, the static contacts first; and the integration of each pose over h.</description></item>
+/// <item><description>Static contacts, body by body in ascending ID: the box's eight corners and where each would
+/// be after h at its point velocity <c>v + ω × r</c>; the box query over their bounds (the fixture's grid of the
+/// core's triangles, <see cref="QueryCandidates"/>); then for each corner the first candidate triangle met by the
+/// corner's sweep (its segment over the internal substep, for continuous collision) or, when the sweep meets none,
+/// by the segment from the box's centre to the corner's end (a corner that starts behind a surface). A triangle
+/// counts only when the segment runs against its front: a heightfield triangle's front is up, a mesh triangle's is
+/// the side the box's centre is on. The contact's normal is that front, and its gap the corner's signed distance
+/// from the triangle's plane.</description></item>
+/// <item><description>Each static contact is inelastic: its normal impulse, accumulated over the passes and never
+/// negative, brings the corner's normal speed to at least −gap / h when the corner is in front (so it may close
+/// the gap exactly and no more) and to <c>Min(depth · 0.2 / h, 1 m/s)</c> when it is behind (a bounded recovery);
+/// its friction impulse cancels the corner's tangential speed along two fixed tangents, accumulated and clipped to
+/// the Coulomb circle <c>chassisFriction · normal impulse</c>. An impulse J at arm r changes the velocities by
+/// <c>J / m</c> and <c>I_w⁻¹ (r × J)</c>, with the compiled diagonal inertia rotated through the chassis
+/// axes.</description></item>
+/// <item><description>Chassis against chassis, each pair (lower ID, higher ID) whose bounding spheres can meet:
+/// the core's oriented-box separating-axis test (<see cref="ChassisBox.Separation(Vec3, Quat, Vec3, Quat, Vec3, float, out Vec3)"/>)
+/// gives the separation and its axis, and an inelastic normal impulse along the axis, at the centres of mass,
+/// limits the closing speed to separation / h (or the bounded recovery when they overlap).</description></item>
+/// <item><description>Integration: <c>x += v · h</c>, and <c>q += (h / 2) (ω ⊗ q)</c> with ω in the world frame,
+/// then q normalised.</description></item>
+/// </list>
+/// <para>
+/// Its static index and every scratch buffer are allocated by the constructor (at <c>Load</c>) and by
+/// <see cref="Begin"/>; a step allocates nothing, and every buffer is written before it is read, so nothing
+/// survives from one step to the next.
+/// </para>
+/// </remarks>
+internal sealed class FixtureModel
+{
+    /// <summary>The most internal substeps one step divides its substep into.</summary>
+    public const int MaxInternalSubsteps = 64;
+
+    /// <summary>The sequential-impulse passes over the contacts per internal substep.</summary>
+    public const int ContactIterations = 4;
+
+    /// <summary>The fraction of a penetration's depth the recovery closes per internal substep.</summary>
+    public const float RecoveryRate = 0.2f;
+
+    /// <summary>The fastest a penetrating corner or pair is pushed apart, m/s.</summary>
+    public const float MaxRecoveryVelocity = 1f;
+
+    /// <summary>The most static-triangle candidates one chassis's box query may return.</summary>
+    public const int QueryCandidates = 4096;
+
+    /// <summary>The corners of a box.</summary>
+    private const int CornerCount = 8;
+
+    /// <summary>How far a query box is widened on every side, m, so float rounding only adds candidates.</summary>
+    private const float QueryMargin = 1f / 64f;
+
+    /// <summary>The smallest grid cell, m.</summary>
+    private const float MinCellSize = 4f;
+
+    /// <summary>The most grid cells along X or Z; a larger world gets larger cells.</summary>
+    private const int MaxCellsPerAxis = 1024;
+
+    /// <summary>A tangent is built from world up unless the normal is within about 26° of it, then from world X.</summary>
+    private const float UpTangentLimit = 0.9f;
+
+    // ---------------------------------------------------------------- the configuration
+
+    private readonly float _gravity;
+    private readonly float _mass;
+    private readonly float _inverseMass;
+    private readonly Vec3 _inverseInertia;
+    private readonly Vec3 _halfExtents;
+    private readonly float _offsetY;
+    private readonly float _friction;
+    private readonly float _tolerance;
+    private readonly float _boundingRadius;
+
+    // ---------------------------------------------------------------- the static index
+
+    private readonly Face[] _faces;
+    private readonly float _originX;
+    private readonly float _originZ;
+    private readonly float _cellSize;
+    private readonly int _cellsX;
+    private readonly int _cellsZ;
+    private readonly int[] _cellStart;
+    private readonly int[] _cellFaces;
+
+    // ---------------------------------------------------------------- scratch
+
+    private readonly int[] _candidates = new int[QueryCandidates];
+    private readonly Vec3[] _corners = new Vec3[CornerCount];
+    private readonly Vec3[] _ends = new Vec3[CornerCount];
+    private Vec3[] _right = [];
+    private Vec3[] _up = [];
+    private Vec3[] _forward = [];
+    private StaticContact[] _staticContacts = [];
+    private PairContact[] _pairContacts = [];
+    private int _staticCount;
+    private int _pairCount;
+
+    /// <summary>The model for <paramref name="config"/> over <paramref name="triangles"/>, the core's kept triangles in triangle-ID order.</summary>
+    public FixtureModel(ReadOnlySpan<StaticTriangle> triangles, CompiledVehicleConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        _gravity = config.Gravity;
+        _mass = config.MassKg;
+        _inverseMass = 1f / config.MassKg;
+        _inverseInertia = config.InverseInertia;
+        _halfExtents = config.ChassisHalfExtents;
+        _offsetY = config.ChassisOffsetY;
+        _friction = config.ChassisFriction;
+        _tolerance = config.ContactTolerance;
+        var half = config.ChassisHalfExtents;
+        var reachY = MathF.Abs(config.ChassisOffsetY) + half.Y;
+        _boundingRadius = SimMath.Sqrt(((half.X * half.X) + (reachY * reachY)) + (half.Z * half.Z));
+        MaxVehicles = config.MaxVehicles;
+        InternalSubsteps = InternalSubstepsFor(config);
+
+        _faces = new Face[triangles.Length];
+        var minX = float.PositiveInfinity;
+        var minZ = float.PositiveInfinity;
+        var maxX = float.NegativeInfinity;
+        var maxZ = float.NegativeInfinity;
+        for (var i = 0; i < triangles.Length; i++)
+        {
+            ref readonly var triangle = ref triangles[i];
+            var face = Face.Create(triangle);
+            _faces[i] = face;
+            if (!face.Usable)
+            {
+                continue;
+            }
+
+            minX = SimMath.Min(minX, face.Min.X);
+            minZ = SimMath.Min(minZ, face.Min.Z);
+            maxX = SimMath.Max(maxX, face.Max.X);
+            maxZ = SimMath.Max(maxZ, face.Max.Z);
+        }
+
+        if (!(minX <= maxX))
+        {
+            minX = 0f;
+            minZ = 0f;
+            maxX = 0f;
+            maxZ = 0f;
+        }
+
+        _originX = minX;
+        _originZ = minZ;
+        var spanX = maxX - minX;
+        var spanZ = maxZ - minZ;
+        _cellSize = SimMath.Max(MinCellSize, SimMath.Max(spanX, spanZ) / MaxCellsPerAxis);
+        _cellsX = System.Math.Min(SimMath.FloorToInt(spanX / _cellSize) + 1, MaxCellsPerAxis + 1);
+        _cellsZ = System.Math.Min(SimMath.FloorToInt(spanZ / _cellSize) + 1, MaxCellsPerAxis + 1);
+
+        // Two passes: count each cell's faces (into the next cell's slot), then the prefix sum and the fill.
+        _cellStart = new int[(_cellsX * _cellsZ) + 1];
+        for (var i = 0; i < _faces.Length; i++)
+        {
+            ref readonly var face = ref _faces[i];
+            if (!face.Usable)
+            {
+                continue;
+            }
+
+            for (var cz = CellZ(face.Min.Z); cz <= CellZ(face.Max.Z); cz++)
+            {
+                for (var cx = CellX(face.Min.X); cx <= CellX(face.Max.X); cx++)
+                {
+                    _cellStart[(cz * _cellsX) + cx + 1]++;
+                }
+            }
+        }
+
+        for (var c = 1; c < _cellStart.Length; c++)
+        {
+            _cellStart[c] = checked(_cellStart[c] + _cellStart[c - 1]);
+        }
+
+        _cellFaces = new int[_cellStart[^1]];
+        var cursor = new int[_cellsX * _cellsZ];
+        Array.Copy(_cellStart, cursor, cursor.Length);
+        for (var i = 0; i < _faces.Length; i++)
+        {
+            ref readonly var face = ref _faces[i];
+            if (!face.Usable)
+            {
+                continue;
+            }
+
+            for (var cz = CellZ(face.Min.Z); cz <= CellZ(face.Max.Z); cz++)
+            {
+                for (var cx = CellX(face.Min.X); cx <= CellX(face.Max.X); cx++)
+                {
+                    var cell = (cz * _cellsX) + cx;
+                    _cellFaces[cursor[cell]] = i;
+                    cursor[cell]++;
+                }
+            }
+        }
+    }
+
+    /// <summary>The internal substeps one step divides its substep into.</summary>
+    public int InternalSubsteps { get; }
+
+    /// <summary>The configuration's <c>maxVehicles</c>, the most bodies <see cref="Begin"/> takes.</summary>
+    public int MaxVehicles { get; }
+
+    /// <summary>
+    /// The internal substep count for <paramref name="config"/>: the fewest in which a body at the configured top
+    /// speed moves at most the contact tolerance per internal substep, <c>Ceiling((topSpeed · substepLength) /
+    /// contactTolerance)</c>, at least 1 and bounded at <see cref="MaxInternalSubsteps"/>.
+    /// </summary>
+    public static int InternalSubstepsFor(CompiledVehicleConfig config)
+    {
+        ArgumentNullException.ThrowIfNull(config);
+        var ratio = (config.TopSpeed * config.SubstepLength) / config.ContactTolerance;
+        if (!(ratio < MaxInternalSubsteps))
+        {
+            return MaxInternalSubsteps;
+        }
+
+        var count = SimMath.TruncateToInt(MathF.Ceiling(ratio));
+        return count < 1 ? 1 : count;
+    }
+
+    /// <summary>Sizes the per-body and contact buffers for <paramref name="count"/> bodies.</summary>
+    public void Begin(int count)
+    {
+        if (_right.Length < count)
+        {
+            _right = new Vec3[count];
+            _up = new Vec3[count];
+            _forward = new Vec3[count];
+            _staticContacts = new StaticContact[checked(count * CornerCount)];
+        }
+
+        var pairs = checked((count * (count - 1)) / 2);
+        if (_pairContacts.Length < pairs)
+        {
+            _pairContacts = new PairContact[pairs];
+        }
+    }
+
+    /// <summary>
+    /// Integrates <paramref name="bodies"/>, in ascending ID, over <paramref name="substepLength"/> seconds in
+    /// place. False when a chassis's box query overflowed <see cref="QueryCandidates"/>; the bodies are then
+    /// partly stepped and the caller faults the step.
+    /// </summary>
+    public bool Step(Span<VehicleBody> bodies, float substepLength)
+    {
+        var count = bodies.Length;
+        var h = substepLength / InternalSubsteps;
+        var fall = _gravity * substepLength;
+        for (var i = 0; i < count; i++)
+        {
+            ref var body = ref bodies[i];
+            var v = body.LinearVelocity;
+            body.LinearVelocity = new Vec3(v.X, v.Y - fall, v.Z);
+        }
+
+        for (var n = 0; n < InternalSubsteps; n++)
+        {
+            _staticCount = 0;
+            _pairCount = 0;
+            for (var i = 0; i < count; i++)
+            {
+                if (!StaticContacts(i, in bodies[i], h))
+                {
+                    return false;
+                }
+            }
+
+            PairContacts(bodies, h);
+            for (var pass = 0; pass < ContactIterations; pass++)
+            {
+                for (var c = 0; c < _staticCount; c++)
+                {
+                    SolveStatic(ref _staticContacts[c], bodies);
+                }
+
+                for (var p = 0; p < _pairCount; p++)
+                {
+                    SolvePair(ref _pairContacts[p], bodies);
+                }
+            }
+
+            for (var i = 0; i < count; i++)
+            {
+                Integrate(ref bodies[i], h);
+            }
+        }
+
+        return true;
+    }
+
+    // ---------------------------------------------------------------- chassis against the static world
+
+    /// <summary>Finds body <paramref name="index"/>'s static contacts for an internal substep of <paramref name="h"/>; false when its box query overflowed.</summary>
+    private bool StaticContacts(int index, in VehicleBody body, float h)
+    {
+        Quat.Axes(body.Orientation, out var right, out var up, out var forward);
+        _right[index] = right;
+        _up[index] = up;
+        _forward[index] = forward;
+        var position = body.Position;
+        var linear = body.LinearVelocity;
+        var angular = body.AngularVelocity;
+        var centre = position + (up * _offsetY);
+        var min = centre;
+        var max = centre;
+        for (var k = 0; k < CornerCount; k++)
+        {
+            var sx = (k & 1) == 0 ? -_halfExtents.X : _halfExtents.X;
+            var sy = (k & 2) == 0 ? -_halfExtents.Y : _halfExtents.Y;
+            var sz = (k & 4) == 0 ? -_halfExtents.Z : _halfExtents.Z;
+            var corner = ((centre + (right * sx)) + (up * sy)) + (forward * sz);
+            var pointVelocity = linear + Vec3.Cross(angular, corner - position);
+            var end = corner + (pointVelocity * h);
+            _corners[k] = corner;
+            _ends[k] = end;
+            min = Min(Min(min, corner), end);
+            max = Max(Max(max, corner), end);
+        }
+
+        var found = Query(
+            min.X - QueryMargin,
+            min.Y - QueryMargin,
+            min.Z - QueryMargin,
+            max.X + QueryMargin,
+            max.Y + QueryMargin,
+            max.Z + QueryMargin);
+        if (found < 0)
+        {
+            return false;
+        }
+
+        for (var k = 0; k < CornerCount; k++)
+        {
+            var corner = _corners[k];
+            var end = _ends[k];
+            if (!FirstHit(corner, end, centre, found, out var faceIndex, out var normal)
+                && !FirstHit(centre, end, centre, found, out faceIndex, out normal))
+            {
+                continue;
+            }
+
+            var arm = corner - position;
+            var gap = Vec3.Dot(corner - _faces[faceIndex].A, normal);
+            ref var contact = ref _staticContacts[_staticCount];
+            _staticCount++;
+            Tangents(normal, out var tangent1, out var tangent2);
+            contact.Body = index;
+            contact.Arm = arm;
+            contact.Normal = normal;
+            contact.Tangent1 = tangent1;
+            contact.Tangent2 = tangent2;
+            contact.NormalMass = EffectiveMass(arm, normal, right, up, forward);
+            contact.Tangent1Mass = EffectiveMass(arm, tangent1, right, up, forward);
+            contact.Tangent2Mass = EffectiveMass(arm, tangent2, right, up, forward);
+            contact.Bias = gap >= 0f ? -(gap / h) : SimMath.Min((-gap * RecoveryRate) / h, MaxRecoveryVelocity);
+            contact.NormalImpulse = 0f;
+            contact.Tangent1Impulse = 0f;
+            contact.Tangent2Impulse = 0f;
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// The first of the <paramref name="found"/> candidates that segment <paramref name="from"/> →
+    /// <paramref name="to"/> meets while running against its front (up for a heightfield triangle, toward
+    /// <paramref name="centre"/> for a mesh triangle): the earliest along the segment, the lower index on a tie.
+    /// </summary>
+    private bool FirstHit(Vec3 from, Vec3 to, Vec3 centre, int found, out int faceIndex, out Vec3 normal)
+    {
+        var along = to - from;
+        faceIndex = -1;
+        normal = default;
+        var bestT = 0f;
+        for (var c = 0; c < found; c++)
+        {
+            var id = _candidates[c];
+            ref readonly var face = ref _faces[id];
+            var front = face.Normal;
+            if (face.DoubleSided && Vec3.Dot(centre - face.A, front) < 0f)
+            {
+                front = new Vec3(-front.X, -front.Y, -front.Z);
+            }
+
+            if (!(Vec3.Dot(along, front) < 0f) || !SegmentTriangle(from, along, face.A, face.B, face.C, out var t))
+            {
+                continue;
+            }
+
+            if (faceIndex < 0 || t < bestT)
+            {
+                faceIndex = id;
+                bestT = t;
+                normal = front;
+            }
+        }
+
+        return faceIndex >= 0;
+    }
+
+    /// <summary>
+    /// Whether segment <paramref name="p"/> → p + <paramref name="pq"/> meets triangle (<paramref name="a"/>,
+    /// <paramref name="b"/>, <paramref name="c"/>) from either side, inclusive of its edges, and the fraction t at
+    /// which it meets its plane: the signed volumes of the core's segment query (Ericson, §5.3.4) from the
+    /// segment's start, and t = (n·pa) / (n·pq), kept in [0, 1].
+    /// </summary>
+    private static bool SegmentTriangle(Vec3 p, Vec3 pq, Vec3 a, Vec3 b, Vec3 c, out float t)
+    {
+        var pa = a - p;
+        var pb = b - p;
+        var pc = c - p;
+        var u = Vec3.Dot(pq, Vec3.Cross(pc, pb));
+        var v = Vec3.Dot(pq, Vec3.Cross(pa, pc));
+        var w = Vec3.Dot(pq, Vec3.Cross(pb, pa));
+        var inside = (u >= 0f && v >= 0f && w >= 0f) || (u <= 0f && v <= 0f && w <= 0f);
+        var inPlane = u == 0f && v == 0f && w == 0f;
+        var plane = Vec3.Cross(b - a, c - a);
+        var denominator = Vec3.Dot(plane, pq);
+        if (!inside || inPlane || denominator == 0f)
+        {
+            t = 0f;
+            return false;
+        }
+
+        t = Vec3.Dot(plane, pa) / denominator;
+        return t >= 0f && t <= 1f;
+    }
+
+    /// <summary>
+    /// Writes into the candidate buffer the faces whose bounds overlap the box (inclusive), ascending and
+    /// without duplicates, each kept only in the grid cell that holds (max(face.minX, minX), max(face.minZ,
+    /// minZ)), as the core's box query does; returns the count, or −1 when they do not fit.
+    /// </summary>
+    private int Query(float minX, float minY, float minZ, float maxX, float maxY, float maxZ)
+    {
+        var count = 0;
+        var cx0 = CellX(minX);
+        var cx1 = CellX(maxX);
+        var cz0 = CellZ(minZ);
+        var cz1 = CellZ(maxZ);
+        for (var cz = cz0; cz <= cz1; cz++)
+        {
+            for (var cx = cx0; cx <= cx1; cx++)
+            {
+                var cell = (cz * _cellsX) + cx;
+                for (var k = _cellStart[cell]; k < _cellStart[cell + 1]; k++)
+                {
+                    var id = _cellFaces[k];
+                    ref readonly var face = ref _faces[id];
+                    if (face.Min.X > maxX || face.Max.X < minX
+                        || face.Min.Y > maxY || face.Max.Y < minY
+                        || face.Min.Z > maxZ || face.Max.Z < minZ)
+                    {
+                        continue;
+                    }
+
+                    if (CellX(SimMath.Max(face.Min.X, minX)) != cx || CellZ(SimMath.Max(face.Min.Z, minZ)) != cz)
+                    {
+                        continue;
+                    }
+
+                    if (count == _candidates.Length)
+                    {
+                        return -1;
+                    }
+
+                    var at = count;
+                    while (at > 0 && _candidates[at - 1] > id)
+                    {
+                        _candidates[at] = _candidates[at - 1];
+                        at--;
+                    }
+
+                    _candidates[at] = id;
+                    count++;
+                }
+            }
+        }
+
+        return count;
+    }
+
+    private int CellX(float x) => System.Math.Clamp(SimMath.FloorToInt((x - _originX) / _cellSize), 0, _cellsX - 1);
+
+    private int CellZ(float z) => System.Math.Clamp(SimMath.FloorToInt((z - _originZ) / _cellSize), 0, _cellsZ - 1);
+
+    /// <summary>One pass of a static contact's inelastic normal impulse, then its Coulomb friction.</summary>
+    private void SolveStatic(ref StaticContact contact, Span<VehicleBody> bodies)
+    {
+        ref var body = ref bodies[contact.Body];
+        var right = _right[contact.Body];
+        var up = _up[contact.Body];
+        var forward = _forward[contact.Body];
+
+        var speed = Vec3.Dot(body.LinearVelocity + Vec3.Cross(body.AngularVelocity, contact.Arm), contact.Normal);
+        var impulse = contact.NormalImpulse + ((contact.Bias - speed) * contact.NormalMass);
+        if (!(impulse > 0f))
+        {
+            impulse = 0f;
+        }
+
+        var change = impulse - contact.NormalImpulse;
+        contact.NormalImpulse = impulse;
+        Apply(ref body, contact.Arm, contact.Normal * change, right, up, forward);
+
+        var velocity = body.LinearVelocity + Vec3.Cross(body.AngularVelocity, contact.Arm);
+        var first = contact.Tangent1Impulse - (Vec3.Dot(velocity, contact.Tangent1) * contact.Tangent1Mass);
+        var second = contact.Tangent2Impulse - (Vec3.Dot(velocity, contact.Tangent2) * contact.Tangent2Mass);
+        var limit = _friction * contact.NormalImpulse;
+        var lengthSquared = (first * first) + (second * second);
+        if (lengthSquared > limit * limit)
+        {
+            var scale = limit / SimMath.Sqrt(lengthSquared);
+            first *= scale;
+            second *= scale;
+        }
+
+        var friction = (contact.Tangent1 * (first - contact.Tangent1Impulse)) + (contact.Tangent2 * (second - contact.Tangent2Impulse));
+        contact.Tangent1Impulse = first;
+        contact.Tangent2Impulse = second;
+        Apply(ref body, contact.Arm, friction, right, up, forward);
+    }
+
+    // ---------------------------------------------------------------- chassis against chassis
+
+    /// <summary>Finds the pairs (lower ID, higher ID) whose boxes are within reach of each other in an internal substep of <paramref name="h"/>.</summary>
+    private void PairContacts(Span<VehicleBody> bodies, float h)
+    {
+        var count = bodies.Length;
+        var reachBase = (2f * _boundingRadius) + _tolerance;
+        for (var i = 0; i < count; i++)
+        {
+            ref readonly var a = ref bodies[i];
+            for (var j = i + 1; j < count; j++)
+            {
+                ref readonly var b = ref bodies[j];
+                var travel = Vec3.Length(a.LinearVelocity - b.LinearVelocity) * h;
+                var reach = reachBase + travel;
+                if (Vec3.LengthSquared(b.Position - a.Position) > reach * reach)
+                {
+                    continue;
+                }
+
+                var separation = ChassisBox.Separation(a.Position, a.Orientation, b.Position, b.Orientation, _halfExtents, _offsetY, out var axis);
+                if (separation > _tolerance + travel)
+                {
+                    continue;
+                }
+
+                ref var contact = ref _pairContacts[_pairCount];
+                _pairCount++;
+                contact.A = i;
+                contact.B = j;
+                contact.Axis = axis;
+                contact.MaxClosing = separation >= 0f
+                    ? separation / h
+                    : -SimMath.Min((-separation * RecoveryRate) / h, MaxRecoveryVelocity);
+                contact.Mass = _mass * 0.5f;
+                contact.Impulse = 0f;
+            }
+        }
+    }
+
+    /// <summary>One pass of a pair's inelastic normal impulse along its axis, at the centres of mass.</summary>
+    private void SolvePair(ref PairContact contact, Span<VehicleBody> bodies)
+    {
+        ref var a = ref bodies[contact.A];
+        ref var b = ref bodies[contact.B];
+        var closing = Vec3.Dot(a.LinearVelocity - b.LinearVelocity, contact.Axis);
+        var impulse = contact.Impulse + ((closing - contact.MaxClosing) * contact.Mass);
+        if (!(impulse > 0f))
+        {
+            impulse = 0f;
+        }
+
+        var change = (impulse - contact.Impulse) * _inverseMass;
+        contact.Impulse = impulse;
+        var delta = contact.Axis * change;
+        a.LinearVelocity = a.LinearVelocity - delta;
+        b.LinearVelocity = b.LinearVelocity + delta;
+    }
+
+    // ---------------------------------------------------------------- the rigid body
+
+    /// <summary>Applies impulse <paramref name="impulse"/> at arm <paramref name="arm"/> to <paramref name="body"/>, whose axes are given.</summary>
+    private void Apply(ref VehicleBody body, Vec3 arm, Vec3 impulse, Vec3 right, Vec3 up, Vec3 forward)
+    {
+        body.LinearVelocity = body.LinearVelocity + (impulse * _inverseMass);
+        body.AngularVelocity = body.AngularVelocity + InverseInertiaWorld(Vec3.Cross(arm, impulse), right, up, forward);
+    }
+
+    /// <summary>The effective mass of an impulse along unit <paramref name="direction"/> at <paramref name="arm"/>: <c>1 / (1/m + (r × d)·I_w⁻¹(r × d))</c>.</summary>
+    private float EffectiveMass(Vec3 arm, Vec3 direction, Vec3 right, Vec3 up, Vec3 forward)
+    {
+        var turn = Vec3.Cross(arm, direction);
+        var inverse = _inverseMass + Vec3.Dot(turn, InverseInertiaWorld(turn, right, up, forward));
+        return inverse > 0f ? 1f / inverse : 0f;
+    }
+
+    /// <summary>The compiled inverse inertia rotated into the world frame, applied to <paramref name="x"/>: <c>R diag(I⁻¹) Rᵀ x</c>.</summary>
+    private Vec3 InverseInertiaWorld(Vec3 x, Vec3 right, Vec3 up, Vec3 forward) =>
+        ((right * (_inverseInertia.X * Vec3.Dot(right, x))) + (up * (_inverseInertia.Y * Vec3.Dot(up, x))))
+        + (forward * (_inverseInertia.Z * Vec3.Dot(forward, x)));
+
+    /// <summary>Semi-implicit Euler over <paramref name="h"/>: the position by the velocity, the orientation by <c>(h / 2) (ω ⊗ q)</c>, normalised.</summary>
+    private static void Integrate(ref VehicleBody body, float h)
+    {
+        body.Position = body.Position + (body.LinearVelocity * h);
+        var q = body.Orientation;
+        var w = body.AngularVelocity;
+        var half = 0.5f * h;
+        var x = q.X + (half * (((w.X * q.W) + (w.Y * q.Z)) - (w.Z * q.Y)));
+        var y = q.Y + (half * (((w.Y * q.W) + (w.Z * q.X)) - (w.X * q.Z)));
+        var z = q.Z + (half * (((w.Z * q.W) + (w.X * q.Y)) - (w.Y * q.X)));
+        var s = q.W - (half * (((w.X * q.X) + (w.Y * q.Y)) + (w.Z * q.Z)));
+        var lengthSquared = (((x * x) + (y * y)) + (z * z)) + (s * s);
+        if (!(lengthSquared > 0f) || !float.IsFinite(lengthSquared))
+        {
+            return;
+        }
+
+        var inverse = 1f / SimMath.Sqrt(lengthSquared);
+        body.Orientation = new Quat(x * inverse, y * inverse, z * inverse, s * inverse);
+    }
+
+    /// <summary>Two unit tangents of unit <paramref name="normal"/>: t1 = normalised(n × a) with a world up, or world X when n is near up; t2 = n × t1.</summary>
+    private static void Tangents(Vec3 normal, out Vec3 tangent1, out Vec3 tangent2)
+    {
+        var reference = MathF.Abs(normal.Y) < UpTangentLimit ? new Vec3(0f, 1f, 0f) : new Vec3(1f, 0f, 0f);
+        var cross = Vec3.Cross(normal, reference);
+        var length = Vec3.Length(cross);
+        tangent1 = new Vec3(cross.X / length, cross.Y / length, cross.Z / length);
+        tangent2 = Vec3.Cross(normal, tangent1);
+    }
+
+    private static Vec3 Min(Vec3 a, Vec3 b) => new(SimMath.Min(a.X, b.X), SimMath.Min(a.Y, b.Y), SimMath.Min(a.Z, b.Z));
+
+    private static Vec3 Max(Vec3 a, Vec3 b) => new(SimMath.Max(a.X, b.X), SimMath.Max(a.Y, b.Y), SimMath.Max(a.Z, b.Z));
+
+    /// <summary>One static triangle as the model collides with it: its vertices, unit normal and bounds.</summary>
+    private readonly struct Face
+    {
+        private Face(StaticTriangle triangle, Vec3 normal, bool usable)
+        {
+            A = triangle.A;
+            B = triangle.B;
+            C = triangle.C;
+            Normal = normal;
+            DoubleSided = triangle.Kind == StaticTriangleKind.MeshDoubleSided;
+            Usable = usable;
+            Min = FixtureModel.Min(FixtureModel.Min(triangle.A, triangle.B), triangle.C);
+            Max = FixtureModel.Max(FixtureModel.Max(triangle.A, triangle.B), triangle.C);
+        }
+
+        public Vec3 A { get; }
+
+        public Vec3 B { get; }
+
+        public Vec3 C { get; }
+
+        /// <summary>The unit normal of (B − A) × (C − A): up for a heightfield triangle.</summary>
+        public Vec3 Normal { get; }
+
+        public Vec3 Min { get; }
+
+        public Vec3 Max { get; }
+
+        /// <summary>A mesh triangle, which collides from both sides; a heightfield triangle collides from above only.</summary>
+        public bool DoubleSided { get; }
+
+        /// <summary>False for a triangle with no normal, which is never indexed (the core drops degenerate triangles first).</summary>
+        public bool Usable { get; }
+
+        public static Face Create(in StaticTriangle triangle)
+        {
+            var cross = Vec3.Cross(triangle.B - triangle.A, triangle.C - triangle.A);
+            var lengthSquared = Vec3.LengthSquared(cross);
+            if (!(lengthSquared > 0f) || !float.IsFinite(lengthSquared))
+            {
+                return new Face(triangle, default, false);
+            }
+
+            var length = SimMath.Sqrt(lengthSquared);
+            return new Face(triangle, new Vec3(cross.X / length, cross.Y / length, cross.Z / length), true);
+        }
+    }
+
+    /// <summary>A corner's contact with a static triangle, for one internal substep.</summary>
+    private struct StaticContact
+    {
+        public int Body;
+        public Vec3 Arm;
+        public Vec3 Normal;
+        public Vec3 Tangent1;
+        public Vec3 Tangent2;
+        public float NormalMass;
+        public float Tangent1Mass;
+        public float Tangent2Mass;
+        public float Bias;
+        public float NormalImpulse;
+        public float Tangent1Impulse;
+        public float Tangent2Impulse;
+    }
+
+    /// <summary>Two chassis's contact along their separating axis, for one internal substep.</summary>
+    private struct PairContact
+    {
+        public int A;
+        public int B;
+        public Vec3 Axis;
+        public float MaxClosing;
+        public float Mass;
+        public float Impulse;
+    }
+}

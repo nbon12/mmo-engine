@@ -1078,13 +1078,20 @@ spans) or, failing that, the arena (a low obstacle) before T083 is written.
 **Decision**:
 
 - **`src/MmoEngine.SimCore.Vehicles.Fixture/`**, engine-neutral C# under the full analyzer with no
-  exemption, behind `IVehicleEngine`: semi-implicit Euler integration with gravity; quaternion update
-  with normalisation; a fixed internal substep count derived from the configured top speed and contact
-  tolerance (bounded, every loop with a fixed bound); chassis-against-static by the box's corners against
-  the core world (box query, then a segment sweep of each corner for continuous collision) with an
-  inelastic normal impulse and Coulomb friction at μ_c; chassis-against-chassis by the core's
-  oriented-box separating-axis test with an inelastic normal impulse. It never takes part in a real
-  decision.
+  exemption, behind `IVehicleEngine`: semi-implicit Euler integration with gravity, which lowers each
+  velocity by gravity × the substep length once per `Step` call, before any position moves; quaternion
+  update with normalisation; a fixed internal substep count derived from the configured top speed and
+  contact tolerance, ⌈topSpeed × substepLength / contactTolerance⌉ in [1, 64] (every loop with a fixed
+  bound); chassis-against-static by the box's corners against the core's kept triangles, the ones `Load`
+  is given, on the fixture's own grid with the core's box-query rules (box query, then a segment sweep of
+  each corner over the internal substep for continuous collision, or, when the sweep meets nothing, the
+  segment from the box's centre to the corner's end, for a corner that starts behind a surface) with an
+  inelastic normal impulse (a corner in front may close its gap exactly; one behind is pushed out at 0.2
+  of its depth per internal substep, at most 1 m/s) and Coulomb friction at μ_c, over four
+  sequential-impulse passes; chassis-against-chassis by the core's oriented-box separating-axis test with
+  an inelastic normal impulse along its axis at the centres of mass. *Settled in implementation (tasks.md
+  T047, plan.md):* the gravity rule, the grid, the centre segment and the pass count. It never takes part
+  in a real decision.
 - **The committed fault table** `simcore/vehicles/fixtures/fault-table.json` lists one fault per check
   of US1 scenarios 1 to 11 and one per FR-037 status row a vehicle model can cause, each with its target
   check, status, reason code and expected measured value. Model faults are selected by the fixture's

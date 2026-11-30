@@ -14,13 +14,16 @@
   },
   "engineSettings": {
     "integrator": "semi-implicit Euler",
+    "gravity": "once per substep call, before the internal substeps",
     "orientationUpdate": "quaternion, normalised",
     "internalSubsteps": "from the configured top speed and contact tolerance",
     "maxInternalSubsteps": 64,
-    "staticContacts": "box corners by box query, then a corner segment sweep",
-    "chassisContacts": "oriented-box separating-axis test",
+    "staticContacts": "box corners by box query, then a corner segment sweep, else the segment from the box centre to the corner's end",
+    "chassisContacts": "oriented-box separating-axis test, impulse at the centres of mass",
     "normalImpulse": "inelastic",
-    "friction": "Coulomb at chassisFriction"
+    "friction": "Coulomb at chassisFriction",
+    "contactIterations": 4,
+    "recovery": "0.2 of the depth per internal substep, at most 1 m/s"
   },
   "historyFreeMode": "stateless",
   "identityInputs": [

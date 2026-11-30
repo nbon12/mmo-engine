@@ -1149,3 +1149,17 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   stops at binding errors (a missing, unknown, repeated or non-number member) before any rule runs. A rule whose
   bound names another field runs only when that field passes its own rule. `SelectionConfigValidator.Load(path)`
   reads a file of at most 1 MiB for the commands that take one. selection-config.md's Rules now say so.
+- T047: research R22 had the fixture's corners meet "the core world" by box query and segment sweep, but
+  `IVehicleEngine.Load` hands an engine only the kept triangles, so `FixtureModel` indexes those triangles
+  on its own uniform grid (4 m cells, at most 1,024 a side) with the core's box-query rules: inclusive
+  bounds, each face kept only in the cell of its reference point, IDs ascending. The geometry is the core's
+  bit for bit. Gravity lowers each velocity once per `Step` call, before the internal substeps. Applied per
+  internal substep, it would leave a chassis that the wheel model holds up with exactly gravity × dt
+  committing a downward velocity of gravity × dt × (n − 1) / 2n at every step: 0.16 m/s at 30 Hz and
+  0.24 m/s at 20 Hz, against T028's 0.1 m/s rest bound. A corner whose sweep meets nothing is also tested on
+  the segment from the box's centre to the corner's end, so a corner left a few ulps behind a surface is
+  pushed out (at most 1 m/s) instead of sinking. Chassis against chassis is a linear impulse at the centres
+  of mass. Four contact passes per internal substep. A chassis whose box query passes 4,096 candidates
+  faults the step (`EngineFault`, the fixture's detail 7). `fixture.json`'s `engineSettings` name the
+  gravity rule, the passes and the recovery. `EngineCatalog.Create("fixture", root, fault)` refuses a fault
+  the fixture does not hold with `ArgumentException`; only `none` exists until T073. R22 says so.
