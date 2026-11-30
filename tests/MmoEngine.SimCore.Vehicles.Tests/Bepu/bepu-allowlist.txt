@@ -1,0 +1,118 @@
+# Bepu's member allowlist (specs/016-vehicle-physics-selection/research.md R7; tasks.md T075).
+#
+# Every BepuPhysics and BepuUtilities type and member the adapter src/MmoEngine.SimCore.Vehicles.Bepu may
+# reference. BepuAllowlistTests reads the built adapter's metadata and fails on any Bepu reference missing
+# here, and fails if this list names a member research R7 bans: the constraints that call
+# MathHelper.FastReciprocal or FastReciprocalSquareRoot (CenterDistanceConstraint, CenterDistanceLimit,
+# AreaConstraint, VolumeConstraint and their companion types), the BepuUtilities helpers that call Math.Sin,
+# Cos, Tan or Acos in double (Matrix3x3.CreateFromAxisAngle, Matrix.CreateFromAxisAngle,
+# QuaternionEx.CreateFromAxisAngle, CreateFromYawPitchRoll, Slerp, GetAngleFromQuaternion) and the
+# SwingLimit.MaximumSwingAngle setter. Angles reach Bepu only as vectors and quaternions the core computed.
+#
+# One entry per line: <type>, a type the adapter may name, or <type>::<member>, which admits every overload
+# of that member on that type and the type itself. Types are metadata full names (a nested type after a +,
+# a generic arity after a backtick); members are metadata names (.ctor, get_X, set_X, a field's name).
+# Adding an entry is a review decision: check the member's body for double trigonometry and for the
+# reciprocal estimates first (research R7); Bepu's Vector256 paths are the vector pin's business (R8).
+
+# The simulation: create, rebuild every substep, step, dispose (research R5, R7).
+BepuPhysics.Simulation::Create
+BepuPhysics.Simulation::Clear
+BepuPhysics.Simulation::Timestep
+BepuPhysics.Simulation::Dispose
+BepuPhysics.Simulation::get_Bodies
+BepuPhysics.Simulation::get_BroadPhase
+BepuPhysics.Simulation::get_NarrowPhase
+BepuPhysics.Simulation::get_Shapes
+BepuPhysics.Simulation::get_Statics
+BepuPhysics.SimulationAllocationSizes::Bodies
+BepuPhysics.SimulationAllocationSizes::Statics
+BepuPhysics.SimulationAllocationSizes::Islands
+BepuPhysics.SimulationAllocationSizes::ShapesPerType
+BepuPhysics.SimulationAllocationSizes::Constraints
+BepuPhysics.SimulationAllocationSizes::ConstraintsPerTypeBatch
+BepuPhysics.SimulationAllocationSizes::ConstraintCountPerBodyEstimate
+BepuPhysics.SolveDescription::.ctor
+BepuPhysics.ITimestepper
+BepuUtilities.IThreadDispatcher
+
+# The history-free mode's pair-cache workaround (research R5).
+BepuPhysics.CollisionDetection.NarrowPhase::PairCache
+BepuPhysics.CollisionDetection.PairCache::Mapping
+BepuUtilities.Collections.QuickDictionary`3::Clear
+BepuPhysics.CollisionDetection.CollidablePair
+BepuPhysics.CollisionDetection.CollidablePairComparer
+BepuPhysics.CollisionDetection.ConstraintCache
+
+# The no-op broad-phase refinement schedules (research R7).
+BepuPhysics.CollisionDetection.BroadPhase::set_ActiveRefinementSchedule
+BepuPhysics.CollisionDetection.BroadPhase::set_StaticRefinementSchedule
+BepuPhysics.CollisionDetection.BroadPhase+RefinementScheduler::.ctor
+BepuPhysics.Trees.Tree
+
+# Shapes: the static mesh and the chassis box in a one-child compound (research R4).
+BepuPhysics.Collidables.Shapes::Add
+BepuPhysics.Collidables.TypedIndex
+BepuPhysics.Collidables.Triangle::.ctor
+BepuPhysics.Collidables.Mesh::.ctor
+BepuPhysics.Collidables.Box::HalfWidth
+BepuPhysics.Collidables.Box::HalfHeight
+BepuPhysics.Collidables.Box::HalfLength
+BepuPhysics.Collidables.Compound::.ctor
+BepuPhysics.Collidables.Compound::Children
+BepuPhysics.Collidables.CompoundChild::LocalOrientation
+BepuPhysics.Collidables.CompoundChild::LocalPosition
+BepuPhysics.Collidables.CompoundChild::ShapeIndex
+
+# The static.
+BepuPhysics.Statics::Add
+BepuPhysics.StaticDescription::.ctor
+BepuPhysics.StaticHandle
+
+# The chassis bodies: added in ascending vehicle ID, read back after the step.
+BepuPhysics.Bodies::Add
+BepuPhysics.Bodies::get_Item
+BepuPhysics.BodyHandle
+BepuPhysics.BodyReference::get_Pose
+BepuPhysics.BodyReference::get_Velocity
+BepuPhysics.BodyDescription::CreateDynamic
+BepuPhysics.BodyActivityDescription::.ctor
+BepuPhysics.BodyInertia::InverseMass
+BepuPhysics.BodyInertia::InverseInertiaTensor
+BepuPhysics.BodyVelocity::.ctor
+BepuPhysics.BodyVelocity::Linear
+BepuPhysics.BodyVelocity::Angular
+BepuPhysics.RigidPose::.ctor
+BepuPhysics.RigidPose::Position
+BepuPhysics.RigidPose::Orientation
+BepuPhysics.Collidables.CollidableDescription::.ctor
+BepuPhysics.Collidables.ContinuousDetection::Continuous
+BepuUtilities.Symmetric3x3::XX
+BepuUtilities.Symmetric3x3::YX
+BepuUtilities.Symmetric3x3::YY
+BepuUtilities.Symmetric3x3::ZX
+BepuUtilities.Symmetric3x3::ZY
+BepuUtilities.Symmetric3x3::ZZ
+
+# The narrow-phase callbacks: friction, contact spring, recovery velocity.
+BepuPhysics.CollisionDetection.INarrowPhaseCallbacks
+BepuPhysics.CollisionDetection.IContactManifold`1
+BepuPhysics.CollisionDetection.ConvexContactManifold
+BepuPhysics.CollisionDetection.PairMaterialProperties::.ctor
+BepuPhysics.Constraints.SpringSettings::.ctor
+BepuPhysics.Collidables.CollidableReference::get_Mobility
+BepuPhysics.Collidables.CollidableMobility
+
+# The pose-integrator callbacks: gravity, lane by lane.
+BepuPhysics.IPoseIntegratorCallbacks
+BepuPhysics.AngularIntegrationMode
+BepuPhysics.BodyInertiaWide
+BepuPhysics.BodyVelocityWide::Linear
+BepuUtilities.Vector3Wide::Y
+BepuUtilities.QuaternionWide
+
+# The world-owned pool and its buffers.
+BepuUtilities.Memory.BufferPool::.ctor
+BepuUtilities.Memory.BufferPool::Take
+BepuUtilities.Memory.BufferPool::Clear
+BepuUtilities.Memory.Buffer`1::get_Item

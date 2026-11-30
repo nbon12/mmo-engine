@@ -818,8 +818,10 @@ internal static class StreamsCommand
     /// <summary>
     /// <paramref name="engine"/>'s server factory from <see cref="EngineCatalog.Create"/>, with its pin file and
     /// identity inputs under the working directory and <paramref name="fault"/> as the fault in effect. An engine
-    /// that is not built prints its own line (such as <c>rapier: not built; …</c>); a refused fault, pin file or
-    /// identity input prints a <c>&lt;command&gt;: </c> line; each returns false, which the command exits 2 for.
+    /// that is not built prints its own line (such as <c>rapier: not built; …</c>), and so does a process without
+    /// Bepu's vector pin (<c>Bepu needs DOTNET_PreferredVectorBitWidth=128: …</c>, research R8), the only two
+    /// <see cref="InvalidOperationException"/>s the catalog throws; a refused fault, pin file or identity input
+    /// prints a <c>&lt;command&gt;: </c> line; each returns false, which the command exits 2 for.
     /// </summary>
     internal static bool TryCreateEngine(string commandName, string engine, string? fault, TextWriter stderr, out IVehicleEngineFactory engines)
     {
@@ -828,7 +830,7 @@ internal static class StreamsCommand
             engines = EngineCatalog.Create(engine, Directory.GetCurrentDirectory(), fault);
             return true;
         }
-        catch (EngineNotBuiltException ex)
+        catch (InvalidOperationException ex)
         {
             stderr.Write($"{ex.Message}\n");
         }

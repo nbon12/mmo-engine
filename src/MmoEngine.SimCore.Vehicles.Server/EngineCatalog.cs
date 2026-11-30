@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using MmoEngine.SimCore.Vehicles.Bepu;
 using MmoEngine.SimCore.Vehicles.Fixture;
 
 namespace MmoEngine.SimCore.Vehicles.Server;
@@ -15,9 +16,11 @@ namespace MmoEngine.SimCore.Vehicles.Server;
 /// An engine that has no server factory is refused with <see cref="EngineNotBuiltException"/>, whose
 /// message a command prints on stderr before it exits 2: Rapier, while its fit check fails (research R12),
 /// with <c>rapier: not built; its fit check failed criterion (c), see the selection report</c>; Jolt, in
-/// slice 1, with <c>jolt: not built in this slice</c>. Bepu's entry is added with its factory (tasks.md T075);
-/// until then it is refused the same way, naming the task. The fixture's factory runs with the fault in effect
-/// (the pin file's <c>fault</c> member or <c>--fault</c>), which must be one of its <see cref="FaultCode"/>s.
+/// slice 1, with <c>jolt: not built in this slice</c>. Bepu's factory is built only after its vector guard
+/// (<see cref="VectorWidthGuard.Require128"/>, research R8) admits the process, so a process without
+/// <c>DOTNET_PreferredVectorBitWidth=128</c> gets the guard's <see cref="InvalidOperationException"/> and no Bepu
+/// world; it takes no fault. The fixture's factory runs with the fault in effect (the pin file's <c>fault</c> member
+/// or <c>--fault</c>), which must be one of its <see cref="FaultCode"/>s.
 /// </para>
 /// <para>
 /// Names are matched ordinally: <c>Fixture</c> is not <c>fixture</c>.
@@ -114,6 +117,10 @@ public static class EngineCatalog
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="engine"/> is not one of <see cref="Names"/>, or <paramref name="fault"/> is refused.</exception>
     /// <exception cref="EngineNotBuiltException">The engine has no server factory; the message says why.</exception>
+    /// <exception cref="InvalidOperationException">The engine is Bepu and the process does not run with its vector pin (<see cref="VectorWidthGuard.Require128"/>); the message names the variable.</exception>
+    /// <exception cref="IOException">The pin file or an identity input cannot be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">The pin file or an identity input may not be read.</exception>
+    /// <exception cref="InvalidDataException">The pin file is refused, or names another engine.</exception>
     public static IVehicleEngineFactory Create(string engine, string repositoryRoot, string? fault = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
@@ -123,9 +130,7 @@ public static class EngineCatalog
             Jolt => throw new EngineNotBuiltException(JoltNotBuilt),
 
             Fixture => CreateFixture(repositoryRoot, fault),
-
-            // tasks.md T075 builds Bepu's factory, with Identity(engine, repositoryRoot, fault).
-            Bepu => throw new EngineNotBuiltException($"{Bepu}: its engine factory is not built yet (tasks.md T075)"),
+            Bepu => CreateBepu(repositoryRoot, fault),
             _ => throw Unknown(engine),
         };
     }
@@ -147,6 +152,18 @@ public static class EngineCatalog
 
         var identity = new EngineIdentity(EngineCode.Fixture, pin.Release, EngineIdentityFingerprint.Compute(pin, repositoryRoot, fault));
         return new FixtureEngineFactory(identity, code);
+    }
+
+    /// <summary>
+    /// Bepu's factory: the vector guard first (research R8), then its identity, as <see cref="Identity"/> gives it.
+    /// Bepu takes no fault, so <paramref name="fault"/> must be null.
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The process does not run with Bepu's vector pin.</exception>
+    /// <exception cref="ArgumentException"><paramref name="fault"/> is given.</exception>
+    private static BepuEngineFactory CreateBepu(string repositoryRoot, string? fault)
+    {
+        VectorWidthGuard.Require128();
+        return new BepuEngineFactory(Identity(Bepu, repositoryRoot, fault));
     }
 
     private static ArgumentException Unknown(string? engine) =>

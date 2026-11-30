@@ -71,7 +71,7 @@ public static class VehicleChecks
     /// <returns>One result per scenario run, in scenario order.</returns>
     /// <exception cref="ArgumentException">An argument is null or empty, a scenario is not one of <see cref="Scenarios"/>, or the engine or fault is refused.</exception>
     /// <exception cref="EngineNotBuiltException">The engine has no server factory.</exception>
-    /// <exception cref="VehicleChecksException">A check cannot run; the message says why.</exception>
+    /// <exception cref="VehicleChecksException">A check cannot run, or the process fails the engine's <see cref="VectorWidthGuard"/>; the message says why.</exception>
     public static IReadOnlyList<CheckResult> Run(
         string engine,
         string repositoryRoot,
@@ -100,6 +100,11 @@ public static class VehicleChecks
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
             throw new VehicleChecksException($"{engine}: {ex.Message}", ex);
+        }
+        catch (InvalidOperationException ex) when (ex is not EngineNotBuiltException)
+        {
+            // The catalog's process guard (VectorWidthGuard, research R8): its message names the variable the process lacks.
+            throw new VehicleChecksException(ex.Message, ex);
         }
 
         var streams = ReadStreams(streamsDirectory, selected.SelectMany(StreamsOf).Distinct(StringComparer.Ordinal).ToArray());

@@ -1407,3 +1407,25 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   compression rows (half travel 0.525 m, full travel 0.35 m, bottomed out 0.30 m above the ground); the fault
   table's `under-steer` detail reads "radius error above 35%". With the streams recorded, `vehicles checks --engine
   fixture` passes all eleven checks: US1.5's landing penetration is 0.0226 m against 0.03 m, the closest margin.
+- T075: the contract gave the vector guard's message as one fixed text, `…Vector<float>.Count is 8 and Vector256 is
+  hardware-accelerated`, which is false for a process that fails the guard another way (`MaxVectorTBitWidth=128`
+  gives a count of 4 with `Vector256` still accelerated). `VectorWidthGuard.Require128()` names the process's own
+  count and acceleration in the same sentence, which on a default x64 process is exactly the contract's text;
+  contracts/engine-adapter.md and T075's text say so, and `VectorWidthGuardTests` matches only the sentence's
+  start, as before. The commands print it and exit 2: `StreamsCommand.TryCreateEngine` catches the catalog's
+  `InvalidOperationException`s (the not-built refusals and the guard, the only two `EngineCatalog.Create` throws),
+  and `VehicleChecks.Run` turns the guard's refusal into `VehicleChecksException`, which `vehicles checks` exits 2
+  for. The adapter settles what the contract left open: the chassis is a `Compound` with one `Box` child at
+  (0, `chassisOffsetY`, 0), since Bepu integrates about the body origin and a compound builder would recentre the
+  child; unconstrained chassis are integrated over the solver's substeps like constrained ones, so a chassis that
+  meets the ground mid-step was integrated one way; `Load` releases any earlier `Simulation` and `BufferPool`
+  first, since US1 scenario 9 loads one instance twice; a world with no triangle has no static; and `Step` faults
+  with its own detail 7 on a substep length that is not positive and finite, which Bepu's `Timestep` would throw
+  on. The allowlist holds exactly the 67 members and 17 types the built adapter references.
+- T076: Bepu's 14 streams were recorded at identity `bepu 2.5.0-beta.33 eb60ee52c10d1405` in 7 s, and a second
+  recording into a scratch folder gave the same file hashes. On this machine (x64, the vector pin) `vehicles
+  checks --engine bepu` gives 9 pass and 2 fail: US1.5's landing penetration is 0.0372 m and US1.6's `pile-up`
+  penetration 0.0497 m, against the 0.03 m contact tolerance; US1.8 to US1.11 pass, so the history-free mode holds
+  reset equivalence on the committed streams. These verdicts are evidence the selection records (tasks.md, "Real
+  engines' verdicts"), so no test asserts them and the adapter's settings, which the pin file fixes (research R7),
+  were not tuned to them.

@@ -107,9 +107,19 @@ Bepu's adapter passes angles only as vectors and quaternions and references only
 committed allowlist (`BepuAllowlistTests`, research R7).
 
 **Bepu's vector pin.** `BepuEngineFactory` is created only through `EngineCatalog` (server) or the Bepu
-host (browser). On the server, `VectorWidthGuard.Require128()` runs first and throws
-`InvalidOperationException("Bepu needs DOTNET_PreferredVectorBitWidth=128: Vector<float>.Count is 8 and Vector256 is hardware-accelerated")`
-otherwise (research R8).
+host (browser). On the server, `VectorWidthGuard.Require128()` runs first and, unless `Vector<float>.Count`
+is 4 and `Vector256` is not hardware-accelerated, throws
+`InvalidOperationException("Bepu needs DOTNET_PreferredVectorBitWidth=128: Vector<float>.Count is <count> and Vector256 is <hardware-accelerated|not hardware-accelerated>")`
+with the process's own values, which on a default x64 process reads
+`Bepu needs DOTNET_PreferredVectorBitWidth=128: Vector<float>.Count is 8 and Vector256 is hardware-accelerated`
+(research R8). The commands print it and exit 2 ([vehicles-cli.md](vehicles-cli.md), Engines).
+
+**Bepu's chassis.** Bepu integrates a body about its origin, so the chassis is a `Compound` with one `Box`
+child (the configured half-extents as `HalfWidth`, `HalfHeight` and `HalfLength`) at (0, `chassisOffsetY`, 0)
+with the identity orientation, never a box recentred by a compound builder. Unconstrained chassis are
+integrated over the solver's substeps like constrained ones (`AllowSubstepsForUnconstrainedBodies` true), and
+gravity is the pose integrator's only velocity change. `Load` releases any earlier `Simulation` and
+`BufferPool` before it builds its own, so an instance loaded twice starts from nothing (US1 scenario 9).
 
 ## Native ABI
 
