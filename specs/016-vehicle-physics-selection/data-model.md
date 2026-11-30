@@ -127,8 +127,8 @@ steps with the neutral input.
 
 | Buttons held | Effect |
 | --- | --- |
-| `Forward` | throttle: drive force forward, cut back over the last `driveCutbackFraction` of `topSpeed` |
-| `Back` | brake while the forward speed is above `reverseEngageSpeed`; reverse drive (up to `reverseTopSpeed`) once it is at or below it |
+| `Forward` | throttle: drive force forward, cut back over the last `driveCutbackFraction` of `topSpeed`, split equally over the four wheels, each wheel in contact transmitting its quarter |
+| `Back` | brake while the forward speed is above `reverseEngageSpeed`; reverse drive (up to `reverseTopSpeed`, split over the wheels as `Forward`'s) once it is at or below it |
 | `Forward` and `Back` | brake (Back wins) |
 | `Left` / `Right` | steering target −/+`MaxSteerAngle` (both or neither: 0), approached at `steerRateDegPerSecond` |
 | any other bit | no effect on a vehicle |

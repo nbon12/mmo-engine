@@ -103,13 +103,19 @@ branch of FR-033). No engine's own vehicle layer is used.
      contact's lateral velocity through the contact's effective mass. The pair is clipped to the
      friction circle μ·F·dt. The four wheels are solved with a fixed number of Gauss–Seidel passes
      (`vehicles.tireSolverIterations`), each pass updating the chassis velocity it reads.
+     *Settled in implementation (tasks.md T039, plan.md):* every wheel is driven, so the drive (or
+     reverse) impulse is (driveForce · dt) / 4 for each wheel in contact and a wheel off the ground
+     transmits nothing, as the per-wheel brake cap m·b·dt/4 assumes; the suspension impulse (step 3)
+     acts along the hit triangle's normal, turned to face against the ray, at the ray's hit point.
   5. Apply the impulses to the chassis velocity the core owns: Δv = ΣJ / m and
      Δω = I_w⁻¹ · Σ(r × J), with the configured mass and the core-computed inertia rotated into the
      world frame.
   6. Hand the bodies to the adapter, which writes them into its engine, steps it by the substep's
      length and reads them back (R13).
 - **Wheel spin** is the forward contact speed divided by the radius while the wheel is in contact, and
-  is held while it is airborne. It never feeds back into a force.
+  is held while it is airborne. It never feeds back into a force. *Settled in implementation (tasks.md
+  T039, plan.md):* the contact speed is ((v + ω × r)·rolling) / radius, read from the velocities the
+  substep starts from, before its impulses.
 
 **Rationale**:
 

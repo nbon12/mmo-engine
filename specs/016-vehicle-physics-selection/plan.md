@@ -1093,7 +1093,10 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   later step with vehicles then faults with `EngineFault` and Begin's detail. A world with no vehicle makes no
   engine call, the core checks the bodies read back after every call (so a NaN names the field the engine
   returned, whatever K), and a vehicle configuration compiled at another rate than the world's is refused
-  with `ArgumentException`. engine-adapter.md's Faults bullet says so.
+  with `ArgumentException`. engine-adapter.md's Faults bullet says so. 015's `ReasonCodeTests` pinned
+  `StepFaultCode` at 3 members, so it now pins `VehicleOutOfBounds` = 3, `EngineFault` = 4 and 5 members,
+  data-model.md's Reason and outcome codes table giving both values; T041's text and Phase 2's Independent Test
+  say so.
 - T022: `StateLengthIsPPlusSixPlusTheRecords`' eight-vehicle row gave vehicle 0 a `linearVelocity.z` of
   `-0.25f * 0`, which is −0: the writer commits it as +0, as the contract says, while the row's independent
   oracle wrote −0's bits, so the row failed on canonicalisation rather than layout. The row now computes
@@ -1130,7 +1133,8 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   repeated or non-relative identity input, and a `fault` member in any pin file but the fixture's, where it is
   required; a refusal is an `InvalidDataException` reading `<path>: <member>: <reason>`. The identity-preserving
   faults are `EngineIdentityFingerprint.IdentityPreservingFaults` (the two browser faults), since the fault table
-  lands with T073, which keeps its `identityPreserving` rows equal to that list; `--fault` with another engine, or a
+  lands with T073, which keeps its `identityPreserving` rows equal to that list and T062's
+  `TheTableHasOneFaultPerCheckAndStatusRow` checks it; `--fault` with another engine, or a
   code that is not lowercase letters, digits and single hyphens, is `ArgumentException`. The committed pin files'
   identity inputs are the adapter's project file and, for Bepu, its `packages.lock.json`; changes to the adapter's
   or the fixture model's code are covered by `adapterRevision`, as the contract says of the shims.

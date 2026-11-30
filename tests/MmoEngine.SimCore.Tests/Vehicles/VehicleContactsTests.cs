@@ -126,8 +126,9 @@ public sealed class VehicleContactsTests
     /// overlapping → overlapping), nor does a pair that stays outside (0.5 → 0.035 m) or leaves; a pair that
     /// leaves and comes back begins again;</description></item>
     /// <item><description>the separation is the oriented boxes': a chassis yawed 90° is reached along its
-    /// length, and one rolled onto its roof has its box below its centre of mass (the offset applied), so it
-    /// touches the chassis below it 0.02 m sooner than an unrotated box would;</description></item>
+    /// length, and one rolled onto its roof has its box below its centre of mass (the offset applied),
+    /// 2 × chassisOffsetY = 0.5 m lower than an unrotated box, so at y = 2.87 it is 0.02 m from the chassis
+    /// below and its contact begins, where an unrotated box would still be 0.52 m away;</description></item>
     /// <item><description>the first step after a load uses the loaded poses: the stage keeps nothing between
     /// calls, so a stage that has first derived an unrelated history (the pair crossing the other way) gives,
     /// from the loaded poses on, exactly the events of a fresh stage.</description></item>
