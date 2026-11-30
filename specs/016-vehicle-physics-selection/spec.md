@@ -145,7 +145,7 @@ do not use the engine under test (FR-011).
 3. **Given** a vehicle on flat terrain at 5 m/s with full steering held, **When** it is stepped for
    up to 15 seconds, **Then** the check passes only if four things hold: its heading turns in one
    direction only; it completes 360 degrees of heading change within the 15 seconds; its speed stays
-   within 5 ± 0.5 m/s; and the turn's radius is within 25% of the configured wheelbase divided by the
+   within 5 ± 0.5 m/s; and the turn's radius is within 35% of the configured wheelbase divided by the
    tangent of the configured maximum steering angle. The radius is that of the least-squares circle
    through the chassis positions over that turn, in the horizontal plane. The stream holds the
    throttle with a recording governor: when the stream is recorded, `Forward` is pressed on exactly
@@ -156,9 +156,10 @@ do not use the engine under test (FR-011).
    tolerance, measured against the core's collision world, and the vehicle ends upright.
 5. **Given** a ramp in the static meshes, approached at the scenario's stated speed, **When** the
    vehicle drives up it, **Then** the check passes only if the vehicle leaves the ramp's lip with all
-   four wheels out of contact: the run of steps with no wheel in contact starts within 3 steps of the
+   four wheels out of contact: the run of steps with no wheel in contact starts within 4 steps of the
    step at which the chassis centre crosses the lip, because the rear wheels leave it after the centre
-   does. It must land beyond the lip without penetrating the terrain or meshes
+   does and a step's wheel contacts are those of the rays cast at its start. It must land beyond the
+   lip without penetrating the terrain or meshes
    by more than the contact tolerance, measured against the core's collision world. And it must be
    upright with all four wheels in contact within 2 seconds of landing.
 6. **Given** two vehicles coasting into each other head-on, side-on or rear-on at the scenario's
@@ -825,7 +826,7 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   apart from the vehicle configuration that streams carry, and from the vehicle rules. It holds:
   - the behavior tolerances of US1 scenarios 1 to 7: 95% and 2% of top speed, 10 degrees from
     upright, 1 second to wheel contact, 0.1 m/s at rest, 120% of the ideal braking distance, the
-    turning circle's 5 ± 0.5 m/s, 15 seconds and 25%, 3 steps from the lip to the airborne run, 2
+    turning circle's 5 ± 0.5 m/s, 15 seconds and 35%, 4 steps from the lip to the airborne run, 2
     seconds to settle after landing, and 3 steps and 10% for a collision;
   - the divergence window (0.5 s) and its bounds (0.05 m and 1 degree);
   - the tie band of the decision rule (10%).
@@ -1162,16 +1163,23 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
     constant deceleration b. The extra 20% allows for the step the brake takes to apply, load
     transfer, suspension pitch and tire slip. A brake that does not apply misses it by far. 0.1 m/s
     is about 3 mm per step at 30 Hz.
-  - *Turning circle within 25% of L / tan(δ).* The kinematic bicycle model ignores tire slip, which
-    widens the circle as lateral acceleration grows. The 25% is the slip allowance at 5 m/s. A
-    missing or inverted steering model drives straight or turns the other way. 15 s for the full
-    turn is several times the placeholder geometry's ideal turn at 5 m/s. The ±0.5 m/s band keeps the
-    radius measured at the stated speed.
-  - *An airborne run starting within 3 steps of the lip.* The rear wheels follow the chassis centre
+  - *Turning circle within 35% of L / tan(δ).* The kinematic bicycle model ignores the circle's
+    geometry and tire slip, which both widen it. The core's wheel model steers both front wheels to the
+    same angle, and at 5 m/s the load moves off the inner front wheel, whose grip gives way first, so the
+    turn follows the outer front wheel: the rear axle's circle is L / tan(δ) plus half the track, and
+    the chassis positions, 1.4 m ahead of it, circle wider still. With the placeholder geometry that is
+    26% over 4.0 m before any slip, so no correct engine could pass 25%, which was the first default.
+    The fixture engine measured 27.9% (tasks.md T074), and 35% keeps a slip allowance. A missing or
+    inverted steering model drives straight or turns the other way. 15 s for the full turn is several
+    times the placeholder geometry's ideal turn at 5 m/s. The ±0.5 m/s band keeps the radius measured
+    at the stated speed.
+  - *An airborne run starting within 4 steps of the lip.* The rear wheels follow the chassis centre
     over the lip by about half the wheelbase, 1.4 m with the placeholder geometry, which is 2.8 steps at
-    the ramp stream's 15 m/s and 30 Hz. So the run of steps with no wheel in contact cannot start at the
-    step the centre crosses the lip, and 3 steps allow the rear wheels to clear it. A vehicle that sticks
-    to the ramp, or is airborne only later, misses it.
+    the ramp stream's 15 m/s and 30 Hz. A committed step's wheel contacts are those of the rays cast at
+    the start of its last substep, one step behind its pose with one substep, so the first step with no
+    wheel in contact comes 3 or 4 steps after the crossing, by where in its step the centre crossed. The
+    first default, 3 steps, missed that lag, and the fixture engine's run started 4 steps after it
+    (tasks.md T074). A vehicle that sticks to the ramp, or is airborne only later, misses it.
   - *2 s to settle after landing.* A sprung chassis rebounds a few times after a jump. A vehicle that
     never regains contact misses it.
   - *A closing speed of at most 10% of the approach within 3 steps.* A solver with substeps resolves
@@ -1254,7 +1262,9 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   rounding. Wheels collide only with the static collision, and vehicle-to-vehicle collision is
   chassis box against chassis box, so the oriented-box oracle (FR-011) measures what the engines
   collide. Placeholder values: 2,000 kg, a 4.5 × 2 × 1.5 m chassis, a 20 m/s top speed (under the
-  simulator's 30 m/s ground-vehicle ceiling), 8 m/s² braking and a 35 degree steering limit. Game
+  simulator's 30 m/s ground-vehicle ceiling), 8 m/s² braking, a 35 degree steering limit and 0.35 m
+  of suspension travel, the whole rest length (with 0.25 m, the first default, the wheels bottomed out
+  on the rolling terrain's crests at full throttle and sank 0.15 m into it, tasks.md T074). Game
   design replaces them; they are configuration, so replacing them changes no code. The turning-circle
   stream's throttle is chosen when the stream is recorded (US1 scenario 3). A fixed duty cycle would
   hold 5 m/s on one engine and drift out of the band on another, which would test the drive model

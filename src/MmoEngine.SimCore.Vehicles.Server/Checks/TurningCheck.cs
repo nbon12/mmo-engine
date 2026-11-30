@@ -6,7 +6,7 @@ namespace MmoEngine.SimCore.Vehicles.Server.Checks;
 /// US1 scenario 3's oracle (FR-011; specs/016-vehicle-physics-selection/research.md R20): "Given a vehicle on flat
 /// terrain at 5 m/s with full steering held, When it is stepped for up to 15 seconds, Then the check passes only if
 /// four things hold: its heading turns in one direction only; it completes 360 degrees of heading change within the
-/// 15 seconds; its speed stays within 5 ± 0.5 m/s; and the turn's radius is within 25% of the configured wheelbase
+/// 15 seconds; its speed stays within 5 ± 0.5 m/s; and the turn's radius is within 35% of the configured wheelbase
 /// divided by the tangent of the configured maximum steering angle. The radius is that of the least-squares circle
 /// through the chassis positions over that turn, in the horizontal plane."
 /// </summary>

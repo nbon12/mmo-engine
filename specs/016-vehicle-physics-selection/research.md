@@ -168,7 +168,12 @@ branch of FR-033). No engine's own vehicle layer is used.
 - Margins are thin with the placeholders: at μ = 1 and a 1 m centre of mass, braking is 118–120%
   [measured]. The placeholders use μ = 1.2 and a 0.85 m centre of mass (R3).
 - The turning radius moves by about ±20% with step rate and substeps when the four wheels are solved
-  once each [measured]. The Gauss–Seidel passes should narrow it [estimate].
+  once each [measured]. The Gauss–Seidel passes should narrow it [estimate]. *Measured in implementation
+  (tasks.md T074):* with the core model on the fixture engine the turning circle is 27.9% wider than
+  L/tan δ at 30 Hz, and stays so with 16 tire passes, 4 substeps or μ = 3, so it is the model's geometry,
+  not slip: both front wheels steer to the same angle and the inner one, unloaded, gives way, so the turn
+  follows the outer front wheel (a rear-axle circle of L/tan δ plus half the track, 4.85 m), and the chassis
+  positions 1.4 m ahead of it circle at about 5.05 m, 26% over 4.0 m. US1 scenario 3's bound is 35%.
 - Explicit suspension forces are stable for ω·dt < 2; with the placeholders it is 0.47 at 20 Hz
   [estimate]. Landings and bottoming out are tested by US1 scenario 5.
 - Ray wheels ignore curbs and other vehicles, which the spec accepts.
@@ -199,7 +204,7 @@ branch of FR-033). No engine's own vehicle layer is used.
 - **Placeholders** (validated configuration, never tuning values): 2,000 kg; chassis 4.5 × 2 × 1.5 m
   (length × width × height), forward +Z; centre of mass 0.85 m above the ground at rest; box centre
   0.25 m above the centre of mass; wheelbase 2.8 m, track 1.7 m; wheel radius and rest length 0.35 m,
-  travel 0.25 m; k = 45,000 N/m, c = 3,800 N·s/m; μ = 1.2; drive 8,000 N; top speed 20 m/s; cut-back
+  travel 0.35 m (0.25 m until tasks.md T074, whose rolling-terrain run bottomed the wheels out); k = 45,000 N/m, c = 3,800 N·s/m; μ = 1.2; drive 8,000 N; top speed 20 m/s; cut-back
   over the last 10%; reverse 4,000 N and 5 m/s; reverse engage speed 0.1 m/s; b = 8 m/s²; 35° steering
   at 90°/s; K = 1; 4 tire passes; contact tolerance 0.03 m; μ_c = 0.5.
 
@@ -1005,11 +1010,14 @@ build (`BuildFailed`, naming both versions) rather than building a different ide
   the heading is the forward axis's angle in the horizontal plane; the turning radius is the
   least-squares circle through the chassis positions over the turn.
 - **Airborne off the ramp**: a maximal run of steps with no wheel in contact, starting within
-  `landing.lipAirborneWithinSteps` steps (3) of the step at which the chassis centre crosses the lip plane;
+  `landing.lipAirborneWithinSteps` steps (4) of the step at which the chassis centre crosses the lip plane;
   the rear wheels leave the lip about half a wheelbase after the centre (1.4 m, 2.8 steps at the stream's
   15 m/s and 30 Hz), so the run cannot start at the crossing itself. *Changed in the pre-implementation
   analysis:* the 3 steps were a constant of the check; they decide a Failed status, so they are now a
-  validated selection configuration value (FR-036); landing is the first contact step after it beyond the lip;
+  validated selection configuration value (FR-036). *Changed in implementation (tasks.md T074):* a committed
+  step's wheel contacts are those of the rays cast at the start of its last substep, one step behind its pose
+  with one substep, so the run starts 3 or 4 steps after the crossing by where in its step the centre crossed
+  (the fixture's: 4), and the placeholder is 4; landing is the first contact step after it beyond the lip;
   "settled" is all four wheels in contact and upright within ⌈2 s × rate⌉ steps of landing.
 - **Wall**: no chassis corner ends a step past the far-face plane inside the wall's extent. The course's
   thin wall is 0.1 m thick: thinner than one step's travel at top speed (1.0, 0.67 and 0.33 m at 20, 30
@@ -1180,6 +1188,11 @@ per seed:
 | 48 | 20 | 9 | 85.9 | 0 | 0 | 0 | no |
 | 49 | 30 | 6 | 70.6 | 0 | 0 | 0 | no |
 | 50 | 60 | 12 | 84.4 | 204 | 0 | 2 | no |
+
+*Re-measured in implementation* (tasks.md T074, which raised the suspension travel from 0.25 m to 0.35 m):
+the same draft 6 over seeds 1 to 50 gives 5 to 17 contact events per seed (median 9), every vehicle at least
+60.9 m, 32 seeds with a vehicle's four wheels out of contact (3 with a vehicle in flight), 52 vehicles tipped
+past 60°, no vehicle outside the arena and no step fault, so the three conditions still hold in every seed.
 
 ## R22. The fixture engine and its fault table (resolved here)
 

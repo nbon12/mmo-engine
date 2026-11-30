@@ -33,7 +33,7 @@ namespace MmoEngine.SimCore.Tests.Vehicles;
 /// start = position + R·attach and direction R·(0, −1, 0), <c>WheelRayLength</c> (rest + radius = 0.7 m) long,
 /// then met either by the core's <c>SegmentQuery</c> (hit distance = T · length) or by the world's known
 /// support plane. With hit distance d, the data model's compression is <c>rest − length</c> with
-/// length = clamp(d − radius, rest − travel, rest): 0.35 − clamp(d − 0.35, 0.1, 0.35) m with the
+/// length = clamp(d − radius, rest − travel, rest): 0.35 − clamp(d − 0.35, 0, 0.35) m with the
 /// placeholders; a ray that misses gives compression 0 and contact 0.
 /// </para>
 /// </remarks>
@@ -42,7 +42,7 @@ public sealed class WheelModelTests
     private const int WheelCount = 4;
     private const float WheelRadius = 0.35f;
     private const float RestLength = 0.35f;
-    private const float Travel = 0.25f;
+    private const float Travel = 0.35f;
     private const float AttachY = -0.26f;
     private const float MassKg = 2000f;
     private const float DriveForce = 8000f;
@@ -101,9 +101,9 @@ public sealed class WheelModelTests
         ("flat-ray-misses", "flat", 0.75),
         ("flat-ray-almost-full-length", "flat", 0.69),
         ("flat-spawn-compression", "flat", 0.591),
-        ("flat-half-travel", "flat", 0.575),
-        ("flat-full-travel", "flat", 0.45),
-        ("flat-bottomed-out", "flat", 0.40),
+        ("flat-half-travel", "flat", 0.525),
+        ("flat-full-travel", "flat", 0.35),
+        ("flat-bottomed-out", "flat", 0.30),
         ("flat-deeply-bottomed-out", "flat", 0.20),
         ("slope-2-front-more-compressed", "slope-2", 0.591),
         ("slope-10-front-bottomed-out-rear-misses", "slope-10", 0.591),
@@ -131,7 +131,8 @@ public sealed class WheelModelTests
 
     /// <summary>
     /// Rows <c>(rest length, travel, whether rest − (rest − travel) rounds above the travel in float, hz)</c>: the two
-    /// pairs the review measured overshooting, the placeholders and a pair that rounds below, at every rate.
+    /// pairs the review measured overshooting, the placeholders before tasks.md T074 (0.35/0.25 m; today's 0.35/0.35 m
+    /// subtracts 0 and cannot round) and a pair that rounds below, at every rate.
     /// </summary>
     public static TheoryData<float, float, bool, int> BottomedOutCases
     {
@@ -214,9 +215,9 @@ public sealed class WheelModelTests
     /// an upright vehicle whose attach points stand the row's distance above the ground under its origin (on
     /// flat ground from beyond the ray's 0.7 m to 0.2 m, so that the length runs from rest to past full travel;
     /// on a 2° and a 10° slope along its heading and a 6° slope across it, so each wheel's ground differs),
-    /// When one substep runs, Then each wheel's compression is 0.35 − clamp(d − 0.35, 0.1, 0.35) m for its own
+    /// When one substep runs, Then each wheel's compression is 0.35 − clamp(d − 0.35, 0, 0.35) m for its own
     /// vertical hit distance d (the attach point's height above the heightfield under it) within 1e-5 m, is
-    /// 0 when d exceeds 0.7 m, and is never below 0 or above the 0.25 m travel, bottomed out included.
+    /// 0 when d exceeds 0.7 m, and is never below 0 or above the 0.35 m travel, bottomed out included.
     /// </summary>
     [Theory]
     [MemberData(nameof(CompressionCases))]
@@ -252,9 +253,9 @@ public sealed class WheelModelTests
     /// flat ground whose attach points stand radius + (rest − travel) / 2 above it, so every wheel is bottomed out
     /// (its length clamped to rest − travel), When one substep runs, Then every wheel is in contact with a
     /// compression of at most the travel: where float rounding makes rest − (rest − travel) one step above the
-    /// travel (0.1/0.02 and 0.35/0.12 m), the compression is the travel, bit for bit; elsewhere (the placeholders'
-    /// 0.35/0.25 m, and 0.3/0.1 m, which rounds one step below), it is rest − (rest − travel), bit for bit, which
-    /// the cap leaves unchanged.
+    /// travel (0.1/0.02 and 0.35/0.12 m), the compression is the travel, bit for bit; elsewhere (0.35/0.25 m, the
+    /// placeholders before tasks.md T074, and 0.3/0.1 m, which rounds one step below), it is rest − (rest − travel),
+    /// bit for bit, which the cap leaves unchanged.
     /// </summary>
     [Theory]
     [MemberData(nameof(BottomedOutCases))]

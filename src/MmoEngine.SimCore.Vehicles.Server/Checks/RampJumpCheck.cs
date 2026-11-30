@@ -7,9 +7,10 @@ namespace MmoEngine.SimCore.Vehicles.Server.Checks;
 /// US1 scenario 5's oracle (FR-011; specs/016-vehicle-physics-selection/research.md R20): "Given a ramp in the static
 /// meshes, approached at the scenario's stated speed, When the vehicle drives up it, Then the check passes only if the
 /// vehicle leaves the ramp's lip with all four wheels out of contact: the run of steps with no wheel in contact starts
-/// within 3 steps of the step at which the chassis centre crosses the lip, because the rear wheels leave it after the
-/// centre does. It must land beyond the lip without penetrating the terrain or meshes by more than the contact
-/// tolerance, measured against the core's collision world. And it must be upright with all four wheels in contact
+/// within 4 steps of the step at which the chassis centre crosses the lip, because the rear wheels leave it after the
+/// centre does and a step's wheel contacts are those of the rays cast at its start. It must land beyond the lip
+/// without penetrating the terrain or meshes by more than the contact tolerance, measured against the core's
+/// collision world. And it must be upright with all four wheels in contact
 /// within 2 seconds of landing."
 /// </summary>
 /// <remarks>

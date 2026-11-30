@@ -49,6 +49,42 @@ namespace MmoEngine.SimCore.Vehicles.Fixture;
 /// <see cref="Begin"/>; a step allocates nothing, and every buffer is written before it is read, so nothing
 /// survives from one step to the next.
 /// </para>
+/// <para>
+/// The model faults of the fault table that need no history act here (data-model.md, Fixture engine and fault
+/// table); the engine keeps the ones that do (<see cref="FixtureEngine"/>). Each is a function of the bodies a step
+/// is given, so it changes no reload or reset, and each keeps to what only its target reaches, so it fails exactly
+/// that check. After gravity, per body, with f, u its chassis forward and up axes and s = v·f its forward speed:
+/// </para>
+/// <list type="bullet">
+/// <item><description><see cref="FaultCode.OvershootTopSpeed"/>: v gains f · (a · dt) · (Clamp((1.03 T − s) / B, 0, 1)
+/// − Clamp((T − s) / B, 0, 1)), with a = <c>driveForce / massKg</c>, T the top speed and B its cut-back band
+/// (<c>driveCutbackFraction · T</c>): added to the core's drive, that is the drive of a top speed 3% higher, which a
+/// vehicle under throttle settles at, 3.0% over T.</description></item>
+/// <item><description><see cref="FaultCode.WeakBrake"/>: for s in [0.8 T, 0.99 T), v gains f · Min(b · dt / 2, 0.99 T
+/// − s), half the braking deceleration b given back. Only a vehicle braking from top speed (<c>brake-to-stop</c>)
+/// slows through that band; one under throttle only gets there sooner and is never pushed past 0.99 T.</description></item>
+/// <item><description><see cref="FaultCode.UnderSteer"/>: for s in [4, 6] m/s, the turning test's 5 ± 1 m/s, 15% of
+/// the yaw rate ω·u is taken out of ω, so the circle widens while the governed speed stays in its band.</description></item>
+/// <item><description><see cref="FaultCode.SinksOnSlopes"/>: at a forward speed of at least half the top speed, over a
+/// heightfield triangle whose normal is not vertical (the surface a 4 m segment straight down from the centre of mass
+/// meets first), v.y loses 4 · gravity · dt more, which the suspension cannot hold, so the wheels bottom out and sink
+/// into the rolling terrain. Flat ground, where every other check drives, has a vertical normal, and the speed keeps
+/// <c>ramp-jump</c>'s start from rest on the rolling terrain's fading edge out of it.</description></item>
+/// <item><description><see cref="FaultCode.SticksToRamp"/>: over a mesh triangle that is neither level nor upright
+/// (the ramp's top, the only sloped mesh face), v.x and v.z are set to 0, so the vehicle stays on the ramp and never
+/// crosses its lip.</description></item>
+/// <item><description><see cref="FaultCode.VehiclesPassThrough"/>: no chassis-against-chassis contact is made.</description></item>
+/// <item><description><see cref="FaultCode.NoContinuousCollision"/>: a corner's sweep and its centre segment meet only
+/// the heightfield, and a mesh triangle is met only by a corner already behind it (the segment from the box's centre
+/// to the corner) at a step's first internal substep, so a chassis at speed crosses the thin wall within one step
+/// (on <c>thin-wall</c> its front corners end the step that reaches the wall past the far face). The heightfield's
+/// contacts and the chassis-against-chassis contacts are unchanged.</description></item>
+/// <item><description>In a world of more than four vehicles (the generated streams' eight; no named stream holds more
+/// than four, so no check of US1 scenarios 1 to 11 sees them): <see cref="FaultCode.CoverageParked"/> sets every
+/// velocity to 0 and moves nothing; <see cref="FaultCode.NonFiniteVelocity"/> reads vehicle 0's linear velocity y
+/// back as NaN; <see cref="FaultCode.DrivesOutOfBounds"/> reads vehicle 0 back 1 m past the heightfield's +X edge,
+/// so stage V4 faults <c>VehicleOutOfBounds</c> at <c>vehicles[0].position.x</c>.</description></item>
+/// </list>
 /// </remarks>
 internal sealed class FixtureModel
 {
@@ -82,6 +118,38 @@ internal sealed class FixtureModel
     /// <summary>A tangent is built from world up unless the normal is within about 26° of it, then from world X.</summary>
     private const float UpTangentLimit = 0.9f;
 
+    /// <summary>The most vehicles a named stream holds (<c>pile-up</c>'s four); a generated stream holds eight.</summary>
+    private const int NamedStreamMaxVehicles = 4;
+
+    /// <summary><see cref="FaultCode.OvershootTopSpeed"/>: how far above the top speed its drive cuts back to.</summary>
+    private const float OvershootFraction = 0.03f;
+
+    /// <summary><see cref="FaultCode.WeakBrake"/>: the band of forward speed, as fractions of the top speed, and the share of the braking deceleration given back.</summary>
+    private const float WeakBrakeFromFraction = 0.8f;
+
+    private const float WeakBrakeToFraction = 0.99f;
+
+    private const float WeakBrakeShare = 0.5f;
+
+    /// <summary><see cref="FaultCode.UnderSteer"/>: the band of forward speed, m/s, and the share of the yaw rate taken out.</summary>
+    private const float UnderSteerMinSpeed = 4f;
+
+    private const float UnderSteerMaxSpeed = 6f;
+
+    private const float UnderSteerShare = 0.15f;
+
+    /// <summary><see cref="FaultCode.SinksOnSlopes"/>: the extra downward acceleration, in multiples of gravity.</summary>
+    private const float SinkGravities = 4f;
+
+    /// <summary><see cref="FaultCode.SinksOnSlopes"/>: the forward speed, as a fraction of the top speed, from which it acts.</summary>
+    private const float SinkFromTopSpeedFraction = 0.5f;
+
+    /// <summary>How far below the centre of mass the surface under a body is looked for, m.</summary>
+    private const float SurfaceProbeDepth = 4f;
+
+    /// <summary><see cref="FaultCode.DrivesOutOfBounds"/>: how far past the heightfield's +X edge vehicle 0 is read back, m.</summary>
+    private const float OutOfBoundsMargin = 1f;
+
     // ---------------------------------------------------------------- the configuration
 
     private readonly float _gravity;
@@ -93,6 +161,12 @@ internal sealed class FixtureModel
     private readonly float _friction;
     private readonly float _tolerance;
     private readonly float _boundingRadius;
+    private readonly FaultCode _fault;
+    private readonly float _driveAcceleration;
+    private readonly float _topSpeed;
+    private readonly float _cutbackBand;
+    private readonly float _brakeDeceleration;
+    private readonly float _heightfieldMaxX;
 
     // ---------------------------------------------------------------- the static index
 
@@ -117,11 +191,21 @@ internal sealed class FixtureModel
     private PairContact[] _pairContacts = [];
     private int _staticCount;
     private int _pairCount;
+    private int _bodyCount;
 
-    /// <summary>The model for <paramref name="config"/> over <paramref name="triangles"/>, the core's kept triangles in triangle-ID order.</summary>
-    public FixtureModel(ReadOnlySpan<StaticTriangle> triangles, CompiledVehicleConfig config)
+    /// <summary>
+    /// The model for <paramref name="config"/> over <paramref name="triangles"/>, the core's kept triangles in
+    /// triangle-ID order, running with <paramref name="fault"/> (only the model faults this class's remarks list act
+    /// here; any other runs the plain model).
+    /// </summary>
+    public FixtureModel(ReadOnlySpan<StaticTriangle> triangles, CompiledVehicleConfig config, FaultCode fault)
     {
         ArgumentNullException.ThrowIfNull(config);
+        _fault = fault;
+        _driveAcceleration = config.DriveForce / config.MassKg;
+        _topSpeed = config.TopSpeed;
+        _cutbackBand = config.DriveCutbackFraction * config.TopSpeed;
+        _brakeDeceleration = config.BrakeDeceleration;
         _gravity = config.Gravity;
         _mass = config.MassKg;
         _inverseMass = 1f / config.MassKg;
@@ -141,6 +225,7 @@ internal sealed class FixtureModel
         var minZ = float.PositiveInfinity;
         var maxX = float.NegativeInfinity;
         var maxZ = float.NegativeInfinity;
+        var heightfieldMaxX = float.NegativeInfinity;
         for (var i = 0; i < triangles.Length; i++)
         {
             ref readonly var triangle = ref triangles[i];
@@ -149,6 +234,11 @@ internal sealed class FixtureModel
             if (!face.Usable)
             {
                 continue;
+            }
+
+            if (!face.DoubleSided)
+            {
+                heightfieldMaxX = SimMath.Max(heightfieldMaxX, face.Max.X);
             }
 
             minX = SimMath.Min(minX, face.Min.X);
@@ -164,6 +254,9 @@ internal sealed class FixtureModel
             maxX = 0f;
             maxZ = 0f;
         }
+
+        // The playable area is the heightfield's extent; a world of meshes only falls back to theirs.
+        _heightfieldMaxX = heightfieldMaxX > float.NegativeInfinity ? heightfieldMaxX : maxX;
 
         _originX = minX;
         _originZ = minZ;
@@ -247,6 +340,7 @@ internal sealed class FixtureModel
     /// <summary>Sizes the per-body and contact buffers for <paramref name="count"/> bodies.</summary>
     public void Begin(int count)
     {
+        _bodyCount = count;
         if (_right.Length < count)
         {
             _right = new Vec3[count];
@@ -270,6 +364,18 @@ internal sealed class FixtureModel
     public bool Step(Span<VehicleBody> bodies, float substepLength)
     {
         var count = bodies.Length;
+        var generated = _bodyCount > NamedStreamMaxVehicles;
+        if (generated && _fault == FaultCode.CoverageParked)
+        {
+            for (var i = 0; i < count; i++)
+            {
+                bodies[i].LinearVelocity = default;
+                bodies[i].AngularVelocity = default;
+            }
+
+            return true;
+        }
+
         var h = substepLength / InternalSubsteps;
         var fall = _gravity * substepLength;
         for (var i = 0; i < count; i++)
@@ -277,6 +383,7 @@ internal sealed class FixtureModel
             ref var body = ref bodies[i];
             var v = body.LinearVelocity;
             body.LinearVelocity = new Vec3(v.X, v.Y - fall, v.Z);
+            VelocityFault(ref body, substepLength);
         }
 
         for (var n = 0; n < InternalSubsteps; n++)
@@ -285,13 +392,17 @@ internal sealed class FixtureModel
             _pairCount = 0;
             for (var i = 0; i < count; i++)
             {
-                if (!StaticContacts(i, in bodies[i], h))
+                if (!StaticContacts(i, in bodies[i], h, n == 0))
                 {
                     return false;
                 }
             }
 
-            PairContacts(bodies, h);
+            if (_fault != FaultCode.VehiclesPassThrough)
+            {
+                PairContacts(bodies, h);
+            }
+
             for (var pass = 0; pass < ContactIterations; pass++)
             {
                 for (var c = 0; c < _staticCount; c++)
@@ -311,13 +422,148 @@ internal sealed class FixtureModel
             }
         }
 
+        if (generated && count > 0)
+        {
+            ref var first = ref bodies[0];
+            if (_fault == FaultCode.NonFiniteVelocity)
+            {
+                var v = first.LinearVelocity;
+                first.LinearVelocity = new Vec3(v.X, float.NaN, v.Z);
+            }
+            else if (_fault == FaultCode.DrivesOutOfBounds)
+            {
+                var p = first.Position;
+                first.Position = new Vec3(_heightfieldMaxX + OutOfBoundsMargin, p.Y, p.Z);
+            }
+        }
+
         return true;
     }
+
+    // ---------------------------------------------------------------- the faults that act on a body's velocities
+
+    /// <summary>
+    /// The velocity faults of this class's remarks (<see cref="FaultCode.OvershootTopSpeed"/> to
+    /// <see cref="FaultCode.SticksToRamp"/>) on <paramref name="body"/>, after gravity, for a step of
+    /// <paramref name="dt"/> seconds; nothing for any other fault.
+    /// </summary>
+    private void VelocityFault(ref VehicleBody body, float dt)
+    {
+        if (_fault is < FaultCode.OvershootTopSpeed or > FaultCode.SticksToRamp)
+        {
+            return;
+        }
+
+        Quat.Axes(body.Orientation, out _, out var up, out var forward);
+        var v = body.LinearVelocity;
+        var speed = Vec3.Dot(v, forward);
+        switch (_fault)
+        {
+            case FaultCode.OvershootTopSpeed:
+                {
+                    var faulted = SimMath.Clamp(((_topSpeed + (_topSpeed * OvershootFraction)) - speed) / _cutbackBand, 0f, 1f);
+                    var plain = SimMath.Clamp((_topSpeed - speed) / _cutbackBand, 0f, 1f);
+                    body.LinearVelocity = v + (forward * ((_driveAcceleration * dt) * (faulted - plain)));
+                    break;
+                }
+
+            case FaultCode.WeakBrake:
+                {
+                    var ceiling = _topSpeed * WeakBrakeToFraction;
+                    if (speed >= _topSpeed * WeakBrakeFromFraction && speed < ceiling)
+                    {
+                        var given = SimMath.Min((_brakeDeceleration * dt) * WeakBrakeShare, ceiling - speed);
+                        body.LinearVelocity = v + (forward * given);
+                    }
+
+                    break;
+                }
+
+            case FaultCode.UnderSteer:
+                if (speed >= UnderSteerMinSpeed && speed <= UnderSteerMaxSpeed)
+                {
+                    var w = body.AngularVelocity;
+                    body.AngularVelocity = w - (up * (Vec3.Dot(w, up) * UnderSteerShare));
+                }
+
+                break;
+
+            case FaultCode.SinksOnSlopes:
+                if (speed >= _topSpeed * SinkFromTopSpeedFraction
+                    && SurfaceBelow(body.Position, out var ground)
+                    && !_faces[ground].DoubleSided
+                    && !IsLevel(_faces[ground].Normal))
+                {
+                    body.LinearVelocity = new Vec3(v.X, v.Y - ((SinkGravities * _gravity) * dt), v.Z);
+                }
+
+                break;
+
+            case FaultCode.SticksToRamp:
+                if (SurfaceBelow(body.Position, out var surface) && _faces[surface].DoubleSided && IsSloped(_faces[surface].Normal))
+                {
+                    body.LinearVelocity = new Vec3(0f, v.Y, 0f);
+                }
+
+                break;
+
+            default:
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The usable triangle that the segment from <paramref name="point"/> straight down <see cref="SurfaceProbeDepth"/>
+    /// meets first (the lower index on a tie), from either side; false when it meets none or the query overflows.
+    /// </summary>
+    private bool SurfaceBelow(Vec3 point, out int faceIndex)
+    {
+        faceIndex = -1;
+        var found = Query(
+            point.X - QueryMargin,
+            point.Y - SurfaceProbeDepth,
+            point.Z - QueryMargin,
+            point.X + QueryMargin,
+            point.Y,
+            point.Z + QueryMargin);
+        var down = new Vec3(0f, -SurfaceProbeDepth, 0f);
+        var bestT = 0f;
+        for (var c = 0; c < found; c++)
+        {
+            var id = _candidates[c];
+            ref readonly var face = ref _faces[id];
+            if (!SegmentTriangle(point, down, face.A, face.B, face.C, out var t))
+            {
+                continue;
+            }
+
+            if (faceIndex < 0 || t < bestT)
+            {
+                faceIndex = id;
+                bestT = t;
+            }
+        }
+
+        return faceIndex >= 0;
+    }
+
+    /// <summary>
+    /// The surfaces a corner's sweep and its centre segment meet: both, or with
+    /// <see cref="FaultCode.NoContinuousCollision"/> the heightfield only, its meshes being met only by a corner already
+    /// behind one at the first internal substep.
+    /// </summary>
+    private Surfaces Swept => _fault == FaultCode.NoContinuousCollision ? Surfaces.Heightfield : Surfaces.All;
+
+    /// <summary>Whether unit <paramref name="normal"/> is vertical, so its triangle is level.</summary>
+    private static bool IsLevel(Vec3 normal) => normal.X == 0f && normal.Z == 0f;
+
+    /// <summary>Whether unit <paramref name="normal"/> is neither vertical nor horizontal, so its triangle is a slope.</summary>
+    private static bool IsSloped(Vec3 normal) => !IsLevel(normal) && normal.Y != 0f;
 
     // ---------------------------------------------------------------- chassis against the static world
 
     /// <summary>Finds body <paramref name="index"/>'s static contacts for an internal substep of <paramref name="h"/>; false when its box query overflowed.</summary>
-    private bool StaticContacts(int index, in VehicleBody body, float h)
+    private bool StaticContacts(int index, in VehicleBody body, float h, bool firstInternalSubstep)
     {
         Quat.Axes(body.Orientation, out var right, out var up, out var forward);
         _right[index] = right;
@@ -359,8 +605,11 @@ internal sealed class FixtureModel
         {
             var corner = _corners[k];
             var end = _ends[k];
-            if (!FirstHit(corner, end, centre, found, out var faceIndex, out var normal)
-                && !FirstHit(centre, end, centre, found, out faceIndex, out normal))
+            if (!FirstHit(corner, end, centre, found, Swept, out var faceIndex, out var normal)
+                && !FirstHit(centre, end, centre, found, Swept, out faceIndex, out normal)
+                && !(_fault == FaultCode.NoContinuousCollision
+                    && firstInternalSubstep
+                    && FirstHit(centre, corner, centre, found, Surfaces.Meshes, out faceIndex, out normal)))
             {
                 continue;
             }
@@ -392,7 +641,7 @@ internal sealed class FixtureModel
     /// <paramref name="to"/> meets while running against its front (up for a heightfield triangle, toward
     /// <paramref name="centre"/> for a mesh triangle): the earliest along the segment, the lower index on a tie.
     /// </summary>
-    private bool FirstHit(Vec3 from, Vec3 to, Vec3 centre, int found, out int faceIndex, out Vec3 normal)
+    private bool FirstHit(Vec3 from, Vec3 to, Vec3 centre, int found, Surfaces surfaces, out int faceIndex, out Vec3 normal)
     {
         var along = to - from;
         faceIndex = -1;
@@ -402,6 +651,11 @@ internal sealed class FixtureModel
         {
             var id = _candidates[c];
             ref readonly var face = ref _faces[id];
+            if ((surfaces & (face.DoubleSided ? Surfaces.Meshes : Surfaces.Heightfield)) == 0)
+            {
+                continue;
+            }
+
             var front = face.Normal;
             if (face.DoubleSided && Vec3.Dot(centre - face.A, front) < 0f)
             {
@@ -709,6 +963,20 @@ internal sealed class FixtureModel
             var length = SimMath.Sqrt(lengthSquared);
             return new Face(triangle, new Vec3(cross.X / length, cross.Y / length, cross.Z / length), true);
         }
+    }
+
+    /// <summary>Which kinds of static triangle a segment test considers.</summary>
+    [Flags]
+    private enum Surfaces
+    {
+        /// <summary>The heightfield's triangles.</summary>
+        Heightfield = 1,
+
+        /// <summary>The meshes' triangles.</summary>
+        Meshes = 2,
+
+        /// <summary>Every triangle.</summary>
+        All = Heightfield | Meshes,
     }
 
     /// <summary>A corner's contact with a static triangle, for one internal substep.</summary>

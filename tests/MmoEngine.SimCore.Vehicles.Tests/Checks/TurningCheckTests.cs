@@ -12,7 +12,7 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Checks;
 /// flat terrain at 5 m/s with full steering held, When it is stepped for up to 15 seconds, Then the check
 /// passes only if four things hold: its heading turns in one direction only; it completes 360 degrees of
 /// heading change within the 15 seconds; its speed stays within 5 ± 0.5 m/s; and the turn's radius is within
-/// 25% of the configured wheelbase divided by the tangent of the configured maximum steering angle. The radius
+/// 35% of the configured wheelbase divided by the tangent of the configured maximum steering angle. The radius
 /// is that of the least-squares circle through the chassis positions over that turn, in the horizontal
 /// plane." Each row is a synthetic trajectory (<see cref="SyntheticTrajectories"/>) that sets exactly the
 /// clause it decides; no engine steps it.
@@ -81,10 +81,10 @@ public sealed class TurningCheckTests
         new("the speed at 4.5 m/s at one step") { EventSpeed = 4.5f },
         new("the speed at 5.51 m/s at one step") { EventSpeed = 5.51f, Fails = Failing.Speed },
         new("the speed at 4.49 m/s at one step") { EventSpeed = 4.49f, Fails = Failing.Speed },
-        new("a radius 24.99% above the ideal") { RadiusFactor = 1.2499 },
-        new("a radius 24.99% below the ideal") { RadiusFactor = 0.7501 },
-        new("a radius 25.01% above the ideal") { RadiusFactor = 1.2501, Fails = Failing.Radius },
-        new("a radius 25.01% below the ideal") { RadiusFactor = 0.7499, Fails = Failing.Radius },
+        new("a radius 34.99% above the ideal") { RadiusFactor = 1.3499 },
+        new("a radius 34.99% below the ideal") { RadiusFactor = 0.6501 },
+        new("a radius 35.01% above the ideal") { RadiusFactor = 1.3501, Fails = Failing.Radius },
+        new("a radius 35.01% below the ideal") { RadiusFactor = 0.6499, Fails = Failing.Radius },
     ];
 
     /// <summary>The committed selection configuration.</summary>
@@ -108,8 +108,9 @@ public sealed class TurningCheckTests
     /// step it reverses at; 360° completed at 14.9 s passes, and not completed by 15 s fails with the heading
     /// change reached (360 × 15 / 15.1 degrees) against 360; a speed of 5.5 or 4.5 m/s at one step passes and
     /// 5.51 or 4.49 m/s fails with |speed − 5| against 0.5, naming that step; and a least-squares radius
-    /// 24.99% above or below the ideal passes, and 25.01% above or below fails with the radius error 0.2501
-    /// against 0.25. Each failure is <c>BehaviorCheckFailed</c> for scenario US1.3.
+    /// 34.99% above or below the ideal passes, and 35.01% above or below fails with the radius error 0.3501
+    /// against 0.35 (<c>turning.maxRadiusError</c>, 0.25 until tasks.md T074). Each failure is
+    /// <c>BehaviorCheckFailed</c> for scenario US1.3.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -120,6 +121,7 @@ public sealed class TurningCheckTests
         var ideal = (double)vehicles.Wheelbase / System.Math.Tan(vehicles.MaxSteerAngle);
         Assert.True(System.Math.Abs(ideal - 4.0) < 0.01, $"the placeholders' ideal radius is {ideal} m, not 4.0 m");
         var selection = Thresholds.Value;
+        Assert.Equal(0.35m, selection.Turning.MaxRadiusError);
         var eventStep = (int)System.Math.Ceiling(EventSeconds * hz);
         var trajectory = Trajectory(definition, hz, ideal, eventStep);
         Assert.Equal((int)(Seconds * hz), trajectory.Steps.Count);

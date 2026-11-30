@@ -83,7 +83,7 @@ public sealed class FaultTableTests
     [
         new("overshoot-top-speed", Model, false, "US1.1", "Failed", "BehaviorCheckFailed", "US1 scenario 1, overshoot 3.0%"),
         new("weak-brake", Model, false, "US1.2", "Failed", "BehaviorCheckFailed", "US1 scenario 2, distance above 120%"),
-        new("under-steer", Model, false, "US1.3", "Failed", "BehaviorCheckFailed", "US1 scenario 3, radius error above 25%"),
+        new("under-steer", Model, false, "US1.3", "Failed", "BehaviorCheckFailed", "US1 scenario 3, radius error above 35%"),
         new("sinks-on-slopes", Model, false, "US1.4", "Failed", "BehaviorCheckFailed", "US1 scenario 4, penetration above the tolerance"),
         new("sticks-to-ramp", Model, false, "US1.5", "Failed", "BehaviorCheckFailed", "US1 scenario 5, no airborne phase"),
         new("vehicles-pass-through", Model, false, "US1.6", "Failed", "BehaviorCheckFailed", "US1 scenario 6, penetration above the tolerance"),

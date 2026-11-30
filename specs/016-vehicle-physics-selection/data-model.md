@@ -265,8 +265,8 @@ candidate's commands are its own. The coverage conditions (FR-010): every seed h
 contact event and every vehicle travels at least 50 m (path length, the summed distance between
 consecutive committed centres of mass); at least one seed has a vehicle with all four wheels out of
 contact. On the fixture every seed meets them, with 5 to 17 contact events per seed, every path at least
-60.9 m, and 34 seeds with a vehicle's four wheels out of contact, mostly vehicles tipped onto their sides
-(research R21, Risks).
+60.9 m, and 32 seeds with a vehicle's four wheels out of contact, mostly vehicles tipped onto their sides
+(research R21, Risks; 34 with the 0.25 m suspension travel before tasks.md T074).
 
 ## Steady-state stepping source
 
@@ -300,8 +300,8 @@ side), kept out of every stream (FR-036). Shape and rules: [contracts/selection-
 | --- | --- |
 | `acceleration` | `minFractionOfTopSpeed` 0.95, `maxOvershootFraction` 0.02, `durationSeconds` 10, `maxTiltDeg` 10, `wheelContactAfterSeconds` 1 |
 | `braking` | `restSpeed` 0.1, `maxDistanceFraction` 1.20 |
-| `turning` | `targetSpeed` 5, `speedBand` 0.5, `maxSeconds` 15, `maxRadiusError` 0.25 |
-| `landing` | `settleSeconds` 2, `lipAirborneWithinSteps` 3 |
+| `turning` | `targetSpeed` 5, `speedBand` 0.5, `maxSeconds` 15, `maxRadiusError` 0.35 |
+| `landing` | `settleSeconds` 2, `lipAirborneWithinSteps` 4 |
 | `collision` | `withinSteps` 3, `maxClosingSpeedFraction` 0.10 |
 | `divergence` | `windowSeconds` 0.5, `maxPositionErrorMetres` 0.05, `maxOrientationErrorDeg` 1 |
 | `decision` | `tieBand` 0.10 |
@@ -317,7 +317,7 @@ from `simcore/vehicles/engines/fixture.json`, or from `--fault` on the commands 
 | --- | --- | --- | --- | --- |
 | `overshoot-top-speed` | model | US1.1 | Failed | `BehaviorCheckFailed`: US1 scenario 1, overshoot 3.0% |
 | `weak-brake` | model | US1.2 | Failed | `BehaviorCheckFailed`: US1 scenario 2, distance above 120% |
-| `under-steer` | model | US1.3 | Failed | `BehaviorCheckFailed`: US1 scenario 3, radius error above 25% |
+| `under-steer` | model | US1.3 | Failed | `BehaviorCheckFailed`: US1 scenario 3, radius error above 35% |
 | `sinks-on-slopes` | model | US1.4 | Failed | `BehaviorCheckFailed`: US1 scenario 4, penetration above the tolerance |
 | `sticks-to-ramp` | model | US1.5 | Failed | `BehaviorCheckFailed`: US1 scenario 5, no airborne phase |
 | `vehicles-pass-through` | model | US1.6 | Failed | `BehaviorCheckFailed`: US1 scenario 6, penetration above the tolerance |
@@ -338,6 +338,24 @@ from `simcore/vehicles/engines/fixture.json`, or from `--fault` on the commands 
 
 A lock cannot be written under the analyzer, so the `TakesLock` row is tested on the native lock test
 library and the instrumented fixture assembly instead (research R16).
+
+*Settled in implementation (tasks.md T073):* an engine sees only the chassis bodies, never a command, a wheel or
+a stream's name, so each model fault acts on what its target looks like from there and keeps to what only its
+target's stream reaches. `overshoot-top-speed` adds the drive difference of a top speed 3% higher with the same
+cut-back band; `weak-brake` gives back half the braking deceleration for a forward speed in [0.8, 0.99) of top
+speed; `under-steer` takes 15% of the yaw rate out at forward speeds of 4 to 6 m/s; `sinks-on-slopes` adds
+4 g downward at a forward speed of at least half the top speed over a heightfield triangle whose normal is not
+vertical; `sticks-to-ramp` cancels the horizontal velocity over a sloped mesh face (the ramp's top), so the
+vehicle never crosses the lip; `vehicles-pass-through` makes no chassis-against-chassis contact;
+`no-continuous-collision` sweeps no corner against the meshes, which only a corner already behind one meets at a
+step's first internal substep; `state-survives-reload` keeps the instance's step count across `Load` and nudges
+every body after a `Load` that finds it nonzero; `hidden-accumulator` counts the seconds since `Begin` and
+nudges every body once they pass 2 s (after `rejected-commands`' last rejected step, at 1.33 s);
+`rejected-command-applied` keeps two steps of history and, when the drive the core applied stops at a forward
+speed between 0.5 and 4.5 m/s, applies the rejected command's brake. `non-finite-velocity`,
+`drives-out-of-bounds` and `coverage-parked` act only in a world of more than four vehicles, the generated
+streams' eight (no named stream holds more than four), the steady-state source's `steady-8` included. The
+code's remarks (`FixtureModel`, `FixtureEngine`) give each rule.
 
 The two stream input faults are never committed as stream bytes. `stale-expected-hash` is the fixture's
 committed `flat-accel-30hz` with one expected hash flipped in its lowest bit, and `other-identity-stream` is

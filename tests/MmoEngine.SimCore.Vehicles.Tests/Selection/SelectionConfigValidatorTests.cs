@@ -80,9 +80,9 @@ public sealed class SelectionConfigValidatorTests
         ["turning.targetSpeed"] = "5",
         ["turning.speedBand"] = "0.5",
         ["turning.maxSeconds"] = "15",
-        ["turning.maxRadiusError"] = "0.25",
+        ["turning.maxRadiusError"] = "0.35",
         ["landing.settleSeconds"] = "2",
-        ["landing.lipAirborneWithinSteps"] = "3",
+        ["landing.lipAirborneWithinSteps"] = "4",
         ["collision.withinSteps"] = "3",
         ["collision.maxClosingSpeedFraction"] = "0.1",
         ["divergence.windowSeconds"] = "0.5",
@@ -183,7 +183,7 @@ public sealed class SelectionConfigValidatorTests
         ("turning.maxSeconds", "16"),
         ("turning.maxRadiusError", "0.3"),
         ("landing.settleSeconds", "3"),
-        ("landing.lipAirborneWithinSteps", "4"),
+        ("landing.lipAirborneWithinSteps", "5"),
         ("collision.withinSteps", "4"),
         ("collision.maxClosingSpeedFraction", "0.2"),
         ("divergence.windowSeconds", "0.6"),
@@ -333,10 +333,10 @@ public sealed class SelectionConfigValidatorTests
         Assert.Equal(5m, turning.TargetSpeed);
         Assert.Equal(0.5m, turning.SpeedBand);
         Assert.Equal(15m, turning.MaxSeconds);
-        Assert.Equal(0.25m, turning.MaxRadiusError);
+        Assert.Equal(0.35m, turning.MaxRadiusError);
         var landing = config.Landing!;
         Assert.Equal(2m, landing.SettleSeconds);
-        Assert.Equal(3m, landing.LipAirborneWithinSteps);
+        Assert.Equal(4m, landing.LipAirborneWithinSteps);
         var collision = config.Collision!;
         Assert.Equal(3m, collision.WithinSteps);
         Assert.Equal(0.1m, collision.MaxClosingSpeedFraction);

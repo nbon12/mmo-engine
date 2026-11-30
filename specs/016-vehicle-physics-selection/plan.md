@@ -1361,3 +1361,49 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   contacts are those of the rays cast at the start of its step, one step behind its pose, which research R20's
   2.8-step estimate did not count. T061's row for each, and T068's two unfaulted rows, pass once T074 resolves them
   in the fixture, the placeholders or the bound, with the tests and contracts that state those values.
+- T073: an engine sees only the chassis bodies (contracts/engine-adapter.md#interface), never a command, a wheel or a
+  stream's name, so no fault could be written as "apply the rejected command" or "only in the generated streams".
+  Each model fault acts on what its target looks like from the bodies and keeps to what only its target's stream
+  reaches, measured on the fixture with `vehicles checks` over streams recorded with the fault: exactly the
+  targeted check fails and the other ten pass, for all ten check faults. The rules (data-model.md, Fixture engine
+  and fault table; the remarks of `FixtureModel` and `FixtureEngine`): `overshoot-top-speed` adds the drive
+  difference of a 3% higher top speed (measured 2.9999%, 3.0% to one place); `weak-brake` gives back half of b in
+  [0.8, 0.99) of top speed (distance 1.588 of v²/2b); `under-steer` takes 15% of the yaw rate out at 4 to 6 m/s
+  (radius error 0.506, speed error 0.279; taking half out scrubbed the speed to 4.1 m/s, so the speed clause failed
+  first); `sinks-on-slopes` adds 4 g down over a non-level heightfield triangle, and only at half the top speed or
+  more, because `ramp-jump` starts from rest on the rolling terrain's fading edge and dragged its chassis there
+  without the speed gate, failing US1.5 too; `sticks-to-ramp` cancels the horizontal velocity over a sloped mesh
+  face, so the vehicle never crosses the lip and the check reports `no airborne phase`; `vehicles-pass-through`
+  makes no pair contact; `no-continuous-collision` drops only the meshes' sweep and meets a mesh only with a corner
+  already behind it at a step's first internal substep, because one internal substep for everything (the first
+  draft) also failed US1.5's landing and US1.6's side-on penetration; `state-survives-reload` keeps a step count
+  across `Load`; `hidden-accumulator` acts after 2 s since `Begin`, so `rejected-commands`' one-step worlds (its
+  last rejected step is 1.33 s in) still match; `rejected-command-applied` keeps two steps of history and brakes
+  when the core's drive stops at 0.5 to 4.5 m/s, which in the named streams happens only at `rejected-commands`'
+  rejected steps 10, 20, 30 and 40, none one or two steps after a window start, so US1.10 is unchanged.
+  `non-finite-velocity`, `drives-out-of-bounds` and `coverage-parked` act in worlds of more than four vehicles, so
+  in the generated streams and also in the steady-state source's `steady-8`: SelectionRunServerPhaseTests lets the
+  lock check fail with that `StepFaulted` for the first two, and a parked `steady-8` takes no lock, so T077's
+  `vehicles lockcount` reports a step fault as the lock check's `StepFaulted` failure. Their rows still pass only
+  once T092 wires the coverage check in; a scratch probe stepping the engine directly showed each acting with eight
+  bodies and not with four. The no-fault model is bit for bit T047's, so `fixture.json` and `adapterRevision` are unchanged.
+- T074: the three checks the fixture failed on its first run (the T072 decision) were the placeholders' and the
+  defaults', not the fixture's, so T074 changed those and not the model. US1.4: with 0.25 m of travel, 0.109 m of
+  it taken at rest, the wheels bottomed out on the rolling terrain's crests at full throttle and the ray reached
+  0.154 m into the bottomed-out wheel; 0.30 m still sank 0.061 m and 0.32 m 0.021 m, so the placeholder is 0.35 m,
+  the whole rest length (largest compression 0.338 m, no penetration), with the damping unchanged (5,000 N·s/m would
+  also have worked, but one placeholder changes less). US1.3: the turning circle stayed 27.9% over L/tan δ with 16
+  tire passes, 4 substeps or μ = 3, so it is the core model's geometry, not slip (research R2, Risks: the turn
+  follows the outer front wheel, 26% over at the placeholders), and `turning.maxRadiusError` is 0.35, which the
+  spec's tolerance assumption allows as a bad default shown by a check (US1 scenario 3's text and its reason
+  updated). A smaller steering limit was the other option (25° gave 17.4%); it was not taken because it moves the
+  vehicle every stream drives and research R21's tipping limits, where the bound moves only the check. US1.5: a
+  committed step's wheel contacts come from the rays cast at its start, so the airborne run starts 3 or 4 steps
+  after the crossing at 15 m/s and 30 Hz; `landing.lipAirborneWithinSteps` is 4 (US1 scenario 5's text and its
+  reason updated). Every other measured value was unchanged by the travel, and research R21's coverage still holds
+  (re-measured: 32 seeds with a vehicle's four wheels out of contact, 3 in flight, shortest path 60.9 m). The tests
+  that state those values follow: T051's rows are 34.99%/35.01%, T053's 4 and 5 steps, `SelectionConfigValidatorTests`'
+  committed values, the contract placeholder transcription in `VehicleConfigRuleTableTests` and the `WheelModelTests`
+  compression rows (half travel 0.525 m, full travel 0.35 m, bottomed out 0.30 m above the ground); the fault
+  table's `under-steer` detail reads "radius error above 35%". With the streams recorded, `vehicles checks --engine
+  fixture` passes all eleven checks: US1.5's landing penetration is 0.0226 m against 0.03 m, the closest margin.

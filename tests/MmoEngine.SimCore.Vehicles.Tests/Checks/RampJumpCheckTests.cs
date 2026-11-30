@@ -12,9 +12,10 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Checks;
 /// US1 scenario 5's oracle (FR-011, specs/016-vehicle-physics-selection/research.md R20): "Given a ramp in the
 /// static meshes, approached at the scenario's stated speed, When the vehicle drives up it, Then the check passes
 /// only if the vehicle leaves the ramp's lip with all four wheels out of contact: the run of steps with no wheel
-/// in contact starts within 3 steps of the step at which the chassis centre crosses the lip, because the rear
-/// wheels leave it after the centre does. It must land beyond the lip without penetrating the terrain or meshes
-/// by more than the contact tolerance, measured against the core's collision world. And it must be upright with
+/// in contact starts within 4 steps of the step at which the chassis centre crosses the lip, because the rear
+/// wheels leave it after the centre does and a step's wheel contacts are those of the rays cast at its start. It
+/// must land beyond the lip without penetrating the terrain or meshes by more than the contact tolerance, measured
+/// against the core's collision world. And it must be upright with
 /// all four wheels in contact within 2 seconds of landing." Each row is a synthetic trajectory
 /// (<see cref="SyntheticTrajectories"/>) over the committed vehicle world's ramp that sets exactly the clause it
 /// decides; no engine steps it.
@@ -62,7 +63,7 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Checks;
 /// ray reaches the ramp and the chassis clears it, its wheels' contact flags saying what the row says: all four
 /// before the crossing, the rear two from the crossing to the airborne run, none in the run of 0.5 s, the rear two
 /// from landing until it settles, and all four from then on, at rest height on the flat landing ground. A row
-/// changes one of these: the run's offset from the crossing, the configured bound (0 in place of the committed 3),
+/// changes one of these: the run's offset from the crossing, the configured bound (0 in place of the committed 4),
 /// the run's flags (the rear wheels kept in contact), the landing's position (the flight reversed so it lands
 /// before the lip, over the ramp), the landing's height (one wheel ray's penetration 0.001 m past the tolerance on
 /// the flat ground), or the settle time. The configurations are the committed
@@ -121,8 +122,8 @@ public sealed class RampJumpCheckTests
     private static readonly RampRow[] AllRows =
     [
         new("airborne from the lip-crossing step", Offset: 0) { Passes = true },
-        new("airborne from exactly 3 steps after the crossing", Offset: 3) { Passes = true },
-        new("airborne from 4 steps after the crossing", Offset: 4) { Fails = LateAirborne },
+        new("airborne from exactly 4 steps after the crossing", Offset: 4) { Passes = true },
+        new("airborne from 5 steps after the crossing", Offset: 5) { Fails = LateAirborne },
         new("lipAirborneWithinSteps 0, airborne from the crossing step", Offset: 0) { LipBound = 0m, Passes = true },
         new("lipAirborneWithinSteps 0, airborne from 1 step after the crossing", Offset: 1) { LipBound = 0m, Fails = LateAirborne },
         new("lipAirborneWithinSteps 0, airborne from 3 steps after the crossing", Offset: 3) { LipBound = 0m, Fails = LateAirborne },
@@ -150,10 +151,10 @@ public sealed class RampJumpCheckTests
 
     /// <summary>
     /// US1 scenario 5: Given the row's trajectory over the committed vehicle world's ramp at the row's rate, the
-    /// committed placeholders and selection configuration (<c>landing.lipAirborneWithinSteps</c> 3, or 0 where the
-    /// row says), When <c>RampJumpCheck.Evaluate</c> reads it, Then an airborne run starting at the lip-crossing
-    /// step, and one starting exactly 3 steps after it, pass (measured offset 0 and 3, bound 3); one starting 4
-    /// steps after it fails <c>BehaviorCheckFailed</c> for US1.5, measured offset 4, bound 3; with
+    /// committed placeholders and selection configuration (<c>landing.lipAirborneWithinSteps</c> 4, 3 until tasks.md
+    /// T074, or 0 where the row says), When <c>RampJumpCheck.Evaluate</c> reads it, Then an airborne run starting at
+    /// the lip-crossing step, and one starting exactly 4 steps after it, pass (measured offset 0 and 4, bound 4); one
+    /// starting 5 steps after it fails <c>BehaviorCheckFailed</c> for US1.5, measured offset 5, bound 4; with
     /// <c>lipAirborneWithinSteps</c> 0 only the run starting at the crossing step passes (1 and 3 steps after it
     /// fail with bound 0), so the bound is read from the configuration; no step with all four wheels out of
     /// contact fails <c>no airborne phase</c>; landing short of the lip fails, measured the landing centre's
@@ -171,7 +172,7 @@ public sealed class RampJumpCheckTests
         AssertTheRampIsWhereTheRowsDriveIt(world);
         var vehicles = CompiledVehicleConfig.Create(Placeholders.Value, hz);
         var committed = Thresholds.Value;
-        Assert.Equal(3m, committed.Landing.LipAirborneWithinSteps);
+        Assert.Equal(4m, committed.Landing.LipAirborneWithinSteps);
         var selection = definition.LipBound is { } lipBound
             ? committed with { Landing = committed.Landing with { LipAirborneWithinSteps = lipBound } }
             : committed;

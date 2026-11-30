@@ -1,0 +1,33 @@
+{
+  "formatVersion": 1,
+  "faults": [
+    { "code": "overshoot-top-speed", "kind": "model", "identityPreserving": false, "targets": "US1.1", "status": "Failed", "reason": "BehaviorCheckFailed", "detail": "US1 scenario 1, overshoot 3.0%" },
+    { "code": "weak-brake", "kind": "model", "identityPreserving": false, "targets": "US1.2", "status": "Failed", "reason": "BehaviorCheckFailed", "detail": "US1 scenario 2, distance above 120%" },
+    { "code": "under-steer", "kind": "model", "identityPreserving": false, "targets": "US1.3", "status": "Failed", "reason": "BehaviorCheckFailed", "detail": "US1 scenario 3, radius error above 35%" },
+    { "code": "sinks-on-slopes", "kind": "model", "identityPreserving": false, "targets": "US1.4", "status": "Failed", "reason": "BehaviorCheckFailed", "detail": "US1 scenario 4, penetration above the tolerance" },
+    { "code": "sticks-to-ramp", "kind": "model", "identityPreserving": false, "targets": "US1.5", "status": "Failed", "reason": "BehaviorCheckFailed", "detail": "US1 scenario 5, no airborne phase" },
+    { "code": "vehicles-pass-through", "kind": "model", "identityPreserving": false, "targets": "US1.6", "status": "Failed", "reason": "BehaviorCheckFailed", "detail": "US1 scenario 6, penetration above the tolerance" },
+    { "code": "no-continuous-collision", "kind": "model", "identityPreserving": false, "targets": "US1.7", "status": "Failed", "reason": "BehaviorCheckFailed", "detail": "US1 scenario 7, past the far face" },
+    { "code": "stale-expected-hash", "kind": "input", "identityPreserving": false, "targets": "US1.8", "status": "Failed", "reason": "ServerNotReproducible", "detail": "the stream and step" },
+    { "code": "state-survives-reload", "kind": "model", "identityPreserving": false, "targets": "US1.9", "status": "Failed", "reason": "ServerNotReproducible", "detail": "the stream and step of the second run" },
+    { "code": "hidden-accumulator", "kind": "model", "identityPreserving": false, "targets": "US1.10", "status": "Failed", "reason": "ResetNotEquivalent", "detail": "the stream, restart step and first differing step" },
+    { "code": "rejected-command-applied", "kind": "model", "identityPreserving": false, "targets": "US1.11", "status": "Failed", "reason": "RejectionNotNeutral", "detail": "the stream and step" },
+    { "code": "non-finite-velocity", "kind": "model", "identityPreserving": false, "targets": "StepFaulted", "status": "Failed", "reason": "StepFaulted", "detail": "NonFinite at vehicles[0].linearVelocity.y" },
+    { "code": "drives-out-of-bounds", "kind": "model", "identityPreserving": false, "targets": "StepFaulted", "status": "Failed", "reason": "StepFaulted", "detail": "VehicleOutOfBounds at vehicles[0].position.x" },
+    { "code": "coverage-parked", "kind": "model", "identityPreserving": false, "targets": "CoverageNotMet", "status": "Failed", "reason": "CoverageNotMet", "detail": "the seed and condition" },
+    { "code": "browser-perturb-step-15", "kind": "model", "identityPreserving": true, "targets": "RecordDiverged", "status": "Diverged", "reason": "RecordDiverged", "detail": "the stream, step 15, the build, vehicles[0].position.x" },
+    { "code": "browser-hidden-accumulator", "kind": "model", "identityPreserving": true, "targets": "ResetDiverged", "status": "Diverged", "reason": "ResetDiverged", "detail": "the build, the stream, restart step 15 and first differing step 16" },
+    { "code": "other-identity-stream", "kind": "input", "identityPreserving": false, "targets": "StreamNotComparable", "status": "Failed", "reason": "StreamNotComparable", "detail": "the stream and both identities" },
+    { "code": "build-failed", "kind": "input", "identityPreserving": false, "targets": "BuildFailed", "status": "NotBuilt", "reason": "BuildFailed", "detail": "the matching code, the build and the reason" },
+    { "code": "build-timed-out", "kind": "input", "identityPreserving": false, "targets": "BuildTimedOut", "status": "NotBuilt", "reason": "BuildTimedOut", "detail": "the matching code, the build and the reason" },
+    { "code": "mode-not-produced", "kind": "input", "identityPreserving": false, "targets": "ModeNotProduced", "status": "NotBuilt", "reason": "ModeNotProduced", "detail": "the matching code, the build and the reason" },
+    { "code": "build-not-run", "kind": "input", "identityPreserving": false, "targets": "BuildNotRun", "status": "NotBuilt", "reason": "BuildNotRun", "detail": "the matching code, the build and the reason" },
+    { "code": "license-gpl-transitive", "kind": "input", "identityPreserving": false, "targets": "LicenseNotAllowed", "status": "LicenseBlocked", "reason": "LicenseNotAllowed", "detail": "the component and GPL-3.0-only" },
+    { "code": "fit-a", "kind": "input", "identityPreserving": false, "targets": "FitCheckFailed", "status": "NotTested", "reason": "FitCheckFailed", "detail": "that criterion" },
+    { "code": "fit-b", "kind": "input", "identityPreserving": false, "targets": "FitCheckFailed", "status": "NotTested", "reason": "FitCheckFailed", "detail": "that criterion" },
+    { "code": "fit-c", "kind": "input", "identityPreserving": false, "targets": "FitCheckFailed", "status": "NotTested", "reason": "FitCheckFailed", "detail": "that criterion" },
+    { "code": "fit-d", "kind": "input", "identityPreserving": false, "targets": "FitCheckFailed", "status": "NotTested", "reason": "FitCheckFailed", "detail": "that criterion" },
+    { "code": "fit-e", "kind": "input", "identityPreserving": false, "targets": "FitCheckFailed", "status": "NotTested", "reason": "FitCheckFailed", "detail": "that criterion" },
+    { "code": "fit-f", "kind": "input", "identityPreserving": false, "targets": "FitCheckFailed", "status": "NotTested", "reason": "FitCheckFailed", "detail": "that criterion" }
+  ]
+}

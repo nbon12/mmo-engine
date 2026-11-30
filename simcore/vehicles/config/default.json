@@ -118,7 +118,7 @@
     ],
     "wheelRadius": 0.35,
     "suspensionRestLength": 0.35,
-    "suspensionTravel": 0.25,
+    "suspensionTravel": 0.35,
     "suspensionStiffness": 45000,
     "suspensionDamping": 3800,
     "tireGrip": 1.2,

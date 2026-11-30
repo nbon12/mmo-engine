@@ -36,7 +36,7 @@ The `vehicles` section of the simulation configuration JSON. It is optional: a c
     ],
     "wheelRadius": 0.35,
     "suspensionRestLength": 0.35,
-    "suspensionTravel": 0.25,
+    "suspensionTravel": 0.35,
     "suspensionStiffness": 45000,
     "suspensionDamping": 3800,
     "tireGrip": 1.2,
@@ -95,7 +95,7 @@ finite`).
 | `0x8008` | `vehicles.chassisFriction` | Float | | 0 | 2 | 0.5 |
 | `0x8009` | `vehicles.wheelRadius` | Float | m | 0.05 | 3 | 0.35 |
 | `0x800A` | `vehicles.suspensionRestLength` | Float | m | 0.01 | 3 | 0.35 |
-| `0x800B` | `vehicles.suspensionTravel` | Float | m | 0.01 | 3 | 0.25 |
+| `0x800B` | `vehicles.suspensionTravel` | Float | m | 0.01 | 3 | 0.35 |
 | `0x800C` | `vehicles.suspensionStiffness` | Float | N/m | 1 | 10000000 | 45000 |
 | `0x800D` | `vehicles.suspensionDamping` | Float | N·s/m | 0 | 1000000 | 3800 |
 | `0x800E` | `vehicles.tireGrip` | Float | | 0.05 | 5 | 1.2 |
