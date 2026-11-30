@@ -1063,7 +1063,7 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   carries 1 to 32 printable bytes (0x21–0x7E) and `vehicles identity` prints the release as one word, so an
   empty or spaced release could be constructed and never recorded. The constructor and `with` check the
   header's rule and throw `ArgumentException` (`ArgumentNullException` for null); `default(EngineIdentity)`,
-  a version 1 stream's, keeps a null release. T034, data-model.md and engine-adapter.md say so.
+  a version 1 stream's, keeps a null release. T025, T034, data-model.md and engine-adapter.md say so.
 - T037: the contracts called the contact quantity "the oriented-box separation", which reads as the distance.
   `ChassisBox.Separation` is the separating-axis test's largest gap over the 15 axes (cross products with
   \|L\|² below 1e-6 skipped as parallel edges): the distance when a face and a vertex or two crossing edges are
@@ -1229,3 +1229,10 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   check) still showed stream version 2 as the unknown version after T043 made it decode; both now show
   `unsupported version 3; this reader supports versions 1 and 2` with the same "016 prevails" note, and
   T043a names them. The task's list of 015 contract edits had missed them.
+- T042, T043: the Phase 2 review found two more 015 contracts that still described version 1 only.
+  `recorded-stream-format.md`'s API block showed `FormatVersion = 1` and the three-member `RecordedStep`; it
+  now shows `FormatVersion = 2`, `FormatVersionV1` and `SupportedVersions` with "016 prevails" notes and links
+  to vehicle-formats.md#api for the rest, rather than copying 016's API a second time.
+  `state-serialization.md` gave `StateSerializer.Layout` as 74 rows; it now says version 2 appends 26 vehicle
+  rows (ordinals 74-99) and states the wheel's element index (vehicle index × 4 + the wheel). T042 and T043
+  now name these edits. No code changed.

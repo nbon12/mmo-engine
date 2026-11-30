@@ -170,7 +170,14 @@ offset, and `SpawnCompression = massKg · gravity / (4 · suspensionStiffness)`.
 
 ## Tests that pin this contract
 
-In `tests/MmoEngine.SimCore.Tests/Vehicles/Config/`: a Theory over every field at its minimum, maximum,
-one step outside each, NaN and ±infinity; a Theory over every relation's boundary; an omitted leaf for
-every field (server binder); the placeholder file passing; the block round-trip; and the guard returning
-the same errors on the server and through `LoadVehicleConfig`.
+- In `tests/MmoEngine.SimCore.Tests/Vehicles/Config/` (`VehicleConfigRuleTableTests`,
+  `CompiledVehicleConfigTests`): a Theory over every field at its minimum, maximum and one step outside
+  each; NaN and ±infinity; a Theory over every relation's boundary; the rule-table-then-relation error
+  order; the placeholder file passing; the block round-trip; a configuration without a `vehicles`
+  section; the derived values; and `CompiledVehicleConfig.Create` refusing with the guard's errors.
+- In `tests/MmoEngine.SimCore.Tests/Config/SimConfigJsonVehicleTests.cs` (the server binder and
+  validator): an omitted leaf for every field (`EveryOmittedLeafIsRequired`), the four-wheel rule
+  (`WheelsMustHaveExactlyFourEntries`) and 015's errors then the vehicle guard's
+  (`ValidatorReports015ErrorsThenTheVehicleGuardsErrors`).
+- In `tests/MmoEngine.SimCore.Tests/Batch/BatchStepperVehicleTests.cs` (T079): the guard returning the
+  same errors through `LoadVehicleConfig` (`LoadVehicleConfigReturnsConfigInvalidWithOneLinePerError`).

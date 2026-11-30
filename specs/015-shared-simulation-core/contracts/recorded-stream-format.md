@@ -252,7 +252,9 @@ Expected hashes change only through a committed regeneration that states why (FR
 // src/MmoEngine.SimCore/Formats/RecordedStream.cs (namespace MmoEngine.SimCore.Formats)
 public sealed class RecordedStream
 {
-    public const ushort FormatVersion = 1;
+    public const ushort FormatVersion = 2;   // 016 prevails: the newest version; version 1 writers use FormatVersionV1
+    public const ushort FormatVersionV1 = 1;
+    public static readonly ImmutableArray<ushort> SupportedVersions = [1, 2];   // (016) what the decoder accepts
     public const int HeaderLength = 64;
     public const long MaxFileLength = 64L * 1024 * 1024;
     public static ReadOnlySpan<byte> Magic => "MMRS"u8;
@@ -276,6 +278,8 @@ public sealed class RecordedStream
 }
 
 public sealed record RecordedStep(uint Step, RecordedCommand[] Commands, ulong ExpectedHash);
+// 016 prevails: RecordedStep gains VehicleCommands and ExpectedV1PartHash; this three-argument
+// constructor stays for version 1 callers (no vehicle command, ExpectedV1PartHash 0).
 public readonly record struct RecordedCommand(byte CharacterIndex, InputCommand Command);
 
 // src/MmoEngine.SimCore/SimCoreVersion.cs (namespace MmoEngine.SimCore)
@@ -284,6 +288,11 @@ public static class SimCoreVersion
     public const uint RulesRevision = 1;
 }
 ```
+
+Since 016, which prevails, the current API of these types (the version 2 constructor and members, the
+five-member `RecordedStep`, `RecordedVehicleCommand` and `StreamRunner`'s engine-factory overloads) is
+[vehicle-formats.md#api](../../016-vehicle-physics-selection/contracts/vehicle-formats.md#api); this block
+shows 015's members with the version constants as they now are, not a second copy of 016's API.
 
 `StreamRunner` (`src/MmoEngine.SimCore/Batch/`) opens and runs a stream as above; its entry points,
 including the browser's `RunStream`, are in [wasm-api.md](wasm-api.md). Decoding is not on the tick
