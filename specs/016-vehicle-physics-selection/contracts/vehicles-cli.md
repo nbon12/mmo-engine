@@ -45,7 +45,10 @@ streams recorded with the same `--fault`: for example, `streams record --engine 
 `streams record` with `--engine` prints 015's line shapes. `turning-circle`, `brake-to-stop` and
 `ramp-jump` build their commands while recording (the recording governor of US1 scenario 3 and the
 speed-triggered phases), by stepping the engine, so their commands differ between engines; recording is
-deterministic, so each stream verifies like any other.
+deterministic, so each stream verifies like any other. The generated streams `vseed-<nnn>` that
+`agreement prepare` and `vehicles checks` build are made the same way: their governors read the committed
+state ([data-model.md](../data-model.md#vehicle-scenarios), Vehicle scenarios; added by tasks.md T047a), so
+each engine's generated commands are its own.
 
 **Regenerations with `--engine`.** 015's rules for `streams record` and `REGENERATIONS.md`
 ([simcore-cli.md](../../015-shared-simulation-core/contracts/simcore-cli.md#regenerationsmd)) hold, with

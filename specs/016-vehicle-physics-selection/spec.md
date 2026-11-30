@@ -1328,10 +1328,21 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   native test library instead of a fixture-engine fault (FR-034).
 - **Generated vehicle streams.** Eight vehicles per seeded stream fill the arena enough for contacts
   in every seed. Twenty seconds of simulated time, at any of the three rates, gives each vehicle room
-  to cover 50 m at a 2.5 m/s average, well under the placeholder top speed. The coverage conditions
-  catch a generator, or an engine, whose vehicles sit still or never meet and so agree trivially.
-  One airborne phase over 50 seeds is enough, because the named ramp-jump stream covers jumps
-  directly.
+  to cover 50 m at a 2.5 m/s average, well under the placeholder top speed. *Changed in the
+  pre-implementation analysis:* measured on the fixture engine, buttons drawn afresh each step kept
+  every vehicle's path under 5 m, and the placeholder vehicle tips onto its side in a full-lock turn at
+  7 m/s or when struck broadside at 6 m/s, so commands held over seeded spans tipped 385 of the 400
+  vehicles, half of them within their first 31 m. Each stream therefore starts with a fixed
+  drive-out: the eight vehicles start in four lanes, two to a lane facing each other, and drive
+  straight for 6 seconds, so every vehicle covers about 55 m and every seed has head-on contacts
+  before anything can tip. Seeded
+  throttle, brake and steering drive the remaining 14 seconds, held over spans of half a second to two
+  seconds, with governors that keep the vehicles in the arena and brake rather than steer above 5 m/s.
+  The governors read the vehicles' state, so each candidate's generated commands are its own. Invalid
+  commands are seeded over all 20 seconds. The coverage conditions catch a generator, or an engine,
+  whose vehicles sit still or never meet and so agree trivially. One airborne phase over 50 seeds is
+  enough, because the named ramp-jump stream covers jumps directly; on the fixture, vehicles tipped
+  onto their sides give it in about two thirds of the seeds.
 - **Follow-ups for the patch notes.** The feature is built in two pull requests (`plan.md`,
   Delivery), and each follow-up is listed once under Open follow-ups in a `docs/patch-notes.md`
   entry. Slice 1's entry lists follow-up 1. Slice 2's entry lists 2 and 3 when a mode is NonExact and

@@ -224,11 +224,29 @@ compression (`SpawnCompression`), upright, unless the row says otherwise.
 | `characters-and-vehicles` | 30 Hz | two characters from 015's flat-run start set on the vehicle world, and two vehicles in the arena | US7.7 |
 
 Generated streams `vseed-001` to `vseed-050` (research R21): 8 vehicles in the arena, 20 s of simulated
-time, the rate cycling 20, 30 and 60 Hz by seed, commands from `SplitMix64.At(seed, counter)`. The
-coverage conditions (FR-010): every seed has at least one vehicle contact event and every vehicle travels
-at least 50 m (path length); at least one seed has a vehicle with all four wheels out of contact. Whether
-the fixture engine meets them in a flat arena is not yet measured: tasks.md T047a runs a draft generator on
-seeds 1 to 50 before any stream is recorded and settles the command rule here (research R21, Risks).
+time (20 × rate steps), the rate `{20, 30, 60}[seed % 3]` Hz, every draw `SplitMix64.At(seed, counter)`.
+*Changed in the pre-implementation analysis (tasks.md T047a; research R21, Measured on the fixture):* the
+command rule is "lanes, then roam":
+
+| Item | Rule |
+| --- | --- |
+| Vehicles | IDs 1 to 8, upright at `SpawnCompression`, at rest, wheels in contact. Vehicle index i (0 to 7) is in lane x = 55 + 30 × (i mod 4); indexes 0 to 3 start at z = 222.25 heading +Z (orientation (0, 0, 0, 1)), indexes 4 to 7 at z = 337.75 heading −Z (orientation (0, 1, 0, 0)), so each lane's two face each other from the arena's Z edges |
+| Draws | counter 0: the match salt. The command of step k (0-based) to vehicle index i uses counters c = 1 + 4 × (8k + i) to c + 3: validity, span length, drive, steer. The last three are read only when a span starts |
+| Drive-out | steps k < 6 × rate: `Forward` alone. Each lane's pair meets head-on on the centre line, z = 280, after about 55 m each |
+| Roam | from step 6 × rate, each vehicle's buttons are held over spans. A span starts at the vehicle's first roam step and when its last ends: it lasts ⌈(1000 + 3d) × rate / 2000⌉ steps (0.5 to 2 s), d = span draw % 1001; its drive is `Forward` for drive draw % 8 in 0 to 5, `Back` for 6, neither for 7; its steer is `Left` for steer draw % 3 = 0, `Right` for 1, neither for 2 |
+| Arena governor | roam only. With (dx, dz) = (100, 280) − the committed position's (x, z) and f the committed forward axis (`Quat.Forward`), all in float: when dx² + dz² > 25², the span's steer is replaced by `Right` if f.z × dx − f.x × dz > 0, else `Left` |
+| Cornering governor | roam only, after the arena governor: a vehicle that steers while its committed forward speed v · f is above 5 m/s holds `Back` alone that step |
+| Invalid | a validity draw with `draw % 64 == 0` makes the command invalid, cycling 015's four rejections as `StreamGenerator` does, over the stream's invalid commands in order: the sequence repeated; a reserved button bit `0x0200 << ((draw / 64) % 7)` added; pitch ±(16385 + draw % 16383), positive when the draw's top bit is 0; slot `weaponSlots + draw % (256 − weaponSlots)`. The vehicle then steps with the neutral input |
+| Valid commands | sequence `lastSequence + 1`, the step number, yaw 0, pitch 0, slot 0 |
+
+The governors read the committed state of the step before, so the generator steps a server world with
+the candidate's engine while it generates, as `turning-circle`'s recording governor does, and each
+candidate's commands are its own. The coverage conditions (FR-010): every seed has at least one vehicle
+contact event and every vehicle travels at least 50 m (path length, the summed distance between
+consecutive committed centres of mass); at least one seed has a vehicle with all four wheels out of
+contact. On the fixture every seed meets them, with 5 to 17 contact events per seed, every path at least
+60.9 m, and 34 seeds with a vehicle's four wheels out of contact, mostly vehicles tipped onto their sides
+(research R21, Risks).
 
 ## Steady-state stepping source
 

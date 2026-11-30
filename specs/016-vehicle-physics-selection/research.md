@@ -1051,7 +1051,16 @@ The research notes did not lay out the course or the streams. Defaults:
   `thin-wall`, `rejected-commands` and `characters-and-vehicles`: 14 streams, against FR-010's 12.
 - **Generated streams**: `vseed-<nnn>` for seeds 1–50, each 8 vehicles for 20 s of simulated time in the
   arena at a rate cycling 20, 30 and 60 Hz by seed, with seeded throttle, brake and steering from
-  SplitMix64; never committed. One in 64 commands is invalid on purpose, as in 015.
+  SplitMix64; never committed. One in 64 commands is invalid on purpose, as in 015. *Changed in the
+  pre-implementation analysis (tasks.md T047a):* the command rule is "lanes, then roam"
+  ([data-model.md](data-model.md#vehicle-scenarios) has it exactly). The vehicles start at rest in four
+  lanes along Z, two to a lane facing each other from the arena's Z edges, and hold `Forward` for the
+  first 6 s, so each lane's pair meets head-on on the arena's centre line after about 55 m each. From 6 s
+  each vehicle's buttons are held over seeded spans of 0.5 to 2 s, `Forward` six times as likely as
+  `Back`, with two governors: beyond 25 m of the arena centre a vehicle steers toward it, and a vehicle
+  that would steer above 5 m/s brakes instead. The governors read the committed state, so the generator
+  steps a server world with the candidate's engine while it generates, as `turning-circle`'s recording
+  governor does, and each candidate's generated commands are its own. The arena is unchanged.
 - **The fixture engine has its own committed streams**, `simcore/vehicles/streams/fixture/`, so the
   checks are tested on `main` without a real engine.
 
@@ -1064,14 +1073,107 @@ benchmarks (256 × 9 m² against 14,400 m²).
 stream); a smaller world (no room for the lane at top speed).
 
 **Risks**: zone geometry may need adjusting once the first engine runs; regenerating the world changes
-its checksum and re-records every vehicle stream, with a reason. *Added in the pre-implementation
-analysis:* the generated streams' coverage conditions are unmeasured. The arena is flat and the fixture
-resolves box against box with an inelastic normal impulse along the separating axis, which is horizontal
-for upright boxes at equal height, so no vehicle may ever leave the ground there; and buttons drawn
-independently each step brake about as often as they drive, so a vehicle may not cover 50 m in 20 s.
-tasks.md T047a runs a draft of the generator on the fixture for seeds 1 to 50 before any stream is
-recorded, records the contact, path-length and airborne results here, and changes the command rule (held
-spans) or, failing that, the arena (a low obstacle) before T083 is written.
+its checksum and re-records every vehicle stream, with a reason. *Changed in the pre-implementation
+analysis (tasks.md T047a):* the generated streams' coverage was measured on the fixture (below) and the
+command rule changed; the arena did not. Buttons drawn independently each step brake or reverse twice as
+often as they drive (`Back` wins over `Forward`), and no vehicle's path reached 4.5 m. Held spans let the
+vehicles drive, but 385 of the 400 tipped onto their sides or roofs, half of them within their first 31 m:
+the placeholder chassis's static stability factor, half its track over its centre of mass's height at rest
+(0.85 m / 0.851 m, about 1.0), is below `tireGrip` 1.2, so the tires can pull a vehicle over before they
+slide. On the fixture a full-lock turn tips the placeholder vehicle at 7 m/s and not at 6.5 m/s (the
+steady-turn limit is √(1.0 g × 4.0 m), about 6.3 m/s), and a vehicle struck broadside at rest tips at 6 m/s
+and not at 4 m/s. The turning limit comes from the core's wheel model, so it holds on every
+candidate; the side-impact limit also depends on the engine's contact impulse. The drive-out phase gives
+every vehicle about 55 m and every seed its head-on contacts before anything can tip, so the first two
+conditions hold on any candidate whose contacts work. The airborne condition, four wheels out of contact,
+is met on the fixture by vehicles tipped onto their sides or roofs in 34 seeds, 4 of them with a vehicle in
+flight, so the flat arena needs no ramp. On another candidate it depends on one seed of 50 tipping or
+flying, as it does on the fixture in about two thirds of them. The same limits bear on two named streams:
+`turning-circle` runs at 5 m/s (the fixture leans 7° there), and `collide-side` strikes a vehicle broadside
+at 8 m/s, above the fixture's 6 m/s. US1 scenario 6's check measures closing speed and penetration, which a
+tipped vehicle can still meet, so neither stream changes here.
+
+**Measured on the fixture** (tasks.md T047a): a scratch draft of the generator, never committed, stepped
+seeds 1 to 50 through `SimWorld` with the fixture engine with no fault (`fixture-1`) on
+`simcore/vehicles/content/vehicle-world.mmcd` and `simcore/vehicles/config/default.json` (015's sections
+and the vehicle placeholders), at commit `87e1486` (the fixture of tasks.md T047). Per seed it counted the
+vehicle contact events (begun contacts, summed over the steps), the shortest path length of its 8 vehicles
+(the summed distance between consecutive committed centres of mass, the initial state included), the steps
+with a vehicle whose four wheels are out of contact, the steps with a vehicle in flight (four wheels out of
+contact and every chassis corner more than `contactTolerance` above the ground), the vehicles tipped past
+60° (body up axis y below 0.5), and whether a vehicle's centre left the arena's extent (x ∈ [40, 160],
+z ∈ [220, 340]). The drafts, in the order tried; the first five start on a 20 m ring around the arena
+centre with seeded headings:
+
+| Draft command rule | Seeds with no contact | Seeds with a vehicle under 50 m (shortest path) | Seeds with four wheels out of contact (in flight) | Seeds leaving the arena | Vehicles tipped past 60°, of 400 |
+| --- | --- | --- | --- | --- | --- |
+| 1. data-model.md's draft: 015's `StreamGenerator` draws per step and vehicle (validity, buttons uniform over `Known`, yaw, pitch, slot) | 50 | 50 (0.8 m) | 0 (0) | 0 | 0 |
+| 2. buttons held over spans of 0.5 to 2 s: `Forward` 6 in 8, `Back` 1 in 8, neither 1 in 8; `Left`, `Right` or neither, 1 in 3 each | 7 | 50 (5.2 m) | 50 (9) | 34 | 385 |
+| 3. 2 with the steady-state source's turn-toward-centre governor beyond 40 m | 8 | 50 (5.2 m) | 50 (8) | 16 | 384 |
+| 4. 2 with the governor beyond 25 m and a cornering governor (`Back` instead of steering above 5 m/s) | 0 | 43 (5.2 m) | 47 (12) | 0 | 105 |
+| 5. a 6 s `Forward` drive-out in eight parallel lanes heading +Z, then 4's roam | 2 | 0 (107.3 m) | 22 (2) | 0 | 36 |
+| 6. **lanes, then roam**: four lanes, two to a lane facing each other, 5's drive-out, then 4's roam (data-model.md) | **0** | **0 (60.9 m)** | **34 (4)** | **0** | 54 |
+
+Draft 1 met no condition in any seed: no contact event, a shortest path of 0.8 to 2.8 m (no vehicle's
+path reached 4.5 m), no wheel out of contact and no vehicle outside the arena, in each of the 50 seeds.
+Draft 6, "lanes, then roam", meets all three in every seed: 5 to 17 contact events per seed (median 9),
+every vehicle at least 60.9 m, 34 seeds with a vehicle's four wheels out of contact (4 with a vehicle in
+flight), no vehicle outside the arena and no step fault. The 54 vehicles that tipped had driven 58.8 to
+116.4 m first. 4,603 of the 296,000 commands were invalid (one in 64.3), and every one was rejected. Draft 6
+per seed:
+
+| Seed | Rate (Hz) | Contact events | Shortest path (m) | Steps with a vehicle's four wheels out of contact | Of them in flight | Vehicles tipped past 60° | Left the arena |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 1 | 30 | 5 | 89.0 | 0 | 0 | 0 | no |
+| 2 | 60 | 7 | 60.9 | 0 | 0 | 0 | no |
+| 3 | 20 | 13 | 88.3 | 100 | 0 | 1 | no |
+| 4 | 30 | 7 | 68.5 | 159 | 0 | 2 | no |
+| 5 | 60 | 5 | 65.6 | 671 | 0 | 1 | no |
+| 6 | 20 | 17 | 63.4 | 69 | 3 | 3 | no |
+| 7 | 30 | 8 | 74.8 | 0 | 0 | 0 | no |
+| 8 | 60 | 10 | 62.8 | 251 | 0 | 2 | no |
+| 9 | 20 | 11 | 73.5 | 162 | 0 | 3 | no |
+| 10 | 30 | 7 | 90.7 | 137 | 0 | 1 | no |
+| 11 | 60 | 12 | 78.1 | 351 | 0 | 1 | no |
+| 12 | 20 | 9 | 78.0 | 0 | 0 | 0 | no |
+| 13 | 30 | 8 | 70.9 | 0 | 0 | 0 | no |
+| 14 | 60 | 8 | 85.7 | 0 | 0 | 0 | no |
+| 15 | 20 | 9 | 81.3 | 31 | 0 | 1 | no |
+| 16 | 30 | 11 | 63.2 | 91 | 0 | 1 | no |
+| 17 | 60 | 12 | 78.3 | 488 | 0 | 3 | no |
+| 18 | 20 | 13 | 74.1 | 39 | 0 | 1 | no |
+| 19 | 30 | 6 | 70.8 | 79 | 2 | 1 | no |
+| 20 | 60 | 10 | 77.4 | 68 | 0 | 2 | no |
+| 21 | 20 | 10 | 72.8 | 181 | 0 | 4 | no |
+| 22 | 30 | 12 | 67.3 | 22 | 0 | 1 | no |
+| 23 | 60 | 11 | 64.7 | 341 | 1 | 2 | no |
+| 24 | 20 | 12 | 73.9 | 92 | 0 | 1 | no |
+| 25 | 30 | 8 | 71.1 | 244 | 0 | 1 | no |
+| 26 | 60 | 9 | 66.5 | 278 | 0 | 1 | no |
+| 27 | 20 | 11 | 66.1 | 205 | 0 | 2 | no |
+| 28 | 30 | 7 | 72.8 | 0 | 0 | 0 | no |
+| 29 | 60 | 7 | 69.5 | 169 | 0 | 2 | no |
+| 30 | 20 | 16 | 66.0 | 0 | 0 | 0 | no |
+| 31 | 30 | 16 | 63.5 | 98 | 0 | 2 | no |
+| 32 | 60 | 10 | 86.7 | 0 | 0 | 0 | no |
+| 33 | 20 | 9 | 74.2 | 0 | 0 | 0 | no |
+| 34 | 30 | 9 | 73.1 | 191 | 0 | 2 | no |
+| 35 | 60 | 7 | 65.9 | 512 | 0 | 1 | no |
+| 36 | 20 | 10 | 75.8 | 86 | 0 | 1 | no |
+| 37 | 30 | 7 | 79.0 | 19 | 1 | 1 | no |
+| 38 | 60 | 16 | 65.5 | 469 | 0 | 2 | no |
+| 39 | 20 | 10 | 70.3 | 14 | 0 | 1 | no |
+| 40 | 30 | 12 | 75.0 | 100 | 0 | 1 | no |
+| 41 | 60 | 6 | 77.8 | 0 | 0 | 0 | no |
+| 42 | 20 | 11 | 96.6 | 9 | 0 | 2 | no |
+| 43 | 30 | 6 | 79.4 | 0 | 0 | 0 | no |
+| 44 | 60 | 10 | 71.8 | 1 | 0 | 1 | no |
+| 45 | 20 | 6 | 76.2 | 0 | 0 | 0 | no |
+| 46 | 30 | 7 | 76.5 | 265 | 0 | 1 | no |
+| 47 | 60 | 8 | 63.6 | 0 | 0 | 0 | no |
+| 48 | 20 | 9 | 85.9 | 0 | 0 | 0 | no |
+| 49 | 30 | 6 | 70.6 | 0 | 0 | 0 | no |
+| 50 | 60 | 12 | 84.4 | 204 | 0 | 2 | no |
 
 ## R22. The fixture engine and its fault table (resolved here)
 
