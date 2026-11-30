@@ -205,7 +205,7 @@ The numbers above are placeholders that show the shape, not results.
 | `fitCheck` | null except for Rapier: `{ order: ["c","b","d","f","a","e"], criteria: { "a": {verdict, notEvaluated, evidence}, … } }` |
 | `builds[]` | one per target (`server`, `browser-module` for native engines, `browser-host` per mode), with `outcome` and `seconds` from its outcome file (`BuildFailed` for a fingerprint mismatch); a build that did not run is `BuildNotRun` with its reason and `seconds` null |
 | `license` | per target (`server`, `browser`), the shape of [license-scan.md](license-scan.md#output): `verdict`, `blocked[]` items `{component, version, expression, reason}`, `boundary[]` items `{component, expression, evidence}` (every boundary component the target's builds use, listed, never only counted; research R18) and `componentCount`; for Rapier, criterion (c)'s scan of both targets, written by the fit check |
-| `checks[]` | exactly one per US1 scenario 1 to 12, in scenario order (`US1.1` to `US1.12`). A check that ran has `verdict` `Pass` or `Fail`, the stream, the measured values and the bounds; a check that did not run has `verdict` `NotRun` and its `reason`, for example a candidate NotTested or NotBuilt in every mode |
+| `checks[]` | exactly one per US1 scenario 1 to 12, in scenario order (`US1.1` to `US1.12`). A check that ran has `verdict` `Pass` or `Fail`, the stream, the measured values and the bounds ([Check values](#check-values)); a check that did not run has `verdict` `NotRun` and its `reason`, for example a candidate NotTested or NotBuilt in every mode |
 | `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`, a `NotRun` with its `reason`) with the streams compared on that build (`streams: {named, generated}`, both 0 for `NotRun`; SC-001), and the browser reset result per required build |
 | `divergence[]` | per mode, required build and stream: maxima, p99s, their step and vehicle, the window in steps, and the verdict |
 | `server` | the benchmarks at 1, 16, 64 and 256 vehicles, `label: "measurement"`; Bepu's carries `vectorPin` |
@@ -221,6 +221,22 @@ Reason details, per code (FR-037): `FitCheckFailed` `{criterion}`; `BuildFailed`
 `RejectionNotNeutral` `{stream, step}`; `TakesLock` `{function}`; `StepFaulted` `{stream, step, fault}`;
 `StreamNotComparable` `{stream, found, expected}`; `CoverageNotMet` `{seed, condition}`; `RecordDiverged`
 `{build, stream, step, fields}`; `ResetDiverged` `{build, stream, restartStep, firstDifferingStep}`.
+
+### Check values
+
+Each `checks[]` entry's `measured` and `bounds` use these names, which `vehicles checks` prints too
+([vehicles-cli.md](vehicles-cli.md#vehicles-commands)); every bound is its configured value:
+
+| Scenario | Measured | Bounds |
+| --- | --- | --- |
+| US1.1 | `fractionOfTopSpeed` (at least), `overshootFraction` (at most), `maxTiltDeg` (at most) | `minFractionOfTopSpeed`, `maxOvershootFraction`, `maxTiltDeg` |
+| US1.2 | `distanceFraction` (at most), `speedAtRest` (below), `maxTiltDeg` (at most) | `maxDistanceFraction`, `restSpeed`, `maxTiltDeg` |
+| US1.3 | `headingChangeDeg` (at least), `headingReversals`, `maxSpeedError`, `radiusError` (at most) | `minHeadingChangeDeg` (360), `maxHeadingReversals` (0), `speedBand`, `maxRadiusError` |
+| US1.4 | `maxPenetration`, `finalTiltDeg` (at most) | `contactTolerance`, `maxTiltDeg` |
+| US1.5 | `lipAirborneOffsetSteps`, `landingPenetration`, `settleSteps` (at most); `landingPastLipMetres` (above 0) | `lipAirborneWithinSteps`, `contactTolerance`, `maxSettleSteps` (⌈`settleSeconds` × rate⌉) |
+| US1.6 | `contactEventOffsetSteps` (exactly), `maxPenetration`, `closingSpeedFraction` (at most) | `contactEventOffsetSteps` (0), `contactTolerance`, `maxClosingSpeedFraction` |
+| US1.7 | `maxPastFarFace` (at most) | `maxPastFarFace` (0) |
+| US1.8 to US1.11 | `differingSteps` (at most); US1.8 also `processes`, the child `streams verify` runs (2) | `maxDifferingSteps` (0) |
 
 ## Statuses
 

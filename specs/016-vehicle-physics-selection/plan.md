@@ -1236,3 +1236,58 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `state-serialization.md` gave `StateSerializer.Layout` as 74 rows; it now says version 2 appends 26 vehicle
   rows (ordinals 74-99) and states the wheel's element index (vehicle index × 4 + the wheel). T042 and T043
   now name these edits. No code changed.
+- T052, T054: "a penetration of exactly the tolerance passes" is tested bit for bit only where a float pose can
+  sit on the bound: T052's flat-ground roof row and T054's head-on and rear rows. Those compile a 2⁻⁵ m
+  tolerance as T020's tie rows do (T052 for its flat-ground roof rows, T054 for every row).
+  Elsewhere no float pose puts a slope's or a rotated box's depth on a float tolerance, so those at-tolerance
+  rows sit two of their geometry's float resolutions inside it (0.2 µm to 20 µm, each file's remarks give the
+  values), and every failing row sits 0.001 m past it. T052's and T054's text says so.
+- T061: the US1.12 row runs `simcore vehicles lockcount --engine fixture` in a child process, not
+  `VehicleChecks.Run`. The lock check is the Selection library's Mono.Cecil instrumentation (research R16),
+  which the Server library holding `VehicleChecks` cannot reference, since Selection references Server, and
+  `vehicles checks` runs US1 scenarios 1 to 11 (contracts/vehicles-cli.md). The selection run takes US1.12
+  from its lock phase, as T063 asserts. T061's text and the US1.12 coverage row say so.
+- T062, T063: `non-finite-velocity`, `drives-out-of-bounds` and `coverage-parked` act only in the generated
+  streams. A step fault in a named stream would stop `streams record --fault` and fail every check that steps
+  that stream, US1.8's two `streams verify` runs included, so it could not fail exactly one check (research
+  R22, "Each check runs in isolation"). Their rows of `FaultTableTests` and `SelectionRunServerPhaseTests`
+  therefore pass once T092 wires the generated streams' coverage check into `VehicleChecks`, not at T073 and
+  T078. T073, T078 and T092 say which task makes which rows pass, Phase 3's checkpoint names the exception
+  and Phase 4's checkpoint runs both classes.
+- T066: the test compiles today, because T012a landed `AdapterCompilation` and the Bepu package references,
+  so it is red at run time: the Bepu row fails while `src/MmoEngine.SimCore.Vehicles.Bepu` holds no committed
+  source (T075 adds them) and the fixture row already passes on T047's engine. T066's "Red:" text says so.
+- T067: the counting callback is `BepuEngine.BeforeTimestep`, an `Action<Simulation>` that `Step` calls once
+  immediately before each `Timestep` and `Load` and `Begin` never call; a delegate keeps the adapter's type
+  set as it was, so `EngineNeutralityTests` is unchanged, and T075 now lists it. The static mesh holds H + 2M
+  triangles for the core's H heightfield and M mesh triangles, not `CopyStaticTriangles`' count, because
+  research R4 emits each mesh triangle in both windings; T067's text says so.
+- T068: the tests settle the check line's parts, which the contract named without spelling them: measured
+  values and bounds as `<name>=<value>` pairs with the report's names, `step=<n>` on a `fail` line whose
+  failure names a step, `processes=2` on scenario 8's line, and the total `vehicles checks: <n> checks, <p>
+  pass, <f> fail`; and `vehicles lockcount`'s managed site line `<member> in <method>: <count>`.
+  contracts/vehicles-cli.md records both, and contracts/selection-report.md gains a Check values table with
+  every scenario's measured and bound names, the ones `FixtureChecksTests`, `BepuServerChecksTests` and
+  `VehiclesChecksCommandTests` share. The refusal rows (`FaultOnAnotherEngineOrAnUnknownCodeExitsTwo`,
+  `MissingStreamsExitTwo`) also assert stderr holds no parse error: 015's parser exits 2 and names every
+  unknown token, the refused option, code and folder included, so without it those rows passed before
+  `--engine`, `--fault`, `--streams` and `vehicles checks` existed.
+- T048: the tests settle how `VehicleScenarioCatalog` reads data-model.md's recorded rows, which T069 implements.
+  Every governor and phase switch reads the horizontal centre-of-mass speed √(vx² + vz²), in `double`, from
+  the committed state before the step. `turning-circle` holds `Right` on every step and `Forward` exactly on
+  the steps that start below 5 m/s. `brake-to-stop` holds `Forward` alone until the first step that starts at
+  or above 0.99 × top speed, `Back` alone from that step through the first step that ends below 0.1 m/s, and
+  ends exactly ⌈1 s × rate⌉ steps later with no `Forward` in that second. `ramp-jump`'s "`Forward` until
+  15 m/s, then held" holds the speed, as research R20's "the stream's 15 m/s" at the lip reads: `Forward`
+  alone on exactly the steps that start below 15 m/s and no button on the others, switching before the centre
+  reaches the lip at x = 430, for 8 s. `rolling-terrain` starts at x ≤ 120 with z in (60, 180) facing +X and
+  holds `Forward` without `Back` for its first 30 s, steering allowed: 30 s along +X at about 20 m/s would
+  leave the 512 m world, so the diagonal pass has to come within those 30 s, and T069 lays the course. A
+  distance to a feature ("40 m apart", "30 m before the wall") is accepted from the centre or the chassis
+  face, "aimed at" allows 0.1°, a missing command holds no button, and the spawn height is asserted only
+  where the ground under the four wheels is level (`ramp-jump`'s start, 60 m before the lip at x = 370, lies
+  on the rolling terrain's fading edge).
+- T068, T068a: the two files compile on their own, since they name this phase's new types only in comments,
+  so their red is at run time once the project compiles: `streams record --engine`, `--fault` and `vehicles
+  checks` are unknown to 015's parser (exit 2) until T070 and T072. Their "Red:" text says so; the project as
+  a whole does not compile until T069 to T078 add the types the other red files name.

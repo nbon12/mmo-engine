@@ -29,5 +29,8 @@
     <Compile Include="..\MmoEngine.SimCore.Tests\Support\TestRates.cs" Link="Support\TestRates.cs" />
     <Compile Include="..\MmoEngine.SimCore.Tests\Support\SimcoreCli.cs" Link="Support\SimcoreCli.cs" />
     <Compile Include="..\MmoEngine.SimCore.Tests\Support\QuickstartSections.cs" Link="Support\QuickstartSections.cs" />
+    <!-- The core vehicle tests' small worlds (tasks.md T011), which T052's terrain check rows stand on. -->
+    <Compile Include="..\MmoEngine.SimCore.Tests\Support\TestWorlds.cs" Link="Support\TestWorlds.cs" />
+    <Compile Include="..\MmoEngine.SimCore.Tests\Support\VehicleWorlds.cs" Link="Support\VehicleWorlds.cs" />
   </ItemGroup>
 </Project>
