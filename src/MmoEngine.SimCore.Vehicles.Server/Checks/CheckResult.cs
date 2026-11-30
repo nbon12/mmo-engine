@@ -44,6 +44,12 @@ public sealed record CheckResult
 
     /// <summary>The failing clause: null exactly when <see cref="Verdict"/> is not <see cref="CheckVerdict.Fail"/>.</summary>
     public CheckFailure? Failure { get; init; }
+
+    /// <summary>
+    /// Why the check did not run (the report's <c>reason</c> of a <c>NotRun</c> check): set exactly when
+    /// <see cref="Verdict"/> is <see cref="CheckVerdict.NotRun"/>.
+    /// </summary>
+    public string? NotRunReason { get; init; }
 }
 
 /// <summary>
@@ -52,8 +58,9 @@ public sealed record CheckResult
 /// through <see cref="Measured"/> and <see cref="Bound"/>; <c>ServerNotReproducible</c> and <c>RejectionNotNeutral</c>
 /// <c>{stream, step}</c>; <c>ResetNotEquivalent</c> <c>{stream, restartStep, firstDifferingStep}</c> through
 /// <see cref="Stream"/>, <see cref="RestartStep"/> and <see cref="Step"/>; <c>StepFaulted</c>
-/// <c>{stream, step, fault}</c>; <c>StreamNotComparable</c> with the refusal's detail as <see cref="Condition"/>; and
-/// <c>CoverageNotMet</c> <c>{seed, condition}</c>.
+/// <c>{stream, step, fault}</c>; <c>StreamNotComparable</c> with the refusal's detail as <see cref="Condition"/>;
+/// <c>CoverageNotMet</c> <c>{seed, condition}</c>; and US1 scenario 12's <c>TakesLock</c> <c>{function}</c> through
+/// <see cref="Function"/>.
 /// </summary>
 public sealed record CheckFailure
 {
@@ -83,6 +90,9 @@ public sealed record CheckFailure
 
     /// <summary><c>CoverageNotMet</c>'s seed.</summary>
     public int? Seed { get; init; }
+
+    /// <summary><c>TakesLock</c>'s function: the first counted site, <c>&lt;member&gt; in &lt;method&gt;</c>, or a native function's name.</summary>
+    public string? Function { get; init; }
 }
 
 /// <summary>
@@ -107,6 +117,12 @@ public static class CheckReasons
 
     /// <summary>A stream the check needs is not comparable with the build (another identity or revision).</summary>
     public const string StreamNotComparable = "StreamNotComparable";
+
+    /// <summary>US1 scenario 12: the steady-state step took a lock: <c>{function}</c>.</summary>
+    public const string TakesLock = "TakesLock";
+
+    /// <summary>A generated stream missed its coverage (FR-010): <c>{seed, condition}</c>.</summary>
+    public const string CoverageNotMet = "CoverageNotMet";
 }
 
 /// <summary>

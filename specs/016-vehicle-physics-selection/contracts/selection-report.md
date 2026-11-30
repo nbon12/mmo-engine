@@ -14,7 +14,10 @@ in CI (Principle VI); the decision reads the numbers, CI never fails on one.
 below for each candidate (`bepu`, `jolt`, `rapier`) and for the fixture pair (`fixture`,
 `fixture-perturbed`), in this order. A phase that fails records its reason and the run goes on with the
 next candidate (FR-021); a phase is skipped only when an earlier phase's status already decides every
-mode, and the skipped phases are listed.
+mode, and the skipped phases are listed. A server-side phase whose child crashes, cannot be read or runs
+past its timeout is that phase's reason, never the run's: its checks are `NotRun` with that reason, and the
+candidate gets `BuildNotRun` `{build: "server", reason: "<phase>: <what happened>"}` in every mode, so it is
+NotBuilt rather than judged on checks that did not run (tasks.md T078).
 
 1. **Fit check** (Rapier only, FR-030; [Fit check](#fit-check)). Criterion (c)'s scan is written to
    Rapier's `license` entry, so its blocked components are LicenseNotAllowed reasons too.
@@ -237,6 +240,7 @@ Each `checks[]` entry's `measured` and `bounds` use these names, which `vehicles
 | US1.6 | `contactEventOffsetSteps` (exactly), `maxPenetration`, `closingSpeedFraction` (at most), `contactPairs` (at least) | `contactEventOffsetSteps` (0), `contactTolerance`, `maxClosingSpeedFraction`, `minContactPairs` (1) |
 | US1.7 | `maxPastFarFace` (at most) | `maxPastFarFace` (0) |
 | US1.8 to US1.11 | `differingSteps` (at most); US1.8 also `processes`, the child `streams verify` runs (2) | `maxDifferingSteps` (0) |
+| US1.12 | `lockCalls` (at most), over the lock test's counted window of `steady-8`, the entry's `stream` | `maxLockCalls` (0) |
 
 A measured value a failed check could not reach is left out: US1.5's offset, landing and settling values when the
 vehicle never leaves the ramp airborne (`airbornePhases` 0) or never lands (`landings` 0), and every value of a check
@@ -244,7 +248,8 @@ whose step faulted (`StepFaulted`) or whose stream is not comparable (`StreamNot
 `landings` and `contactPairs` count what the scenario needs to happen at all (an airborne run after the lip, a landing
 after it, a pair of vehicles that meet), so a run in which it never happens fails on its own clause (`no airborne
 phase`, `no landing`, `no contact`) rather than passing vacuously. US1.6's `closingSpeedFraction` is measured on the
-two-vehicle collision streams only, and is 0 for `pile-up` (plan.md, the T072 decision).
+two-vehicle collision streams only, and is 0 for `pile-up` (plan.md, the T072 decision). US1.12's `TakesLock`
+failure adds one reason per counted site, each `{function}` naming `<member> in <method>` (tasks.md T078).
 
 ## Statuses
 

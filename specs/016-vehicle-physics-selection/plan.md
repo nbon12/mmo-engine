@@ -1429,3 +1429,39 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   reset equivalence on the committed streams. These verdicts are evidence the selection records (tasks.md, "Real
   engines' verdicts"), so no test asserts them and the adapter's settings, which the pin file fixes (research R7),
   were not tuned to them.
+- T077: data-model.md's steady-state source left its facing, its draw rule and its speed open, and with
+  `Forward` drawn three steps in four a vehicle reaches top speed in seconds, where a turn back from the arena
+  governor's 40 m would leave the arena or tip it. `SteadyStateSource` spawns the ring facing the centre, so the
+  first contacts begin within seconds; draws one `SplitMix64.At(seed, 1 + n·k + i)` per vehicle and step (drive
+  `Forward` 6 in 8, `Back` 1 in 8; steer `Left`, `Right` or neither); and adds a speed governor that drops
+  `Forward` at 5 m/s and above, before the arena governor. data-model.md's rows say so. `vehicles lockcount` runs
+  the managed count in process (`ManagedLockCount`): the engine's assemblies instrumented into a new temporary
+  directory and loaded with the adapter in their own `AssemblyLoadContext`, every other assembly shared, so the
+  copy's engine is the core's `IVehicleEngine` and its sites count in `LockSiteCounter`'s slots, one block per
+  assembly. A site is a call to a member of MMO1006's blocking types that acquires or waits, by name, or one of
+  MMO1006's blocking members; releases, signals, constructors and state reads are not, so Bepu's constructors and
+  `SpinLock.IsHeld` never count as locks. The blocking list is copied from the analyzer, which is a compiler
+  plug-in, and `LockSitesTests` keeps the copy equal to `Tables.cs`. Bepu's static list is 11 sites (five in
+  `BepuPhysics.dll`: `IslandAwakener`'s `SpinLock.Enter`, `ConstraintRemover`'s `lock`, `LocalSpinWait`'s and the
+  solver's spins and yield; six in `BepuUtilities.dll`: the thread dispatcher's waits and join, the task stack's
+  spins); on this machine its counted window took 0 lock calls, as research R16 measured for clear-rebuild mode,
+  which is evidence and not asserted. A step that faults ends the count with
+  `<engine>: steady-<n> step <s> faulted: <code> at <path>` and exit 1, the lock check's `StepFaulted` (the T073
+  decision), since the contract's exit 2 would make it a crash; vehicles-cli.md's row says so.
+- T078: the server-checks child is `vehicles checks --json <file>`, a new option, because the check line drops
+  what the status details need (which clause failed, the restart step, the fault, a not-comparable refusal's
+  values); `CheckResultJson` writes the results with every failure's members and reads them back bit for bit.
+  A fixture candidate whose fault changes its identity has its streams recorded first, `streams record --engine
+  fixture --fault <code> --all` into `<work>/<candidate>/streams`, as a model-fault status input's are, since the
+  committed streams carry the unfaulted identity. A server-side phase that crashes, cannot be read or runs past its
+  timeout is `BuildNotRun` `{build: "server", reason}` in every mode, its checks `NotRun` with that reason
+  (`CheckResult.NotRunReason`): FR-037 has no crash row, and NotBuilt keeps such a candidate from being judged, or
+  Qualified, on checks that did not run; slice 1's Jolt and Rapier, which have no server factory, end NotBuilt this
+  way in a server-side run. US1.12's check is `lockCalls` against `maxLockCalls` 0 on `steady-8`, and a lock adds one
+  `TakesLock` reason per counted site; `StreamNotComparable`'s `found` and `expected` are read from the refusal's
+  detail. The run prints `report none` until T094 and T095 add the report. Two candidates' server-side phases run
+  at once by default (`MaxParallelCandidates`), since each child has its own environment and files and none of these
+  phases is timed: a `SelectionRunServerPhaseTests` row (two fixture candidates) took 81 s one at a time and 53 s
+  two at a time on 4 cores, so the class's 13 rows take about 12 minutes rather than 17. Its `non-finite-velocity`
+  and `drives-out-of-bounds` rows already pass, through the lock check's `steady-8` (the T073 decision); only
+  `coverage-parked` waits for T092. selection-report.md and vehicles-cli.md say so.

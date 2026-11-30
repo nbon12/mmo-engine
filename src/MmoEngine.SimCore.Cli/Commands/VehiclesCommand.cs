@@ -2,9 +2,12 @@ using System.Buffers.Binary;
 using System.CommandLine;
 using System.Globalization;
 using System.Text;
+using MmoEngine.SimCore.Config;
 using MmoEngine.SimCore.Formats;
+using MmoEngine.SimCore.Server;
 using MmoEngine.SimCore.Vehicles;
 using MmoEngine.SimCore.Vehicles.Selection.Config;
+using MmoEngine.SimCore.Vehicles.Selection.Locks;
 using MmoEngine.SimCore.Vehicles.Server;
 using MmoEngine.SimCore.Vehicles.Server.Checks;
 using Serilog;
@@ -43,10 +46,27 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// <c>fail</c> line's measured part adds <c>step=&lt;n&gt;</c> when its failure names a step, and a check that measured
 /// nothing (its stream not comparable) prints its reason code in place of the values. Then the total
 /// <c>vehicles checks: &lt;n&gt; checks, &lt;p&gt; pass, &lt;f&gt; fail</c>; <c>--out</c> receives the same text, written
-/// atomically. It exits 0 when every check passed and 1 when any failed. <c>--fault</c> takes <c>--engine fixture</c>
-/// only; a refused fault or engine, a selection configuration that does not validate, or a check that cannot run
-/// (<see cref="VehicleChecksException"/>) prints a <c>vehicles checks: </c> line on stderr, writes nothing and exits 2.
-/// The coverage check of the generated streams and its <c>--seeds</c> option land with tasks.md T092.
+/// atomically, and <c>--json</c> the results as <see cref="CheckResultJson"/> writes them, each failure with its details,
+/// also atomically (the selection run's server-checks phase reads it, tasks.md T078). It exits 0 when every check
+/// passed and 1 when any failed. <c>--fault</c> takes <c>--engine fixture</c> only; a refused fault or engine, a
+/// selection configuration that does not validate, or a check that cannot run (<see cref="VehicleChecksException"/>)
+/// prints a <c>vehicles checks: </c> line on stderr, writes nothing and exits 2. The coverage check of the generated
+/// streams and its <c>--seeds</c> option land with tasks.md T092.
+/// </para>
+/// <para>
+/// <c>vehicles lockcount --engine &lt;engine&gt; [--steps 1000] [--warmup 300] [--vehicles 8] [--fault &lt;code&gt;]</c>
+/// (US1 scenario 12, FR-034; research R16) steps the steady-state source <c>steady-&lt;n&gt;</c> at 30 Hz on the
+/// committed vehicle configuration and world (<see cref="SteadyStateSource"/>, <see cref="ManagedLockCount"/>):
+/// <c>--warmup</c> steps, then exactly <c>--steps</c> counted steps on the engine's instrumented copy, and prints
+/// <c>&lt;engine&gt;: &lt;c&gt; lock calls over &lt;steps&gt; steps of steady-&lt;n&gt; after &lt;warmup&gt; warm-up steps,
+/// &lt;r&gt; rejections</c>, then one <c>&lt;member&gt; in &lt;method&gt;: &lt;count&gt;</c> line per site that ran. It exits 0
+/// when no lock was counted and 1 when one was. A step that faults ends the run with the line
+/// <c>&lt;engine&gt;: steady-&lt;n&gt; step &lt;s&gt; faulted: &lt;code&gt; at &lt;path&gt;</c> and exit 1, the lock check's
+/// <c>StepFaulted</c> failure (plan.md, the T077 decision). A counted window with a rejection prints its line and exits 2,
+/// since its steps were not the steady state's. It exits 2, printing a <c>vehicles lockcount: </c> line on stderr, when it
+/// cannot run: a refused engine or fault (the commands' shared refusals), a native engine, whose counter is the
+/// <c>LD_PRELOAD</c> interposer this process does not load (<c>the counter is missing</c>), a count out of range, or a
+/// configuration, world or assembly it cannot read.
 /// </para>
 /// </remarks>
 internal static class VehiclesCommand
@@ -62,6 +82,7 @@ internal static class VehiclesCommand
             CreateContent(stdout, stderr, logger),
             CreateIdentity(stdout, stderr, logger),
             CreateChecks(stdout, stderr, logger),
+            CreateLockcount(stdout, stderr, logger),
         };
     }
 
@@ -84,6 +105,11 @@ internal static class VehiclesCommand
     public const string DefaultSelectionConfig = "simcore/vehicles/selection.json";
 
     private const string ChecksName = "vehicles checks";
+
+    private const string LockcountName = "vehicles lockcount";
+
+    /// <summary>The vehicle test world's file under the vehicle content folder.</summary>
+    private const string VehicleWorldFile = "vehicle-world.mmcd";
 
     private static Command CreateContent(TextWriter stdout, TextWriter stderr, ILogger logger)
     {
@@ -159,8 +185,9 @@ internal static class VehiclesCommand
             DefaultValueFactory = _ => DefaultSelectionConfig,
         });
         var output = PathOptions.RequireNonEmpty(new Option<string>("--out") { Description = "A file that also receives the output." });
+        var json = PathOptions.RequireNonEmpty(new Option<string>("--json") { Description = "A file that receives the results as JSON, failures with their details (the selection run reads it)." });
         var fault = StreamsCommand.FaultOption();
-        var checks = new Command("checks", "Runs US1 scenarios 1 to 11 on the engine's server build.") { engine, streams, content, selection, output, fault };
+        var checks = new Command("checks", "Runs US1 scenarios 1 to 11 on the engine's server build.") { engine, streams, content, selection, output, json, fault };
         checks.SetAction(parse =>
         {
             var name = parse.GetValue(engine)!;
@@ -171,7 +198,10 @@ internal static class VehiclesCommand
                     parse.GetValue(content)!,
                     parse.GetValue(selection)!,
                     parse.GetValue(output),
-                    parse.GetValue(fault)),
+                    parse.GetValue(fault))
+                {
+                    Json = parse.GetValue(json),
+                },
                 stdout,
                 stderr,
                 logger);
@@ -241,6 +271,19 @@ internal static class VehiclesCommand
             }
         }
 
+        if (options.Json is { } jsonPath)
+        {
+            try
+            {
+                AtomicFile.WriteAllText(jsonPath, CheckResultJson.Write(results));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                stderr.Write($"{ChecksName}: --json {jsonPath}: the file cannot be written ({ex.Message})\n");
+                return CliExitCodes.Usage;
+            }
+        }
+
         stdout.Write(text.ToString());
         logger.Information(
             "Ran {Count} checks on {Engine} over {Streams}: {Passed} pass, {Failed} fail",
@@ -250,6 +293,131 @@ internal static class VehiclesCommand
             results.Count - failed,
             failed);
         return failed == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
+    }
+
+    private static Command CreateLockcount(TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        var engine = EngineOption(required: true);
+        var steps = new Option<int>("--steps") { Description = "The counted steps.", DefaultValueFactory = _ => 1000 };
+        var warmup = new Option<int>("--warmup") { Description = "The warm-up steps before the counted window.", DefaultValueFactory = _ => 300 };
+        var vehicles = new Option<int>("--vehicles") { Description = "The vehicles of the steady-state source steady-<n>.", DefaultValueFactory = _ => 8 };
+        var fault = StreamsCommand.FaultOption();
+        var lockcount = new Command("lockcount", "Counts the lock calls of the engine's warmed-up vehicle step (US1 scenario 12).") { engine, steps, warmup, vehicles, fault };
+        lockcount.SetAction(parse => Lockcount(
+            new LockcountOptions(parse.GetValue(engine)!, parse.GetValue(steps), parse.GetValue(warmup), parse.GetValue(vehicles), parse.GetValue(fault)),
+            stdout,
+            stderr,
+            logger));
+        return lockcount;
+    }
+
+    /// <summary>Runs <c>vehicles lockcount</c> with <paramref name="options"/> and returns the exit code.</summary>
+    internal static int Lockcount(LockcountOptions options, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        if (StreamsCommand.FaultProblem(options.Engine, options.Fault) is { } faultProblem)
+        {
+            stderr.Write($"{LockcountName}: {faultProblem}\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (options.Steps < 1 || options.Warmup < 0 || options.Vehicles < 1)
+        {
+            stderr.Write(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{LockcountName}: --steps {options.Steps}, --warmup {options.Warmup}, --vehicles {options.Vehicles}: the counted steps and the vehicles must be at least 1 and the warm-up steps at least 0\n"));
+            return CliExitCodes.Usage;
+        }
+
+        if (!StreamsCommand.TryCreateEngine(LockcountName, options.Engine, options.Fault, stderr, out _))
+        {
+            return CliExitCodes.Usage;
+        }
+
+        if (!ManagedLockCount.IsManaged(options.Engine))
+        {
+            stderr.Write($"{LockcountName}: {options.Engine}: the counter is missing; a native engine's lock calls are counted by the LD_PRELOAD interposer (research R16)\n");
+            return CliExitCodes.Usage;
+        }
+
+        var load = SimConfigJson.Load(StreamsCommand.DefaultVehicleConfig);
+        var configErrors = load.Config is null ? load.Errors : SimConfigValidator.Errors(load.Config, load.VehicleConfig);
+        if (configErrors.Count > 0 || load.VehicleConfig is null)
+        {
+            stderr.Write($"{LockcountName}: the configuration {StreamsCommand.DefaultVehicleConfig} is invalid or has no vehicles section\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (options.Vehicles > load.VehicleConfig.MaxVehicles)
+        {
+            stderr.Write(string.Create(CultureInfo.InvariantCulture, $"{LockcountName}: --vehicles {options.Vehicles}: more than vehicles.maxVehicles ({load.VehicleConfig.MaxVehicles})\n"));
+            return CliExitCodes.Usage;
+        }
+
+        if (!ContentFiles.TryLoadAll(StreamsCommand.DefaultVehicleContent, LockcountName, stderr, out var names, out var worlds))
+        {
+            return CliExitCodes.Usage;
+        }
+
+        var world = names.Select((name, index) => (name, index)).FirstOrDefault(n => string.Equals(Path.GetFileName(n.name), VehicleWorldFile, StringComparison.Ordinal));
+        if (world.name is null)
+        {
+            stderr.Write($"{LockcountName}: the collision file {Path.Combine(StreamsCommand.DefaultVehicleContent, VehicleWorldFile)} does not exist\n");
+            return CliExitCodes.Usage;
+        }
+
+        LockCountRun run;
+        try
+        {
+            run = ManagedLockCount.Run(
+                options.Engine,
+                Directory.GetCurrentDirectory(),
+                options.Fault,
+                options.Vehicles,
+                options.Warmup,
+                options.Steps,
+                load.Config!,
+                load.VehicleConfig,
+                worlds[world.index]);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or BadImageFormatException or ArgumentException)
+        {
+            stderr.Write($"{LockcountName}: {options.Engine}: {ex.Message}\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (run.Result is not { } result)
+        {
+            stdout.Write(string.Create(CultureInfo.InvariantCulture, $"{options.Engine}: {run.Source} step {run.FaultedStep} faulted: {run.Fault}\n"));
+            logger.Information("Lock count of {Engine} on {Source}: step {Step} faulted with {Fault}", options.Engine, run.Source, run.FaultedStep, run.Fault);
+            return CliExitCodes.Failed;
+        }
+
+        var text = new StringBuilder();
+        text.Append(string.Create(
+            CultureInfo.InvariantCulture,
+            $"{options.Engine}: {result.LockCalls} lock calls over {result.Steps} steps of {result.Source} after {result.WarmupSteps} warm-up steps, {result.Rejections} rejections\n"));
+        foreach (var site in result.Counted)
+        {
+            text.Append(string.Create(CultureInfo.InvariantCulture, $"{site.Function}: {site.Count}\n"));
+        }
+
+        stdout.Write(text.ToString());
+        logger.Information(
+            "Lock count of {Engine} on {Source}: {LockCalls} lock calls at {Sites} sites over {Steps} steps after {Warmup} warm-up steps, {Rejections} rejections",
+            options.Engine,
+            result.Source,
+            result.LockCalls,
+            result.Counted.Count,
+            result.Steps,
+            result.WarmupSteps,
+            result.Rejections);
+        if (result.Rejections > 0)
+        {
+            stderr.Write(string.Create(CultureInfo.InvariantCulture, $"{LockcountName}: the counted window had {result.Rejections} rejections; its steps must all be valid steady-state steps\n"));
+            return CliExitCodes.Usage;
+        }
+
+        return result.LockCalls == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
     }
 
     /// <summary>
@@ -283,6 +451,15 @@ internal static class VehiclesCommand
     private static List<string> Pairs(IReadOnlyDictionary<string, double> values) =>
         [.. values.Select(pair => string.Concat(pair.Key, "=", pair.Value.ToString("R", CultureInfo.InvariantCulture)))];
 
-    /// <summary><c>vehicles checks</c>' options, with <see cref="Streams"/> already defaulted for the engine.</summary>
-    internal sealed record ChecksOptions(string Engine, string Streams, string Content, string SelectionConfig, string? Out, string? Fault);
+    /// <summary>
+    /// <c>vehicles checks</c>' options, with <see cref="Streams"/> already defaulted for the engine; <see cref="Json"/> is
+    /// <c>--json</c>, the file that receives the results as <see cref="CheckResultJson"/>, or null.
+    /// </summary>
+    internal sealed record ChecksOptions(string Engine, string Streams, string Content, string SelectionConfig, string? Out, string? Fault)
+    {
+        public string? Json { get; init; }
+    }
+
+    /// <summary><c>vehicles lockcount</c>'s options.</summary>
+    internal sealed record LockcountOptions(string Engine, int Steps, int Warmup, int Vehicles, string? Fault);
 }
