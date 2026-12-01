@@ -271,6 +271,56 @@ public sealed class AgreementCompareVehicleTests
     }
 
     /// <summary>
+    /// US2 scenario 4 and contracts/vehicles-cli.md#changed-015-commands (<c>agreement compare</c>: a window that differs
+    /// after its restart, or bytes after its last whole window): Given a version 2 work directory whose <c>node-aot</c>
+    /// build equals the server except that its <c>flat-accel-30hz.windows</c> is the server's with the row's 1, 4 or 7
+    /// stray bytes appended (too few for another window's 8-byte head), and whose <c>chromium-worker-aot</c> build equals
+    /// the server, When <c>agreement compare</c> runs, Then it exits 1, <c>node-aot</c>'s line says it diverged and
+    /// <c>chromium-worker-aot</c>'s that it matched, stdout holds exactly one reset line, <c>RESET DIVERGED stream
+    /// flat-accel-30hz, build node-aot, restart step &lt;the last window's start&gt;, first differing step &lt;the step after
+    /// its last record&gt;</c>, and no <c>DIVERGED</c> record report, the last line is <c>agreement: diverged</c>, and
+    /// <c>report/agreement.json</c> lists <c>node-aot</c> as Diverged with no diverged record stream and one
+    /// <c>resetDiverged[]</c> entry naming that stream and those two steps. A malformed windows file is never a match.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(4)]
+    [InlineData(7)]
+    public void StrayBytesAfterTheLastWholeWindowAreResetDiverged(int strayBytes)
+    {
+        using var work = PrepareAot();
+        var serverWindowsFile = File.ReadAllBytes(work.Combine("server", FlatAccel30 + ".windows"));
+        var last = Windows(serverWindowsFile, "server/" + FlatAccel30 + ".windows")[^1];
+        var firstDiffering = last.Records[^1].Step + 1u;
+        var stray = Enumerable.Range(1, strayBytes).Select(b => (byte)b);
+        WriteBuild(work, NodeAot, windows: new() { [FlatAccel30] = [.. serverWindowsFile, .. stray] });
+        WriteBuild(work, ChromiumWorkerAot);
+        var streamCount = Totals(work).Streams;
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+
+        var label = $"{strayBytes} stray bytes";
+        Assert.True(exit == 1, $"{label}: simcore agreement compare exited {exit}, expected 1; stdout: {stdout}; stderr: {stderr}");
+        var lines = Lines(stdout);
+        Assert.StartsWith($"{NodeAot}: diverged", lines[0], StringComparison.Ordinal);
+        Assert.StartsWith($"{ChromiumWorkerAot}: match, {streamCount} streams", lines[1], StringComparison.Ordinal);
+        var reset = Assert.Single(lines, line => line.StartsWith("RESET DIVERGED ", StringComparison.Ordinal));
+        Assert.Equal(
+            $"RESET DIVERGED stream {FlatAccel30}, build {NodeAot}, restart step {last.StartStep}, first differing step {firstDiffering}",
+            reset);
+        Assert.DoesNotContain(lines, line => line.StartsWith("DIVERGED ", StringComparison.Ordinal));
+        Assert.Equal("agreement: diverged", lines[^1]);
+
+        var nodeAot = BuildEntry(ReadJson(work.Combine("report", "agreement.json")), NodeAot);
+        Assert.Equal("Diverged", Text(nodeAot, "status", NodeAot));
+        Assert.Empty(Entries(nodeAot, "diverged", NodeAot));
+        var entry = Assert.Single(Entries(nodeAot, "resetDiverged", NodeAot));
+        Assert.Equal(FlatAccel30, Text(entry, "stream", "resetDiverged[0]"));
+        Assert.Equal((long)last.StartStep, Number(entry, "restartStep", "resetDiverged[0]"));
+        Assert.Equal((long)firstDiffering, Number(entry, "firstDifferingStep", "resetDiverged[0]"));
+    }
+
+    /// <summary>
     /// contracts/vehicles-cli.md#changed-015-commands (<c>--compare v1-part</c>, the NonExact gate, FR-029): Given a
     /// version 2 work directory whose <c>chromium-worker-aot</c> build equals the server and whose <c>node-aot</c>
     /// build differs only in its <c>characters-and-vehicles</c> records, (<c>vehicle-only</c>) at step 20 in

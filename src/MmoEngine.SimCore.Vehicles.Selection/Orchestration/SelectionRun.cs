@@ -91,8 +91,9 @@ public sealed class SelectionRunOptions
     public string? PublishDirectory { get; init; }
 
     /// <summary>
-    /// <c>--status-inputs</c>: the folder of status inputs the fixture engine runs once each after the fixture pair; null
-    /// runs no status input (the command passes <c>simcore/vehicles/fixtures/statuses</c> by default).
+    /// <c>--status-inputs</c>: the folder of status inputs the fixture engine runs once each, in the candidates' pool
+    /// (<see cref="MaxParallelCandidates"/>) and reported after the fixture pair; null runs no status input (the command
+    /// passes <c>simcore/vehicles/fixtures/statuses</c> by default).
     /// </summary>
     public string? StatusInputs { get; init; }
 
@@ -112,9 +113,11 @@ public sealed class SelectionRunOptions
     public SelectionPhases Phases { get; init; } = SelectionPhases.All;
 
     /// <summary>
-    /// How many candidates' server-side phases run at once; 2 by default. Each phase's children are separate processes
-    /// with their own environments and files, and no server-side phase is a timing measurement, so running two
-    /// candidates at once changes no result; on 4 cores it takes a two-candidate run of the fixture from 81 s to 53 s.
+    /// How many candidates and status inputs run at once, one pool for both; 2 by default. Each phase's children are
+    /// separate processes with their own environments and files, each candidate and input has its own work folder, no
+    /// input reads a result of the fixture pair, and no server-side phase is a timing measurement, so running two at once
+    /// changes no result; on 4 cores it takes a two-candidate run of the fixture from 81 s to 53 s. An input may so start
+    /// before the fixture pair has finished; the lines and the report list the inputs after every candidate.
     /// </summary>
     public int MaxParallelCandidates { get; init; } = 2;
 

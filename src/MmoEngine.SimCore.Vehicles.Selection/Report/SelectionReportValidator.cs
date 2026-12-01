@@ -3,8 +3,10 @@ using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using MmoEngine.SimCore.Vehicles.Selection.License;
 using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 using MmoEngine.SimCore.Vehicles.Server;
+using MmoEngine.SimCore.Vehicles.Server.Checks;
 
 namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 
@@ -59,6 +61,16 @@ public static partial class SelectionReportValidator
     private static readonly string[] LicenseTargets = ["server", "browser"];
 
     private static readonly string[] LicenseMembers = ["verdict", "blocked", "boundary", "componentCount"];
+
+    /// <summary>A <c>blocked[]</c> item's <c>reason</c>: the classifier's failures (license-scan.md, Output).</summary>
+    private static readonly string[] LicenseFailures = System.Enum.GetNames<LicenseFailure>();
+
+    /// <summary>A coverage miss's <c>condition</c>: <c>CoverageCheck</c>'s three conditions, in the misses' order.</summary>
+    private static readonly string[] CoverageConditions =
+        [CoverageCheck.PathCondition, CoverageCheck.ContactCondition, CoverageCheck.AirborneCondition];
+
+    /// <summary>The largest seed a generated stream has (<c>--seeds</c> takes 1 to 999).</summary>
+    private const int MaxSeed = 999;
 
     /// <summary>The start of the <c>BuildNotRun</c> reason a license scan that could not run gives (<c>license scan: …</c>).</summary>
     private const string LicenseScanReason = SelectionRun.LicensePhaseName + ": ";
@@ -432,7 +444,13 @@ public static partial class SelectionReportValidator
 
                 if (result.TryGetProperty("blocked", out var blocked))
                 {
-                    Items(blocked, t + ".blocked", ["component", "version", "expression", "reason"]);
+                    Items(blocked, t + ".blocked", ["component", "version", "expression", "reason"], (item, at) =>
+                    {
+                        if (item.TryGetProperty("reason", out _))
+                        {
+                            Enum(item, "reason", at + ".reason", LicenseFailures);
+                        }
+                    });
                 }
 
                 if (result.TryGetProperty("boundary", out var boundary))
@@ -473,8 +491,11 @@ public static partial class SelectionReportValidator
                     && text.GetString()!.StartsWith(LicenseScanReason, StringComparison.Ordinal)));
         }
 
-        /// <summary>An array of objects each with <paramref name="members"/>.</summary>
-        private void Items(JsonElement array, string path, string[] members)
+        /// <summary>
+        /// The array <paramref name="array"/> of objects, each with every member of <paramref name="members"/>; then
+        /// <paramref name="each"/>, when given, on each object item and its path, for the rules of its values.
+        /// </summary>
+        private void Items(JsonElement array, string path, string[] members, Action<JsonElement, string>? each = null)
         {
             if (array.ValueKind != JsonValueKind.Array)
             {
@@ -496,6 +517,8 @@ public static partial class SelectionReportValidator
                 {
                     Problems.Add($"{at}.{member}: is required");
                 }
+
+                each?.Invoke(item, at);
             }
         }
 
@@ -598,7 +621,19 @@ public static partial class SelectionReportValidator
             Enum(value, "verdict", path + ".verdict", CheckVerdicts[..2]);
             if (ArrayOf(value, "misses", path + ".misses") is { } misses)
             {
-                Items(misses, path + ".misses", ["seed", "condition"]);
+                Items(misses, path + ".misses", ["seed", "condition"], (item, at) =>
+                {
+                    if (item.TryGetProperty("seed", out var seed)
+                        && (seed.ValueKind != JsonValueKind.Number || !seed.TryGetInt32(out var n) || n < 1 || n > MaxSeed))
+                    {
+                        Problems.Add(string.Create(CultureInfo.InvariantCulture, $"{at}.seed: is {Shown(seed)}; must be a whole number from 1 to {MaxSeed}"));
+                    }
+
+                    if (item.TryGetProperty("condition", out _))
+                    {
+                        Enum(item, "condition", at + ".condition", CoverageConditions);
+                    }
+                });
             }
         }
 

@@ -1770,3 +1770,44 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   later build. The tests still name the in-process runner, in their pinned process; `ChildProcessAgreementRunnerTests`
   shows Bepu's child gets the pin and no other candidate's does, and that a real child's environment, not the caller's,
   decides whether a Bepu build runs. vehicles-cli.md documents the subcommand.
+- T095 (Phase 4 third review): the status inputs run in the candidates' pool, not after the fixture pair. One
+  `Parallel.For` capped at `MaxParallelCandidates` takes the candidates, the fixture pair and the inputs, so an input
+  can start before the pair has finished; only their lines and `fixtureInputs[]` come after the candidates'. Sharing
+  the pool is safe, since each input runs in its own work folder from committed streams and reads nothing of the
+  pair's results, and it saves wall time against the selection job's timeout; two pools would only make the inputs
+  wait. `MaxParallelCandidates` (the T078 decision) so counts candidates and status inputs alike. selection-report.md,
+  vehicles-cli.md and T095 said "after the fixture pair" and now say "reported after the fixture pair".
+- T095 (Phase 4 third review): `parallelEvidence.documented` is research R27's before T183a's run and after it, never
+  set by the run: true for Rapier, false for Bepu, Jolt and the fixture. Jolt's `Docs/Architecture.md` (v5.7.0),
+  Deterministic Simulation, documents determinism for the same API call order and binary, and across platforms with
+  `CROSS_PLATFORM_DETERMINISTIC`, but not independence from the thread count, which R27 only infers from its CI. The
+  contract's example showed Jolt `documented: true` with that citation; it now shows `documented: false` and a null
+  citation beside the post-T183a `made`, `threads` and `sameHashes`, and the validator tests' valid report gives Jolt
+  and Rapier R27's values (their citation rows moved to Rapier).
+- T095 (Phase 4 third review): the in-process runner's streams run in a `Parallel.For` that keeps each stream's failure
+  and rethrows the first, in manifest order, unwrapped. `Parallel.ForEach` wrapped a stream's `IOException` (a work
+  directory file that cannot be read) or the `InvalidDataException` of a server `.windows` file that is not whole
+  records in an `AggregateException`, which no filter caught, so it escaped `Run`, the agreement phase and the selection
+  run's own loop and stopped the whole `vehicles select run` (in `agreement run-build`, an unhandled exception), where
+  FR-021 wants the build `NotRun` with its reason and the run to go on. Those failures stay the work directory's, so
+  the build is `NotRun` rather than given a `.windows.error.txt`, which `compare` would report as the build's reset
+  divergence. The `Lazy` keeps caching the failure, so every build of that work directory is `NotRun` with the same
+  reason, as it would get the same files.
+- T091 (Phase 4 third review): `agreement prepare --engine` refuses a `--streams` file of recorded stream format
+  version 1 before any stream runs, exit 2 with an `agreement prepare: --streams` line. Such a stream has no vehicles
+  and ran to layout 1 records, so prepare crashed with an unhandled `InvalidOperationException` when it cut the server's
+  windows. And `agreement compare` now reports a version 2 work directory's stream of a supported version other than its
+  manifest's `formats.recordedStream` as NOT COMPARABLE, `recorded stream format version <v> in the stream; the work
+  directory's manifest names version <m>`, as vehicles-cli.md's "another format version … than the work directory's
+  (its manifest's …)" already said; it reached the comparison and stopped as `cannot run` with a record-count message.
+  No open check gives this detail, since both versions are supported, so the line names the manifest's version as the
+  other value. Prepare never writes such a directory now, so only a hand-edited one reaches it.
+- T091 (Phase 4 third review): a build's `.windows` file with stray bytes after its last whole window, too few for a
+  window's 8-byte head, is reset-diverged at the step after the last record of the server's last window, the step the
+  "ends late" case already names. `CompareWindows` dropped the parser's "whole" flag, so up to 7 stray bytes counted as
+  a match while the same bytes in a `.records` file diverged.
+- T094 (Phase 4 third review): `validate-report` checks a license `blocked[]` item's `reason` against `LicenseFailure`'s
+  names and a coverage miss's `condition` against `CoverageCheck`'s three conditions, both taken from the code rather
+  than copied, and a miss's `seed` as a whole number from 1 to 999, the range `--seeds` takes; the contract's "every
+  enumerated value known" covered them, but only the members were checked. data-model.md's build outcome set now names
+  `BuildNotRun`, which the report's `builds[]` uses for a build that did not run and no outcome file holds.

@@ -59,7 +59,9 @@ namespace MmoEngine.SimCore.Tests.Agreement;
 /// <c>agreement: not comparable</c>, exit 2, with no build line and no <c>report/</c>, as 015's NotComparable work
 /// directory gives. This settles the "agreement compare exit 2" of the first theory's rows (tasks.md T082), which
 /// contracts/vehicles-cli.md's <c>agreement compare</c> row does not spell out for a work stream; T091 implements
-/// it and records it in that contract.
+/// it and records it in that contract. A version 1 stream there is of a version this build supports, so no open check
+/// gives a detail: compare names the manifest's <c>formats.recordedStream</c> as the other value
+/// (<see cref="AVersion1StreamInAVersion2WorkDirectoryIsNotComparable"/>).
 /// </para>
 /// <para>
 /// Stdout is split on <c>\n</c>; one trailing line break ends the last line rather than starting another.
@@ -258,6 +260,44 @@ public sealed class NotComparableVehicleTests(NotComparableVehicleWork vehicleWo
         Assert.Equal([expectedLine, NotComparableOutcome], compareLines);
         var report = work.Combine("report");
         Assert.False(Directory.Exists(report), $"{compareLabel} wrote {report} for a work directory whose stream is not comparable");
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md#changed-015-commands (<c>agreement compare</c>: a <c>streams[]</c> file "of another format
+    /// version … than the work directory's" is NotComparable): Given a version 2 work directory prepared with
+    /// <c>agreement prepare --engine fixture</c>, whose <c>node-interp</c> build diverges on <c>flat-accel-30hz</c> at step 15,
+    /// with 015's committed version 1 stream <c>simcore/streams/flat-run-30hz.mmrs</c> in place of its
+    /// <c>streams/flat-accel-30hz.mmrs</c> (a format version this build supports, but not the manifest's
+    /// <c>formats.recordedStream</c> 2), When <c>simcore agreement compare</c> runs, Then it exits 2 and prints exactly
+    /// <c>NOT COMPARABLE stream flat-accel-30hz: recorded stream format version 1 in the stream; the work directory's
+    /// manifest names version 2</c> and <c>agreement: not comparable</c>, with no <c>DIVERGED</c> or <c>cannot run</c>
+    /// line, and writes no <c>report/</c>.
+    /// </summary>
+    [Fact]
+    public void AVersion1StreamInAVersion2WorkDirectoryIsNotComparable()
+    {
+        var version1 = RepoPaths.ReadAllBytes("simcore", "streams", "flat-run-30hz" + StreamExtension);
+        Assert.True(
+            RecordedStream.Decode(version1).Version == RecordedStream.FormatVersionV1,
+            "simcore/streams/flat-run-30hz.mmrs should be 015's version 1 stream");
+        using var work = vehicleWork.Copy("not-comparable-vehicle-version-1-stream");
+        var workStream = work.Combine("streams", FlatAccel30 + StreamExtension);
+        Assert.True(File.Exists(workStream), $"the prepared work directory has no streams/{FlatAccel30}{StreamExtension} to replace");
+        File.WriteAllBytes(workStream, version1);
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+
+        Assert.True(exit == 2, $"simcore agreement compare exited {exit}, expected 2; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(
+            [
+                string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"NOT COMPARABLE stream {FlatAccel30}: recorded stream format version {RecordedStream.FormatVersionV1} in the stream; the work directory's manifest names version {RecordedStream.FormatVersion}"),
+                NotComparableOutcome,
+            ],
+            Lines(stdout));
+        var report = work.Combine("report");
+        Assert.False(Directory.Exists(report), $"simcore agreement compare wrote {report} for a work directory whose stream is not comparable");
     }
 
     /// <summary>

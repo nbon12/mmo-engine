@@ -248,7 +248,9 @@ internal static class AgreementComparison
     /// <summary>
     /// The build's windowed runs of one stream against the server's <paramref name="server"/> windows: null when every
     /// window holds the server's records, else the first window that differs, at its restart step and the step of its
-    /// first record that differs (the first window's when the build wrote no windows or an error file instead).
+    /// first record that differs (the first window's when the build wrote no windows or an error file instead). Bytes
+    /// after the build's last whole window differ too: a window the server does not have diverges at the step after its
+    /// start, and stray bytes too few for a window's head at the step after the server's last record, in the last window.
     /// </summary>
     private static ResetDivergedStream? CompareWindows(WorkDirectory work, string build, string stream, List<Window> server, CompareMode mode)
     {
@@ -261,7 +263,7 @@ internal static class AgreementComparison
             return At(server[0], server[0].Records[0].Step);
         }
 
-        var (windows, _) = ParseWindows(bytes);
+        var (windows, whole) = ParseWindows(bytes);
         for (var i = 0; i < server.Count; i++)
         {
             var expected = server[i];
@@ -289,6 +291,14 @@ internal static class AgreementComparison
         {
             var extra = windows[server.Count];
             return At(extra, unchecked(extra.StartStep + 1u));
+        }
+
+        // Every server window matched, so a window cut short or left empty was already reported above: what is left
+        // is fewer than a window head's 8 bytes after the last whole window, which the build wrote past its windows.
+        if (!whole)
+        {
+            var last = server[^1];
+            return At(last, unchecked(last.Records[^1].Step + 1u));
         }
 
         return null;

@@ -154,8 +154,8 @@ Bepu winner) and fails on any failed check: the winner's checks are a real test 
 4. `simcore vehicles select run --work "$RUNNER_TEMP/selection" --engines <artifact> --publish
    "$RUNNER_TEMP/vehicle-publish" --out "$RUNNER_TEMP/vehicle-selection/report.json"`, bounded by
    `timeout 100m`. Its default `--status-inputs` runs the fixture engine on each committed status-row
-   input of `simcore/vehicles/fixtures/statuses/` through the same runners, after the fixture pair
-   ([selection-report.md](selection-report.md#how-the-report-is-produced)).
+   input of `simcore/vehicles/fixtures/statuses/` through the same runners, in the candidates' pool and
+   reported after the fixture pair ([selection-report.md](selection-report.md#how-the-report-is-produced)).
 5. `simcore vehicles select validate-report` and `simcore vehicles select check-fixtures` on the report;
    either failing fails the job. `check-fixtures` also requires every status input to have ended as its
    `expected.json` states (the US2 Independent Test's denial scenarios through the real harness).

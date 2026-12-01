@@ -594,6 +594,40 @@ public sealed class AgreementPrepareVehicleTests
     }
 
     /// <summary>
+    /// contracts/vehicles-cli.md#changed-015-commands (<c>agreement prepare --engine</c>: a committed stream of recorded
+    /// stream format version 1 is refused before any stream runs): Given a <c>--streams</c> holding a copy of the fixture's
+    /// committed <c>flat-accel-30hz.mmrs</c> and of 015's version 1 <c>simcore/streams/flat-run-30hz.mmrs</c>, a
+    /// <c>--content</c> holding both the vehicle world and 015's <c>test-world.mmcd</c> (so the version 1 stream could
+    /// run), and an empty <c>--work</c> directory, When <c>agreement prepare --engine fixture --seeds none</c> runs, Then it
+    /// exits 2, never with an unhandled exception, its one <c>agreement prepare: </c> line on stderr is exactly
+    /// <c>agreement prepare: --streams &lt;streams&gt;: flat-run-30hz.mmrs: recorded stream format version 1; --engine
+    /// prepares version 2 streams only</c>, stdout holds no <c>prepared</c> line, and the work directory is still empty.
+    /// </summary>
+    [Fact]
+    public void PrepareRefusesAVersion1Stream()
+    {
+        using var directory = TempDirectories.Create("agreement-prepare-version-1");
+        var work = Directory.CreateDirectory(directory.Combine("work")).FullName;
+        var streams = Directory.CreateDirectory(directory.Combine("streams")).FullName;
+        File.WriteAllBytes(Path.Combine(streams, FlatAccel30 + ".mmrs"), CommittedStream(FlatAccel30));
+        File.WriteAllBytes(Path.Combine(streams, "flat-run-30hz.mmrs"), RepoPaths.ReadAllBytes("simcore", "streams", "flat-run-30hz.mmrs"));
+        var content = Directory.CreateDirectory(directory.Combine("content")).FullName;
+        File.WriteAllBytes(Path.Combine(content, "vehicle-world.mmcd"), VehicleWorldFile());
+        File.WriteAllBytes(Path.Combine(content, "test-world.mmcd"), RepoPaths.ReadAllBytes("simcore", "content", "test-world.mmcd"));
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(PrepareArgs(work, "none", streams: streams, content: content));
+
+        Assert.True(exit == 2, $"agreement prepare exited {exit}, expected 2; stdout: {stdout}; stderr: {stderr}");
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);
+        Assert.Equal(
+            [$"{PrepareLine}--streams {streams}: flat-run-30hz.mmrs: recorded stream format version 1; --engine prepares version 2 streams only"],
+            Lines(stderr).Where(line => line.StartsWith(PrepareLine, StringComparison.Ordinal)));
+        Assert.DoesNotContain(Lines(stdout), line => line.StartsWith("prepared ", StringComparison.Ordinal));
+        Assert.True(Directory.Exists(work), $"the work directory {work} was removed");
+        Assert.Empty(Directory.GetFileSystemEntries(work));
+    }
+
+    /// <summary>
     /// contracts/vehicles-cli.md#manifest-version-2 (<c>batch</c>): Given <c>agreement prepare --engine fixture --seeds
     /// 1-2</c>, When it runs, Then every stream whose steps each carry exactly one vehicle command, for vehicle index 0,
     /// and no character command has a <c>batch</c> of <c>config</c> <c>batch/&lt;stream&gt;/config.bin</c> (the stream's

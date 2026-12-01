@@ -23,8 +23,9 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// The valid report is built here, in code (<see cref="ValidReport"/>), with the contract's fields and the shapes of its
 /// example: the three candidates <c>bepu</c> (Diverged in <c>interp-prebuilt</c>, Qualified in <c>interp-relinked</c>,
 /// NotBuilt in <c>aot</c> by a failed AOT publish), <c>jolt</c> (Qualified everywhere, with a boundary component and the
-/// parallel-phase evidence made) and <c>rapier</c> (NotTested everywhere, <c>FitCheckFailed</c> <c>{criterion: "c"}</c>
-/// then <c>LicenseNotAllowed</c> foldhash, its checks <c>NotRun</c>, its builds <c>BuildNotRun</c>); the fixtures
+/// parallel-phase evidence made, <c>documented</c> false as research R27 has it) and <c>rapier</c> (NotTested everywhere,
+/// <c>FitCheckFailed</c> <c>{criterion: "c"}</c> then <c>LicenseNotAllowed</c> foldhash, its checks <c>NotRun</c>, its builds
+/// <c>BuildNotRun</c>, its parallel-phase evidence <c>documented</c> with R27's citation and not made); the fixtures
 /// <c>fixture</c> (Qualified) and <c>fixture-perturbed</c> (Diverged, <c>RecordDiverged</c> at step 15 on every required
 /// build); and two <c>fixtureInputs</c>, <c>browser-perturb-step-15</c> and <c>license-gpl-transitive</c>. Its numbers and
 /// fingerprints are placeholders that are only consistent with each other; the validator never reads the repository. The
@@ -175,11 +176,11 @@ public sealed partial class SelectionReportValidatorTests
             r => Remove(r, "candidates[0].parallelEvidence.reason"),
             "candidates[0].parallelEvidence.reason: is required when made is false"),
         ["documented-with-a-null-citation"] = new(
-            r => Set(r, "candidates[1].parallelEvidence.citation", null),
-            "candidates[1].parallelEvidence.citation: is required when documented is true"),
+            r => Set(r, "candidates[2].parallelEvidence.citation", null),
+            "candidates[2].parallelEvidence.citation: is required when documented is true"),
         ["documented-without-a-citation"] = new(
-            r => Remove(r, "candidates[1].parallelEvidence.citation"),
-            "candidates[1].parallelEvidence.citation: is required when documented is true"),
+            r => Remove(r, "candidates[2].parallelEvidence.citation"),
+            "candidates[2].parallelEvidence.citation: is required when documented is true"),
 
         // Bepu's top-level vectorPin, null for every other candidate and the fixtures (research R8).
         ["bepu-without-its-vector-pin"] = new(r => Remove(r, "candidates[0].vectorPin"), "candidates[0].vectorPin: is required for bepu"),
@@ -305,6 +306,15 @@ public sealed partial class SelectionReportValidatorTests
         ["unknown-license-verdict"] = new(
             r => Set(r, "candidates[1].license.server.verdict", "Unknown"),
             "candidates[1].license.server.verdict: is \"Unknown\"; must be Pass or Blocked"),
+        ["unknown-license-failure"] = new(
+            r => Set(r, "candidates[2].license.server.blocked[0].reason", "Whatever"),
+            "candidates[2].license.server.blocked[0].reason: is \"Whatever\"; must be LicenseNotAllowed, NoLicense or UnparseableExpression"),
+        ["unknown-coverage-condition"] = new(
+            r => Set(r, "candidates[0].coverage", CoverageFailed(3, "Whatever")),
+            "candidates[0].coverage.misses[0].condition: is \"Whatever\"; must be every vehicle travels at least 50 m, at least one vehicle contact event or at least one seed has a vehicle with all four wheels out of contact"),
+        ["coverage-miss-seed-not-a-whole-number"] = new(
+            r => Set(r, "candidates[0].coverage", CoverageFailed(0.5, "at least one vehicle contact event")),
+            "candidates[0].coverage.misses[0].seed: is 0.5; must be a whole number from 1 to 999"),
         ["unknown-mode"] = new(
             r => Set(r, "candidates[1].statuses[0].mode", "interp"),
             "candidates[1].statuses[0].mode: is \"interp\"; must be interp-prebuilt, interp-relinked or aot"),
@@ -374,8 +384,10 @@ public sealed partial class SelectionReportValidatorTests
     /// or <c>componentCount</c>; a <c>builds[]</c> entry that ran without a non-negative <c>seconds</c>, or one that did not
     /// run with one; no <c>fingerprint</c>, or one whose revision, configuration fingerprints or engine disagree with the
     /// report, or whose streams are out of path order; <c>fixtureInputs</c> out of name order or without one status per
-    /// mode; an absolute path or a clock time in a string; an unknown enumerated value; a null <c>license</c> target without
-    /// its license scan's <c>BuildNotRun</c> reason in every mode), When it is validated, Then
+    /// mode; an absolute path or a clock time in a string; an unknown enumerated value, a license <c>blocked[]</c> item's
+    /// <c>reason</c> and a coverage miss's <c>condition</c> among them; a coverage miss whose <c>seed</c> is not a whole
+    /// number from 1 to 999; a null <c>license</c> target without its license scan's <c>BuildNotRun</c> reason in every
+    /// mode), When it is validated, Then
     /// <c>simcore vehicles select validate-report</c> exits 1, every line it prints is a <c>path: problem</c> line, the
     /// row's line is among them, and <c>SelectionReportValidator.ValidateUtf8</c> gives exactly the lines the command
     /// printed.
@@ -576,8 +588,9 @@ public sealed partial class SelectionReportValidatorTests
         statuses: [Qualified("interp-prebuilt", 14, 50), Qualified("interp-relinked", 14, 50), Qualified("aot", 14, 50)],
         parallelEvidence: new JsonObject
         {
-            ["documented"] = true,
-            ["citation"] = "Jolt Docs/Architecture.md, Deterministic Simulation",
+            // research R27: Jolt documents determinism, not thread-count independence; the run shows the shape after T183a.
+            ["documented"] = false,
+            ["citation"] = null,
             ["made"] = true,
             ["threads"] = new JsonArray(1, 4),
             ["sameHashes"] = true,
@@ -627,7 +640,13 @@ public sealed partial class SelectionReportValidatorTests
             ],
             NotRunResults(mode, "skipped: NotTested decides every mode"),
             NotRunResets(mode, "skipped: NotTested decides every mode")))],
-        parallelEvidence: NotMade(RapierNotTested),
+        parallelEvidence: new JsonObject
+        {
+            ["documented"] = true,
+            ["citation"] = "research.md R27: Rapier documents bitwise-identical results for any thread-pool size with enhanced-determinism and parallel",
+            ["made"] = false,
+            ["reason"] = RapierNotTested,
+        },
         vectorPin: null);
 
     /// <summary>The fixture with no fault: Qualified in every mode.</summary>
@@ -852,6 +871,13 @@ public sealed partial class SelectionReportValidatorTests
     };
 
     private static JsonObject CoveragePassed() => new() { ["verdict"] = "Pass", ["misses"] = new JsonArray() };
+
+    /// <summary>A failed coverage check with one miss, <paramref name="seed"/> and <paramref name="condition"/>.</summary>
+    private static JsonObject CoverageFailed(double seed, string condition) => new()
+    {
+        ["verdict"] = "Fail",
+        ["misses"] = new JsonArray(new JsonObject { ["seed"] = seed, ["condition"] = condition }),
+    };
 
     /// <summary>Parallel-phase evidence not documented and not made, with <paramref name="reason"/>.</summary>
     private static JsonObject NotMade(string reason) => new()

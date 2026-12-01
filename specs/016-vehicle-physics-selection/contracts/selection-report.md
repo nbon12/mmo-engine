@@ -54,15 +54,18 @@ repository it runs in, the same computation the staleness check makes
 ([decision-record.md](decision-record.md#staleness-check)), so `vehicles decide` copies the record's
 fingerprint from the report and never reads the repository.
 
-After the fixture pair, the run evaluates the fixture engine once per **status input** in
-`--status-inputs` (default `simcore/vehicles/fixtures/statuses/`), through the same phase runners as every
-candidate: child-process server phases, the real collectors and, from slice 2, `NodeAndPlaywrightRunner`.
+The run also evaluates the fixture engine once per **status input** in `--status-inputs` (default
+`simcore/vehicles/fixtures/statuses/`), through the same phase runners as every candidate: child-process server
+phases, the real collectors and, from slice 2, `NodeAndPlaywrightRunner`. The inputs are scheduled in the same pool
+as the candidates and the fixture pair, `MaxParallelCandidates` at once, each input in its own work folder and
+reading no result of the fixture pair, so an input may run before the pair has finished; its lines and its
+`fixtureInputs[]` entry come after the candidates' and the fixtures'.
 A model-fault input first records the fixture's streams with `streams record --engine fixture --fault
 <code>` into its work directory, and its server phases read them. A record that stops at a step fault (exit 1
 with 015's `streams record: <stream>: step <n> faulted: <code> at <path>` line) is not a crash: every check
 that steps that stream (scenario 8 and 10 step them all) is Fail `StepFaulted` `{stream, step, fault}` and the
 others `NotRun`, so the input is Failed as a step fault in the checks makes it (tasks.md T078). An input's agreement phase runs
-`flat-accel-30hz` only, because the fixture pair has already run every stream through every build. A
+`flat-accel-30hz` only, because the fixture pair runs every stream through every build. A
 stream-fault input (`stale-expected-hash`, `other-identity-stream`) holds no stream bytes: its
 `stream-mutation.json`, `{ "base": "flat-accel-30hz", "mutation": "expected-hash", "stepIndex": 14 }` (the
 step's expected full hash with its lowest bit flipped) or `{ "base": "flat-accel-30hz", "mutation":
@@ -129,8 +132,11 @@ fixture's `flat-accel-30hz` and `--seeds none`, and its folder under `--work` is
   streams.
 - **Identity and evidence.** A candidate whose pin file is not committed (Jolt in slice 1) has `identity.release`
   and `identity.fingerprint` null, as its `fingerprint.engines[]` entry is. Until tasks.md T183a adds the evidence
-  run, `parallelEvidence` is `made: false` with the reason `the parallel-phase evidence run is not built yet`, and
-  `documented` follows research R27: true for Rapier, with its citation, and false for Bepu, Jolt and the fixture.
+  run, `parallelEvidence` is `made: false` with the reason `the parallel-phase evidence run is not built yet`.
+  `documented` follows research R27, before T183a and after it: true for Rapier, with its citation, and false for
+  Bepu, Jolt and the fixture (Bepu documents determinism with threads and Jolt's `Docs/Architecture.md`, Deterministic
+  Simulation, determinism across platforms, neither of them independence from the thread count); the evidence run
+  sets `made`, `threads` and `sameHashes`, never `documented`.
   Bepu's `vectorPin` is its pin file's `vectorPin` followed by `: every vector in the server process is 128 bits wide,
   the core's and every other library's included (research R8)`.
 
@@ -246,7 +252,7 @@ identity.
           ]
         }
       ],
-      "parallelEvidence": { "documented": true, "citation": "Jolt Docs/Architecture.md, Deterministic Simulation", "made": true, "threads": [1, 4], "sameHashes": true },
+      "parallelEvidence": { "documented": false, "citation": null, "made": true, "threads": [1, 4], "sameHashes": true },
       "vectorPin": null
     }
   ],
@@ -258,7 +264,8 @@ identity.
 }
 ```
 
-The numbers above are placeholders that show the shape, not results.
+The numbers above are placeholders that show the shape, not results. Jolt's `parallelEvidence` shows the shape after
+tasks.md T183a's run (`made`, `threads` and `sameHashes`); its `documented` is research R27's, as before that run.
 
 ## Fields
 

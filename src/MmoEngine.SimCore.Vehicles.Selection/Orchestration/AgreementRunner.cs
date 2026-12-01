@@ -2,6 +2,7 @@ using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 using System.Text.Json;
 using MmoEngine.SimCore.Batch;
 using MmoEngine.SimCore.Config;
@@ -74,16 +75,21 @@ public interface IAgreementRunner
 /// cleared, the stream's initial state for the first window), on the server factory of the manifest's engine, with the
 /// manifest's <c>injectedFault</c> step passed as <c>perturbStep</c>: to <c>Run</c> for <c>browser-perturb-step-15</c> and
 /// to <c>RunWindow</c> for <c>browser-hidden-accumulator</c>, on the fault's stream only; its tables are
-/// <c>CrossBuildTables.Evaluate</c> of the work directory's table inputs. A stream that throws gets its
-/// <c>.error.txt</c>. It steps in the process that calls it, so a Bepu work directory needs a process with Bepu's vector
-/// pin (research R8): the tests use it, their process pinned by <c>vehicles.runsettings</c>, and
-/// <c>simcore agreement run-build</c> is it in a child process, which <see cref="ChildProcessAgreementRunner"/> starts with
-/// the candidate's environment.
+/// <c>CrossBuildTables.Evaluate</c> of the work directory's table inputs. A stream whose run fails (a format refusal, a
+/// configuration the guard refuses, a step fault) gets its <c>.error.txt</c> or <c>.windows.error.txt</c>, which
+/// <c>agreement compare</c> reports against the build. A work directory file that cannot be read, or a server
+/// <c>.windows</c> file that is not whole records, is the work directory's failure, not the build's: the build does not
+/// run, <see cref="Run"/> returns <see cref="AgreementRunResult.NotRun"/> with its message and <c>simcore agreement
+/// run-build</c> exits 2 with it, never an unhandled exception. It steps in the process that calls it, so a Bepu work
+/// directory needs a process with Bepu's vector pin (research R8): the tests use it, their process pinned by
+/// <c>vehicles.runsettings</c>, and <c>simcore agreement run-build</c> is it in a child process, which
+/// <see cref="ChildProcessAgreementRunner"/> starts with the candidate's environment.
 /// </summary>
 /// <remarks>
 /// Every build of one work directory runs the same managed code on the same inputs in this process, so the runner
 /// computes a work directory's files once, into the first build asked for, and copies them to each later build; the
-/// copies are the files the builds would each have written.
+/// copies are the files the builds would each have written. A work directory that cannot run is computed once too:
+/// every build of it is <c>NotRun</c> with the same reason.
 /// </remarks>
 public sealed class InProcessAgreementRunner : IAgreementRunner
 {
@@ -181,16 +187,35 @@ public sealed class InProcessAgreementRunner : IAgreementRunner
             .ToArray();
         Directory.CreateDirectory(target);
         var factory = EngineCatalog.Create(engine, repositoryRoot);
-        Parallel.ForEach(streams, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, stream =>
+
+        // A stream's step or format failure is its error file (Write). Anything else, such as a work directory file that
+        // cannot be read or a server windows file that is not whole records, is the work directory's, not the build's: it
+        // is kept per stream and the first in manifest order rethrown unwrapped after the loop, so callers see the
+        // IOException or InvalidDataException itself, never Parallel.ForEach's AggregateException.
+        var errors = new Exception?[streams.Length];
+        Parallel.For(0, streams.Length, new ParallelOptions { MaxDegreeOfParallelism = Environment.ProcessorCount }, i =>
         {
-            var bytes = File.ReadAllBytes(Combine(work, stream.File));
-            var collision = File.ReadAllBytes(Combine(work, stream.Collision));
-            var faulted = string.Equals(stream.Name, faultStream, StringComparison.Ordinal);
-            var recordsPerturb = faulted && faultCode == FaultCodes.BrowserPerturbStep15Code ? faultStep : -1;
-            var windowsPerturb = faulted && faultCode == FaultCodes.Code(FaultCode.BrowserHiddenAccumulator) ? faultStep : -1;
-            Write(target, stream.Name + ".records", stream.Name + ".error.txt", () => StreamRunner.Run(bytes, collision, factory, recordsPerturb));
-            Write(target, stream.Name + ".windows", stream.Name + ".windows.error.txt", () => Windows(work, stream.Name, bytes, collision, factory, windowsPerturb));
+            try
+            {
+                var stream = streams[i];
+                var bytes = File.ReadAllBytes(Combine(work, stream.File));
+                var collision = File.ReadAllBytes(Combine(work, stream.Collision));
+                var faulted = string.Equals(stream.Name, faultStream, StringComparison.Ordinal);
+                var recordsPerturb = faulted && faultCode == FaultCodes.BrowserPerturbStep15Code ? faultStep : -1;
+                var windowsPerturb = faulted && faultCode == FaultCodes.Code(FaultCode.BrowserHiddenAccumulator) ? faultStep : -1;
+                Write(target, stream.Name + ".records", stream.Name + ".error.txt", () => StreamRunner.Run(bytes, collision, factory, recordsPerturb));
+                Write(target, stream.Name + ".windows", stream.Name + ".windows.error.txt", () => Windows(work, stream.Name, bytes, collision, factory, windowsPerturb));
+            }
+            catch (Exception ex)
+            {
+                errors[i] = ex;
+            }
         });
+
+        if (errors.FirstOrDefault(error => error is not null) is { } first)
+        {
+            ExceptionDispatchInfo.Capture(first).Throw();
+        }
 
         var tables = root.GetProperty("tables");
         var inputs = File.ReadAllBytes(Combine(work, tables.GetProperty("inputs").GetString()!));

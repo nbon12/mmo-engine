@@ -91,6 +91,9 @@ internal static class AgreementCommand
 
     private const int InitialStateLengthOffsetV2 = 100;
 
+    /// <summary>The offset of a recorded stream header's <c>u16 version</c>, after the 4-byte magic, in both versions.</summary>
+    private const int StreamVersionOffset = 4;
+
     private static readonly JsonWriterOptions IdentityWriterOptions = new() { Indented = true, NewLine = "\n" };
 
     private const string PrepareName = "agreement prepare";
@@ -654,9 +657,10 @@ internal static class AgreementCommand
     /// written, a bad <c>--modes</c> and a <c>--fault</c> that is not an identity-preserving browser fault of the fixture;
     /// then 015's checks of <c>--work</c> and <c>--seeds</c>, the engine (<see cref="StreamsCommand.TryCreateEngine"/>), a
     /// <c>--streams</c> without <c>flat-accel-30hz.mmrs</c>, a <c>--content</c> without <c>vehicle-world.mmcd</c>, a
-    /// configuration without a valid <c>vehicles</c> section, an invalid selection configuration and a refused stream
-    /// name. It then runs every committed stream as <c>streams verify --engine</c> does (a divergence prints its report
-    /// and exits 1; a refusal or NotComparable prints its line and exits 2), generates and runs <c>vseed-&lt;nnn&gt;</c>
+    /// configuration without a valid <c>vehicles</c> section, an invalid selection configuration, a refused stream
+    /// name and a committed stream of recorded stream format version 1. It then runs every committed stream as
+    /// <c>streams verify --engine</c> does (a divergence prints its report and exits 1; a refusal or NotComparable prints
+    /// its line and exits 2), generates and runs <c>vseed-&lt;nnn&gt;</c>
     /// (<see cref="VehicleStreamGenerator"/>), and only then writes: the streams, the collision files, the server's
     /// layout 2 records and windows, the batch inputs, the five refusals, the tables, <c>engine/identity.json</c> and,
     /// last, <c>manifest.json</c> version 2.
@@ -793,7 +797,7 @@ internal static class AgreementCommand
             generatedNames.Add(VehicleStreamGenerator.NameFor(seed));
         }
 
-        if (!NamesAreAccepted(paths, generatedNames, options, stderr))
+        if (!NamesAreAccepted(paths, generatedNames, options, stderr) || !StreamsAreVersion2(paths, options, stderr))
         {
             return CliExitCodes.Usage;
         }
@@ -993,6 +997,57 @@ internal static class AgreementCommand
 
         return badNames == 0;
     }
+
+    /// <summary>
+    /// Whether no committed stream is of a supported recorded stream format version other than 2, before any stream
+    /// runs: a version 1 stream has no vehicles and runs to layout 1 records, which a version 2 work directory cannot
+    /// hold. Prints one <c>agreement prepare: --streams &lt;dir&gt;: &lt;file&gt;: recorded stream format version 1; --engine
+    /// prepares version 2 streams only</c> line per such stream. A stream of an unsupported version, or one that cannot
+    /// be read, is left to the run, which reports it as <c>streams verify</c> does.
+    /// </summary>
+    private static bool StreamsAreVersion2(string[] paths, PrepareOptions options, TextWriter stderr)
+    {
+        var refused = 0;
+        foreach (var path in paths)
+        {
+            if (StreamVersion(path) is { } version
+                && version != RecordedStream.FormatVersion
+                && RecordedStream.SupportedVersions.Contains(version))
+            {
+                stderr.Write(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{PrepareName}: --streams {options.Streams}: {Path.GetFileName(path)}: recorded stream format version {version}; --engine prepares version {RecordedStream.FormatVersion} streams only\n"));
+                refused++;
+            }
+        }
+
+        return refused == 0;
+    }
+
+    /// <summary>The header <c>version</c> of the recorded stream file at <paramref name="path"/>, or null (see <see cref="StreamVersion(ReadOnlySpan{byte})"/>).</summary>
+    private static ushort? StreamVersion(string path)
+    {
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            Span<byte> head = stackalloc byte[StreamVersionOffset + sizeof(ushort)];
+            return file.ReadAtLeast(head, head.Length, throwOnEndOfStream: false) == head.Length ? StreamVersion(head) : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// A recorded stream's header <c>u16 version</c> at offset 4, after the magic <c>MMRS</c> (the same in both versions,
+    /// contracts/vehicle-formats.md#header-116-bytes), or null when the bytes are too short or do not start with the magic,
+    /// which the stream's own open refuses.
+    /// </summary>
+    private static ushort? StreamVersion(ReadOnlySpan<byte> bytes) =>
+        bytes.Length >= StreamVersionOffset + sizeof(ushort) && bytes[..StreamVersionOffset].SequenceEqual("MMRS"u8)
+            ? BinaryPrimitives.ReadUInt16LittleEndian(bytes[StreamVersionOffset..])
+            : null;
 
     /// <summary>
     /// A version 2 stream's manifest entry: 015's members, its vehicle count and its window length
@@ -1214,7 +1269,11 @@ internal static class AgreementCommand
     /// Opens each <c>streams[]</c> file of a version 2 work directory as <c>streams verify</c> does, with the work
     /// directory's engine identity, up to the collision data: the <c>NOT COMPARABLE stream &lt;name&gt;: &lt;detail&gt;</c>
     /// line of each one of another format version, rules revision, vehicle rules revision or engine identity, in
-    /// manifest order. A file that is missing or refused otherwise is left to the comparison, which reports it.
+    /// manifest order. A stream of a format version this build supports but other than the manifest's
+    /// <c>formats.recordedStream</c> (a version 1 stream, which <c>agreement prepare --engine</c> never writes) is
+    /// <c>recorded stream format version &lt;v&gt; in the stream; the work directory's manifest names version &lt;m&gt;</c>, and
+    /// one this build does not support is the open's <c>unsupported version &lt;v&gt;; …</c>. A file that is missing or
+    /// refused otherwise is left to the comparison, which reports it.
     /// </summary>
     private static List<string> NotComparableStreams(WorkDirectory directory, AgreementManifest manifest, EngineIdentity identity)
     {
@@ -1228,10 +1287,21 @@ internal static class AgreementCommand
                 continue;
             }
 
+            var bytes = File.ReadAllBytes(path);
+            if (StreamVersion(bytes) is { } version
+                && version != manifest.Formats.RecordedStream
+                && RecordedStream.SupportedVersions.Contains(version))
+            {
+                lines.Add(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"NOT COMPARABLE stream {entry.Name}: recorded stream format version {version} in the stream; the work directory's manifest names version {manifest.Formats.RecordedStream}"));
+                continue;
+            }
+
             try
             {
                 // No collision world is supplied, so the open stops at check 5 at the latest, before any engine is made.
-                _ = StreamRunner.Run(File.ReadAllBytes(path), Array.Empty<CollisionWorld>(), engines);
+                _ = StreamRunner.Run(bytes, Array.Empty<CollisionWorld>(), engines);
             }
             catch (CoreFormatException ex) when (StreamsCommand.IsNotComparable(ex.Error))
             {

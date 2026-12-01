@@ -689,7 +689,7 @@ internal static class VehiclesCommand
         var output = PathOptions.RequireNonEmpty(new Option<string>("--out") { Description = "The report to write.", Required = true });
         var statusInputs = PathOptions.RequireNonEmpty(new Option<string>("--status-inputs")
         {
-            Description = "The status inputs the fixture engine runs after the fixture pair.",
+            Description = "The status inputs the fixture engine runs, reported after the fixture pair.",
             DefaultValueFactory = _ => DefaultStatusInputs,
         });
         var run = new Command("run", "Runs the selection over every candidate, the fixture pair and the status inputs, and writes the report.") { work, engines, publish, output, statusInputs };
