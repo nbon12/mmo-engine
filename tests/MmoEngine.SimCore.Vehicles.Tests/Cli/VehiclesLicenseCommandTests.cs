@@ -30,6 +30,10 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// <c>nuget</c> components are therefore the tree's four packages; the scan may add the server target's
 /// <c>runtime-pack</c> components, which are boundary components, and nothing else. Two of the four packages declare no
 /// expression (a file license and a bare URL), so <c>classify</c> reads the written inventory as Blocked and exits 1.
+/// A build's outputs need not lie in the repository (the selection job publishes under <c>$RUNNER_TEMP</c>): a
+/// runtime-pack component's origin is written from <c>&lt;inputs&gt;</c>, the scanned folder, so the
+/// <c>-outside-repository</c> rows scan a copy of the tree in a temporary folder and must write the very inventory the
+/// in-repository scan writes.
 /// </para>
 /// </remarks>
 public sealed class VehiclesLicenseCommandTests
@@ -54,6 +58,9 @@ public sealed class VehiclesLicenseCommandTests
     /// <summary>The tree's packages, by name and version, that a server scan of it lists as <c>nuget</c> components.</summary>
     private static readonly string[] TreeServerPackages = ["Fixture.Alpha 1.0.0", "Fixture.Beta 2.1.0", "Fixture.FileLicense 1.0.0", "Fixture.UrlLicense 3.0.0"];
 
+    /// <summary>The tree's packages, by name and version, that a browser scan of it lists as <c>nuget</c> components.</summary>
+    private static readonly string[] TreeBrowserPackages = ["Fixture.Alpha 1.0.0", "Fixture.FileLicense 1.0.0"];
+
     /// <summary>One row per case of tasks.md T086a, by name.</summary>
     public static TheoryData<string> Rows =>
     [
@@ -64,6 +71,9 @@ public sealed class VehiclesLicenseCommandTests
         "classify-not-an-inventory",
         "classify-missing-boundary",
         "scan-server",
+        "scan-browser",
+        "scan-server-outside-repository",
+        "scan-browser-outside-repository",
         "scan-unknown-target",
         "scan-missing-inputs",
         "scan-empty-out",
@@ -84,6 +94,14 @@ public sealed class VehiclesLicenseCommandTests
     /// <c>target</c> <c>server</c>, no absolute path) whose <c>nuget</c> components are exactly the tree's four packages
     /// and whose other components are <c>runtime-pack</c> ones; and <c>classify</c> reads it, exiting 1 with
     /// <c>Blocked</c> naming <c>Fixture.FileLicense</c> and <c>Fixture.UrlLicense</c>, which declare no expression.
+    /// <c>scan-browser</c>: the same with <c>--target browser</c>, an inventory of <c>target</c> <c>browser</c> whose
+    /// <c>nuget</c> components are exactly <c>Fixture.Alpha</c> 1.0.0 and <c>Fixture.FileLicense</c> 1.0.0 and whose one
+    /// other component is the runtime pack <c>Microsoft.NETCore.App.Runtime.Mono.browser-wasm</c> with origin
+    /// <c>&lt;inputs&gt;/project.assets.json</c>. <c>scan-server-outside-repository</c> and
+    /// <c>scan-browser-outside-repository</c>: Given a copy of the committed tree in a temporary folder outside the
+    /// repository, When the scan runs with that copy as <c>--inputs</c>, Then it exits 0 and writes exactly the inventory
+    /// the scan of the committed tree writes, byte for byte, its runtime-pack origin <c>&lt;inputs&gt;/simcore.runtimeconfig.json</c>
+    /// or <c>&lt;inputs&gt;/project.assets.json</c>, and no string holds the copy's path.
     /// <c>scan-unknown-target</c> (<c>--target wasm</c>), <c>scan-missing-inputs</c> (an <c>--inputs</c> that does not
     /// exist) and <c>scan-empty-out</c> (<c>--out ""</c>): each exits 2 with the command's own refusal on stderr (a
     /// <c>vehicles license scan: </c> line, or for the empty <c>--out</c> 015's empty-path usage error naming
@@ -176,6 +194,43 @@ public sealed class VehiclesLicenseCommandTests
                     break;
                 }
 
+            case "scan-browser":
+                {
+                    var output = work.Combine("browser.inventory.json");
+                    var (exit, stdout, stderr) = Scan("--engine", "fixture", "--target", "browser", "--inputs", NuGetTree, "--out", output);
+                    Assert.True(exit == 0, Log(row, exit, stdout, stderr));
+                    var components = ReadComponents(output);
+                    Assert.Equal(
+                        TreeBrowserPackages,
+                        components.Where(c => c.Ecosystem == "nuget").Select(c => $"{c.Name} {c.Version}").Order(StringComparer.Ordinal).ToArray());
+                    var pack = Assert.Single(components, c => c.Ecosystem != "nuget");
+                    Assert.Equal(new Entry("runtime-pack", "Microsoft.NETCore.App.Runtime.Mono.browser-wasm", "10.0.0", "MIT", "<inputs>/project.assets.json"), pack);
+                    break;
+                }
+
+            case "scan-server-outside-repository" or "scan-browser-outside-repository":
+                {
+                    var target = row.StartsWith("scan-server", StringComparison.Ordinal) ? "server" : "browser";
+                    using var copy = TempDirectories.CopyOf(RepoPaths.Combine([.. NuGetTree.Split('/')]), "license-command-outside");
+                    Assert.True(
+                        Path.GetRelativePath(RepoPaths.Root, copy.Path).StartsWith("..", StringComparison.Ordinal),
+                        $"{row}: the copy {copy.Path} must lie outside the repository {RepoPaths.Root}");
+                    var inside = work.Combine("inside.inventory.json");
+                    var outside = work.Combine("outside.inventory.json");
+
+                    var scannedInside = Scan("--engine", "fixture", "--target", target, "--inputs", NuGetTree, "--out", inside);
+                    var scannedOutside = Scan("--engine", "fixture", "--target", target, "--inputs", copy.Path, "--out", outside);
+
+                    Assert.True(scannedInside.Exit == 0, Log(row + " inside", scannedInside.Exit, scannedInside.Stdout, scannedInside.Stderr));
+                    Assert.True(scannedOutside.Exit == 0, Log(row, scannedOutside.Exit, scannedOutside.Stdout, scannedOutside.Stderr));
+                    var text = File.ReadAllText(outside);
+                    Assert.Equal(File.ReadAllText(inside), text);
+                    Assert.DoesNotContain(copy.Path, text, StringComparison.Ordinal);
+                    var pack = Assert.Single(ReadComponents(outside), c => c.Ecosystem == "runtime-pack");
+                    Assert.Equal(target == "server" ? "<inputs>/simcore.runtimeconfig.json" : "<inputs>/project.assets.json", pack.Origin);
+                    break;
+                }
+
             case "scan-unknown-target":
                 AssertScanRefused(row, work, Scan("--engine", "fixture", "--target", "wasm", "--inputs", NuGetTree, "--out", work.Combine("wasm.inventory.json")));
                 break;
@@ -263,7 +318,8 @@ public sealed class VehiclesLicenseCommandTests
                 c.GetProperty("ecosystem").GetString()!,
                 c.GetProperty("name").GetString()!,
                 c.GetProperty("version").GetString()!,
-                c.GetProperty("expression").ValueKind == JsonValueKind.Null ? null : c.GetProperty("expression").GetString())),
+                c.GetProperty("expression").ValueKind == JsonValueKind.Null ? null : c.GetProperty("expression").GetString(),
+                c.GetProperty("origin").GetString()!)),
         ];
     }
 
@@ -271,5 +327,5 @@ public sealed class VehiclesLicenseCommandTests
         $"{row}: exited {exit}; stdout: {stdout}; stderr: {stderr}";
 
     /// <summary>One inventory component as this class reads it.</summary>
-    private sealed record Entry(string Ecosystem, string Name, string Version, string? Expression);
+    private sealed record Entry(string Ecosystem, string Name, string Version, string? Expression, string Origin);
 }

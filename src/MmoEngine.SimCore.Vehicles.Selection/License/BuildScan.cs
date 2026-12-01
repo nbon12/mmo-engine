@@ -7,7 +7,8 @@ namespace MmoEngine.SimCore.Vehicles.Selection.License;
 /// <c>--inputs</c>): for <c>server</c> the one <c>*.deps.json</c> directly in the folder, with the
 /// <c>&lt;app&gt;.runtimeconfig.json</c> beside it when there is one; for <c>browser</c> its <c>project.assets.json</c> and
 /// <c>wwwroot/_framework/dotnet.js</c>. The inventory is the NuGet collector's components, then the runtime-pack
-/// collector's. <c>vehicles license scan</c> and the selection run's license phase both use it.
+/// collector's, whose origins are written from <c>&lt;inputs&gt;</c>, the folder scanned, so the inventory is the same
+/// wherever the build's outputs lie. <c>vehicles license scan</c> and the selection run's license phase both use it.
 /// </summary>
 public static class BuildScan
 {
@@ -38,7 +39,7 @@ public static class BuildScan
         }
 
         var collected = NuGetCollector.CollectServer(candidate, deps[0], packages, repository, overrides);
-        return new Inventory(candidate, collected.Target, [.. collected.Components, .. NuGetCollector.CollectServerRuntimePacks(deps[0], repository)]);
+        return new Inventory(candidate, collected.Target, [.. collected.Components, .. NuGetCollector.CollectServerRuntimePacks(deps[0], inputs)]);
     }
 
     /// <summary>The browser target's inventory: the assets file's published packages, then its runtime packs.</summary>
@@ -56,7 +57,7 @@ public static class BuildScan
         }
 
         var collected = NuGetCollector.CollectBrowser(candidate, assets, boot, packages, repository, overrides);
-        return new Inventory(candidate, collected.Target, [.. collected.Components, .. NuGetCollector.CollectBrowserRuntimePacks(assets, repository)]);
+        return new Inventory(candidate, collected.Target, [.. collected.Components, .. NuGetCollector.CollectBrowserRuntimePacks(assets, inputs)]);
     }
 
     /// <summary>NuGet's global packages folder: <c>NUGET_PACKAGES</c> when it is set, else <c>~/.nuget/packages</c>.</summary>

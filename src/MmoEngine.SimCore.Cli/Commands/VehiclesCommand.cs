@@ -711,11 +711,13 @@ internal static class VehiclesCommand
 
     /// <summary>
     /// Runs <c>vehicles select run</c> in the repository of the working directory with the production child-process
-    /// launcher and the in-process agreement runner (tasks.md T162 adds the Node and Playwright runner), the runner class
-    /// from <c>MMO_RUNNER_CLASS</c>; returns the run's exit code.
+    /// launcher and the child-process agreement runner, which runs each candidate's builds in a <c>simcore agreement
+    /// run-build</c> child with the candidate's environment (tasks.md T162 adds the Node and Playwright runner), the runner
+    /// class from <c>MMO_RUNNER_CLASS</c>; returns the run's exit code.
     /// </summary>
     internal static int SelectRun(string work, string engines, string publish, string output, string statusInputs, TextWriter stdout, TextWriter stderr, ILogger logger)
     {
+        var launcher = new ChildProcessLauncher();
         var options = new SelectionRunOptions
         {
             RepositoryRoot = Directory.GetCurrentDirectory(),
@@ -725,9 +727,9 @@ internal static class VehiclesCommand
             PublishDirectory = publish,
             StatusInputs = statusInputs,
             ReportPath = output,
-            AgreementRunner = new InProcessAgreementRunner(),
+            AgreementRunner = new ChildProcessAgreementRunner(launcher),
         };
-        var result = SelectionRun.Run(options, new ChildProcessLauncher(), stdout, stderr);
+        var result = SelectionRun.Run(options, launcher, stdout, stderr);
         logger.Information("Selection run into {Work}: exit {Exit}, {Candidates} candidates, report {Report}", work, result.ExitCode, result.Candidates.Count, output);
         return result.ExitCode;
     }

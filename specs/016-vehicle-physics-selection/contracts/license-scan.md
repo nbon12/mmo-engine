@@ -8,7 +8,10 @@ boundary step and a pure classifier (research R18). External tools are not the g
 
 A collector's output, and the classifier's input. Canonical JSON: UTF-8, LF, sorted keys, components
 sorted by (ecosystem, name, version, origin), no timestamps, no absolute paths (paths are relative to a
-named root: `<repo>`, `<nuget>`, `<cargo>`, `<sysroot>`, `<jolt>`, `<emsdk>`, `<os>`).
+named root: `<repo>`, `<nuget>`, `<inputs>`, `<cargo>`, `<sysroot>`, `<jolt>`, `<emsdk>`, `<os>`). `<inputs>` is
+the scanned build's outputs folder, the scan's `--inputs`, wherever it lies: the selection job writes its
+builds outside the repository (`$RUNNER_TEMP`, [ci-jobs.md](ci-jobs.md#vehicle-selection)), and the same build
+gives the same inventory wherever its outputs were written.
 
 ```json
 {
@@ -159,9 +162,10 @@ In `MmoEngine.SimCore.Vehicles.Selection.License` (tasks.md T084 to T086a settle
   embeds the manifest in `dotnet.js` between `/*json-start*/` and `/*json-end*/`). A package whose nuspec is missing
   or not XML, and a path under neither the packages folder nor the repository, is an `InvalidDataException`, never a
   guess.
-- `NuGetCollector.CollectServerRuntimePacks(depsJsonPath, repositoryRoot)` and
-  `NuGetCollector.CollectBrowserRuntimePacks(assetsJsonPath, repositoryRoot)` return the `runtime-pack` components,
-  each `MIT` with basis `owner-default` and the file that names it as `<repo>` origin: on the server each framework
+- `NuGetCollector.CollectServerRuntimePacks(depsJsonPath, inputsRoot)` and
+  `NuGetCollector.CollectBrowserRuntimePacks(assetsJsonPath, inputsRoot)` return the `runtime-pack` components,
+  each `MIT` with basis `owner-default` and the file that names it as origin, `<inputs>/<path under inputsRoot>`
+  (a file outside `inputsRoot` is an `InvalidDataException`): on the server each framework
   of the `<app>.runtimeconfig.json` beside the deps file (a framework-dependent publish) and each deps library of
   `"type": "runtimepack"` (a self-contained one, its `runtimepack.` prefix dropped); on the browser each
   `project.frameworks[*].downloadDependencies` entry named `Microsoft.NETCore.App.Runtime.*`, at the lower bound of
@@ -171,11 +175,13 @@ In `MmoEngine.SimCore.Vehicles.Selection.License` (tasks.md T084 to T086a settle
   its `project.assets.json` and `wwwroot/_framework/dotnet.js`. The inventory is the NuGet collector's components and
   then the runtime-pack collector's, in canonical order; nuspecs come from `NUGET_PACKAGES` when it is set, else
   `~/.nuget/packages`, and the overrides from `simcore/vehicles/license/overrides.json`, which commits no override
-  yet.
+  yet. `--inputs` may lie anywhere, inside the repository or not: the runtime-pack origins are written from
+  `<inputs>`, so a copy of the same outputs elsewhere gives the same inventory, byte for byte.
 
 The committed NuGet tree `simcore/vehicles/fixtures/license/nuget/` (a deps file and the runtimeconfig beside it, an
-assets file, a boot manifest and a packages folder) drives `NuGetCollectorTests` and the scan rows of `VehiclesLicenseCommandTests`, which set
-`NUGET_PACKAGES` to its `packages/`.
+assets file with the WebAssembly runtime pack as its download dependency, a boot manifest and a packages folder) drives
+`NuGetCollectorTests` and the scan rows of `VehiclesLicenseCommandTests`, which set `NUGET_PACKAGES` to its `packages/`
+and also scan a copy of it outside the repository.
 
 ## Build settings the scan relies on
 

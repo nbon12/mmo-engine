@@ -38,6 +38,13 @@ public sealed record AgreementRunRequest
 
     /// <summary>The host's publish output for the mode (<c>&lt;publish&gt;/&lt;Host&gt;/&lt;mode&gt;/</c>), or null.</summary>
     public string? PublishDirectory { get; init; }
+
+    /// <summary>
+    /// The candidate's environment, the whole environment of any process the runner starts for the build: the run's own
+    /// with <c>DOTNET_PreferredVectorBitWidth=128</c> for Bepu and without it for every other candidate, as every other
+    /// child of the candidate gets it. Empty when the caller gives none; the in-process runner reads none.
+    /// </summary>
+    public IReadOnlyDictionary<string, string> Environment { get; init; } = new Dictionary<string, string>(StringComparer.Ordinal);
 }
 
 /// <summary>What a runner did: <see cref="Ran"/>, or why the build did not run.</summary>
@@ -68,8 +75,10 @@ public interface IAgreementRunner
 /// manifest's <c>injectedFault</c> step passed as <c>perturbStep</c>: to <c>Run</c> for <c>browser-perturb-step-15</c> and
 /// to <c>RunWindow</c> for <c>browser-hidden-accumulator</c>, on the fault's stream only; its tables are
 /// <c>CrossBuildTables.Evaluate</c> of the work directory's table inputs. A stream that throws gets its
-/// <c>.error.txt</c>. The tests use it, and so does <c>vehicles select run</c> until tasks.md T162's Node and Playwright
-/// runner replaces it.
+/// <c>.error.txt</c>. It steps in the process that calls it, so a Bepu work directory needs a process with Bepu's vector
+/// pin (research R8): the tests use it, their process pinned by <c>vehicles.runsettings</c>, and
+/// <c>simcore agreement run-build</c> is it in a child process, which <see cref="ChildProcessAgreementRunner"/> starts with
+/// the candidate's environment.
 /// </summary>
 /// <remarks>
 /// Every build of one work directory runs the same managed code on the same inputs in this process, so the runner
@@ -100,16 +109,54 @@ public sealed class InProcessAgreementRunner : IAgreementRunner
             return AgreementRunResult.NotRun($"the in-process runner could not run the work directory: {ex.Message.Replace(work, "<work>", StringComparison.Ordinal)}");
         }
 
-        if (!string.Equals(source, target, StringComparison.Ordinal))
+        CopyBuild(source, target);
+        return AgreementRunResult.Done;
+    }
+
+    /// <summary>
+    /// Runs one build of the prepared vehicle work directory <paramref name="workDirectory"/> in this process, writing
+    /// <c>&lt;work&gt;/&lt;build&gt;/</c> (<c>simcore agreement run-build</c>).
+    /// </summary>
+    /// <exception cref="ArgumentException">An argument is null or empty, or the work directory holds no stream it can run.</exception>
+    /// <exception cref="IOException">A file cannot be read or written.</exception>
+    /// <exception cref="InvalidDataException">A file is not of its format.</exception>
+    /// <exception cref="JsonException">The manifest is not JSON.</exception>
+    /// <exception cref="KeyNotFoundException">The manifest lacks a member.</exception>
+    /// <exception cref="InvalidOperationException">The manifest's engine cannot be built in this process, such as Bepu without its vector pin.</exception>
+    public static void RunBuild(string workDirectory, string build, string repositoryRoot)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(workDirectory);
+        ArgumentException.ThrowIfNullOrEmpty(build);
+        ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
+        var work = Path.GetFullPath(workDirectory);
+        Compute(work, Path.Combine(work, build), repositoryRoot);
+    }
+
+    /// <summary>The engine a prepared vehicle work directory's manifest names (<c>engine.engine</c>).</summary>
+    /// <exception cref="IOException">The manifest cannot be read.</exception>
+    /// <exception cref="JsonException">The manifest is not JSON.</exception>
+    /// <exception cref="KeyNotFoundException">The manifest names no engine.</exception>
+    /// <exception cref="InvalidOperationException">The engine is not a string.</exception>
+    public static string ManifestEngine(string workDirectory)
+    {
+        using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(workDirectory, "manifest.json")));
+        return manifest.RootElement.GetProperty("engine").GetProperty("engine").GetString()
+            ?? throw new InvalidOperationException("manifest.json: engine.engine is null");
+    }
+
+    /// <summary>Copies the files of the build folder <paramref name="source"/> to <paramref name="target"/>, unless they are one folder.</summary>
+    internal static void CopyBuild(string source, string target)
+    {
+        if (string.Equals(source, target, StringComparison.Ordinal))
         {
-            Directory.CreateDirectory(target);
-            foreach (var file in Directory.GetFiles(source))
-            {
-                File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
-            }
+            return;
         }
 
-        return AgreementRunResult.Done;
+        Directory.CreateDirectory(target);
+        foreach (var file in Directory.GetFiles(source))
+        {
+            File.Copy(file, Path.Combine(target, Path.GetFileName(file)), overwrite: true);
+        }
     }
 
     /// <summary>Runs every stream of the work directory at <paramref name="work"/> into <paramref name="target"/> and returns it.</summary>
@@ -220,4 +267,87 @@ public sealed class InProcessAgreementRunner : IAgreementRunner
 
     /// <summary>The absolute path of a manifest-relative path with <c>/</c> separators under <paramref name="work"/>.</summary>
     private static string Combine(string work, string relative) => Path.Combine([work, .. relative.Split('/')]);
+}
+
+/// <summary>
+/// The agreement phase's production runner until tasks.md T162 (contracts/vehicles-cli.md#vehicles-select-run): each
+/// work directory's builds run in a child process, <c>simcore agreement run-build --work &lt;dir&gt; --build &lt;build&gt;</c>
+/// (<see cref="InProcessAgreementRunner.RunBuild"/>), started through the run's <see cref="IChildProcessLauncher"/> with
+/// the request's <see cref="AgreementRunRequest.Environment"/>, the candidate's, as its whole environment, so Bepu's
+/// builds step under its vector pin (research R8) whatever environment <c>vehicles select run</c> itself has, and no
+/// other candidate's do. Like the in-process runner, it computes a work directory once, in one child for the first build
+/// asked for, and copies those files to each later build; a child that exits otherwise than 0, or runs past
+/// <see cref="SelectionRun.AgreementTimeout"/>, leaves every build of its work directory <c>NotRun</c> with the child's
+/// last message.
+/// </summary>
+public sealed class ChildProcessAgreementRunner : IAgreementRunner
+{
+    /// <summary>The child's phase, as the launcher sees it.</summary>
+    public const string Phase = SelectionRun.AgreementPhaseName;
+
+    private readonly IChildProcessLauncher _launcher;
+
+    private readonly ConcurrentDictionary<string, Lazy<(string? Source, string? Reason)>> _computed = new(StringComparer.Ordinal);
+
+    /// <summary>A runner whose children <paramref name="launcher"/> starts.</summary>
+    /// <exception cref="ArgumentNullException"><paramref name="launcher"/> is null.</exception>
+    public ChildProcessAgreementRunner(IChildProcessLauncher launcher)
+    {
+        ArgumentNullException.ThrowIfNull(launcher);
+        _launcher = launcher;
+    }
+
+    /// <inheritdoc />
+    public AgreementRunResult Run(AgreementRunRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var work = Path.GetFullPath(request.WorkDirectory);
+        var target = Path.Combine(work, request.Build);
+        var (source, reason) = _computed.GetOrAdd(work, _ => new Lazy<(string?, string?)>(() => Compute(request, work, target))).Value;
+        if (source is null)
+        {
+            return AgreementRunResult.NotRun(reason!);
+        }
+
+        try
+        {
+            InProcessAgreementRunner.CopyBuild(source, target);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return AgreementRunResult.NotRun($"the files of {Path.GetFileName(source)} cannot be copied to {request.Build}: {ex.Message}");
+        }
+
+        return AgreementRunResult.Done;
+    }
+
+    /// <summary>The child for the work directory's first build: its build folder, or why it did not run.</summary>
+    private (string? Source, string? Reason) Compute(AgreementRunRequest request, string work, string target)
+    {
+        string[] arguments = ["agreement", "run-build", "--work", work, "--build", request.Build];
+        var result = _launcher.Run(new ChildProcessRequest
+        {
+            Candidate = request.Candidate,
+            Phase = Phase,
+            Arguments = arguments,
+            WorkingDirectory = request.RepositoryRoot,
+            Environment = request.Environment,
+            Timeout = SelectionRun.AgreementTimeout,
+        });
+        if (result.TimedOut)
+        {
+            return (null, string.Create(CultureInfo.InvariantCulture, $"simcore agreement run-build did not finish within {SelectionRun.AgreementTimeout.TotalMinutes} minutes and was stopped"));
+        }
+
+        if (result.ExitCode != 0)
+        {
+            var message = Lines(result.Stderr).LastOrDefault(line => !line.StartsWith('{')) ?? Lines(result.Stdout).LastOrDefault() ?? "no output";
+            return (null, string.Create(CultureInfo.InvariantCulture, $"simcore agreement run-build exited {result.ExitCode}: {message}"));
+        }
+
+        return (target, null);
+    }
+
+    private static string[] Lines(string text) =>
+        [.. text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0)];
 }

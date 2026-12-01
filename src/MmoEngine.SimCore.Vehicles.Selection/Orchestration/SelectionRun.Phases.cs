@@ -27,13 +27,15 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 /// <c>&lt;publish&gt;/&lt;Host&gt;/interp-prebuilt/</c> when it holds the assets file and the boot manifest), classified with
 /// the committed boundary; a target with no outputs adds no component, so its result is Pass with 0 components. A status
 /// input's <c>license/&lt;target&gt;.inventory.json</c> replaces the target's scanned inventory. A scan that cannot run is
-/// the phase's <c>BuildNotRun</c> naming the target.
+/// the phase's <c>BuildNotRun</c> naming the target, with the reason <c>license scan: &lt;what happened&gt;</c>, and the
+/// target has no result, which the report writes as null.
 /// </para>
 /// <para>
 /// <b>Agreement</b> (phase 7): <c>simcore agreement prepare --engine &lt;engine&gt;</c> into
 /// <c>&lt;work&gt;/&lt;candidate&gt;/agreement</c> (with the candidate's browser fault as <c>--fault</c>; a status input with
 /// <c>--streams</c> holding only the fixture's <c>flat-accel-30hz</c> and <c>--seeds none</c>), then each required build of
-/// each mode through the <see cref="IAgreementRunner"/>, except a mode whose host publish did not build (each of its builds
+/// each mode through the <see cref="IAgreementRunner"/>, given the candidate's environment as every child of the candidate
+/// is (Bepu's vector pin), except a mode whose host publish did not build (each of its builds
 /// <c>NotRun</c>, naming why), then <c>simcore agreement compare --require</c> the builds that ran, read back from
 /// <c>report/agreement.json</c>: a build whose records diverged is <c>Diverged</c> with its first divergence and the fields
 /// its divergence report lists, and one whose windows diverged after a restart has a <c>Diverged</c> reset result. A build
@@ -47,8 +49,8 @@ public static partial class SelectionRun
     /// <summary>The stream a status input's agreement phase runs.</summary>
     private const string StatusInputStream = "flat-accel-30hz";
 
-    /// <summary>The license scan phase's name, in a <c>BuildNotRun</c> reason.</summary>
-    private const string LicensePhaseName = "license scan";
+    /// <summary>The license scan phase's name, which starts the <c>BuildNotRun</c> reason of a scan that could not run.</summary>
+    public const string LicensePhaseName = "license scan";
 
     /// <summary>The engines whose builds are native, with <c>outcomes.json</c> files.</summary>
     private static readonly string[] NativeEngines = [EngineCatalog.Jolt, EngineCatalog.Rapier];
@@ -72,7 +74,7 @@ public static partial class SelectionRun
         var nativeRelative = $"{engine}/outcomes.json";
         if (ResolveFile(unit, context.Engines, "engines", nativeRelative) is { } nativeFile)
         {
-            builds.AddRange(NativeOutcomes(nativeFile, nativeRelative, expected));
+            builds.AddRange(NativeOutcomes(context, nativeFile, nativeRelative, expected));
         }
         else if (NativeEngines.Contains(engine, StringComparer.Ordinal))
         {
@@ -96,14 +98,14 @@ public static partial class SelectionRun
                 continue;
             }
 
-            builds.Add(HostOutcome(file, relative, mode, expected));
+            builds.Add(HostOutcome(context, file, relative, mode, expected));
         }
 
         return result with { Builds = builds, UnproducedModes = unproduced };
     }
 
     /// <summary>An <c>outcomes.json</c>'s entries, or the server build <c>BuildNotRun</c> when the file cannot be read.</summary>
-    private static List<BuildOutcome> NativeOutcomes(string file, string relative, string? expected)
+    private static List<BuildOutcome> NativeOutcomes(RunContext context, string file, string relative, string? expected)
     {
         try
         {
@@ -111,23 +113,23 @@ public static partial class SelectionRun
             return [.. document.RootElement.EnumerateArray().Select(entry =>
             {
                 var build = entry.GetProperty("build").GetString()!;
-                return Outcome(entry, build, build, null, expected);
+                return Outcome(context, entry, build, build, null, expected);
             })];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
         {
-            return [new BuildOutcome { Build = ServerBuild, Target = ServerBuild, Outcome = BuildOutcomeKind.BuildNotRun, Reason = $"--engines {relative} cannot be read: {ex.Message}" }];
+            return [new BuildOutcome { Build = ServerBuild, Target = ServerBuild, Outcome = BuildOutcomeKind.BuildNotRun, Reason = Sanitize(context, $"--engines {relative} cannot be read: {ex.Message}") }];
         }
     }
 
     /// <summary>A host's <c>outcome.json</c>, or the host build <c>BuildNotRun</c> when the file cannot be read.</summary>
-    private static BuildOutcome HostOutcome(string file, string relative, string mode, string? expected)
+    private static BuildOutcome HostOutcome(RunContext context, string file, string relative, string mode, string? expected)
     {
         try
         {
             using var document = JsonDocument.Parse(File.ReadAllBytes(file));
             var entry = document.RootElement;
-            return Outcome(entry, entry.GetProperty("build").GetString()!, BrowserHostTarget, mode, expected);
+            return Outcome(context, entry, entry.GetProperty("build").GetString()!, BrowserHostTarget, mode, expected);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
         {
@@ -137,15 +139,20 @@ public static partial class SelectionRun
                 Target = BrowserHostTarget,
                 Mode = mode,
                 Outcome = BuildOutcomeKind.BuildNotRun,
-                Reason = $"--publish {relative} cannot be read: {ex.Message}",
+                Reason = Sanitize(context, $"--publish {relative} cannot be read: {ex.Message}"),
             };
         }
     }
 
-    /// <summary>One outcome entry, a <c>Built</c> one whose fingerprint is not <paramref name="expected"/> read as <c>BuildFailed</c> at step <c>fingerprint</c>.</summary>
+    /// <summary>
+    /// One outcome entry, a <c>Built</c> one whose fingerprint is not <paramref name="expected"/> read as <c>BuildFailed</c>
+    /// at step <c>fingerprint</c>. Its step and last lines are written as the run writes every string it copies
+    /// (<see cref="Sanitize"/>): a compiler's absolute paths and a build's clock times do not reach the report, and the
+    /// lines keep their number and order.
+    /// </summary>
     /// <exception cref="InvalidOperationException">A member is of the wrong type.</exception>
     /// <exception cref="ArgumentException">The outcome is not <c>Built</c>, <c>BuildFailed</c> or <c>BuildTimedOut</c>.</exception>
-    private static BuildOutcome Outcome(JsonElement entry, string build, string target, string? mode, string? expected)
+    private static BuildOutcome Outcome(RunContext context, JsonElement entry, string build, string target, string? mode, string? expected)
     {
         var outcomeText = entry.GetProperty("outcome").GetString();
         var kind = outcomeText switch
@@ -155,9 +162,9 @@ public static partial class SelectionRun
             nameof(BuildOutcomeKind.BuildTimedOut) => BuildOutcomeKind.BuildTimedOut,
             _ => throw new ArgumentException($"outcome \"{outcomeText}\" is not Built, BuildFailed or BuildTimedOut"),
         };
-        var step = entry.TryGetProperty("step", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+        var step = entry.TryGetProperty("step", out var s) && s.ValueKind == JsonValueKind.String ? Sanitize(context, s.GetString()!) : null;
         IReadOnlyList<string> lastLines = entry.TryGetProperty("lastLines", out var lines) && lines.ValueKind == JsonValueKind.Array
-            ? [.. lines.EnumerateArray().Select(line => line.GetString()!)]
+            ? [.. lines.EnumerateArray().Select(line => Sanitize(context, line.GetString()!))]
             : [];
         double? seconds = entry.TryGetProperty("seconds", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetDouble() : null;
         if (kind == BuildOutcomeKind.Built)
@@ -233,8 +240,10 @@ public static partial class SelectionRun
 
                 license[target] = LicenseClassifier.Classify(inventory, inputs.Boundary);
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException
+                or JsonException or KeyNotFoundException or InvalidOperationException)
             {
+                // The target stays out of License, which the report writes as null beside this BuildNotRun reason.
                 failures.Add(new PhaseFailure(LicensePhaseName, target, Sanitize(context, ex.Message)));
             }
         }
@@ -326,6 +335,7 @@ public static partial class SelectionRun
                     WorkDirectory = work,
                     RepositoryRoot = context.Root,
                     PublishDirectory = ResolveFolder(unit, context.Publish, "publish", $"{HostOf(candidate.Engine)}/{mode}"),
+                    Environment = environment,
                 });
                 if (run.Ran)
                 {

@@ -1722,3 +1722,51 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   uses that runner until T162. `parallelEvidence.documented` follows research R27 (Rapier true, the others false)
   until T183a. selection-report.md's "How the report is produced" gains the settled phases, and vehicles-cli.md the
   command's layout.
+- T093 (Phase 4 review): the runtime-pack components' origins are written from a new named root, `<inputs>`, the
+  scanned build-output folder, instead of `<repo>`. The `vehicle-selection` job writes its builds under `$RUNNER_TEMP`,
+  outside the repository, and `<repo>`-only origins made every scan of a CI build refuse its deps or assets file, so
+  every candidate with outputs would have been NotBuilt (`BuildNotRun`) in every mode; the tests' publish folders held
+  no outputs, so none saw it. `NuGetCollector.CollectServerRuntimePacks` and `CollectBrowserRuntimePacks` take the
+  inputs folder in place of the repository, `Inventory.Roots` holds `<inputs>`, and the same outputs give the same
+  inventory wherever they lie. Nuspecs keep `<nuget>`. The committed NuGet tree's assets file gains its WebAssembly
+  runtime pack download dependency, so the browser scan lists one, and the two committed classifier inventories that
+  carried a `<repo>/…/simcore.runtimeconfig.json` origin now carry `<inputs>/simcore.runtimeconfig.json` (their
+  expected results are unchanged). The browser scan reads the host's `project.assets.json`, which `dotnet publish` does
+  not write, so slice 2's `publish-host.sh` (T164) copies it from the host's `obj/` into `<dir>/<host>/<mode>/`.
+  license-scan.md, selection-report.md and vehicles-cli.md say so.
+- T088 (Phase 4 review): the shared `SelectionRunInputTests` run now writes its report (`ReportPath`), so every
+  "exits 0" assertion checks the production exit path rather than a run that validates nothing. Until T119 gives Rapier
+  its fit check, a full run's report has exactly one problem, `candidates[2].fitCheck: is required for rapier`, and
+  exits 1 for it; the tests hold the written report's problems to exactly that list (`ProblemsUntilT119`), with the
+  run printing them and `validate-report` agreeing, and the exit code to 0 when the list is empty, else 1. Every other
+  rule of the report, one status per entry and mode and one result per required build among them, is so checked on the
+  real run's report now, and T119 empties the list, after which the run must exit 0. The skipped `FitCheckFailed` and
+  `TakesLock` rows left `EachStatusRowFixtureEndsWithItsStatusAndExitsZero`, which they passed without any selection
+  outcome; `TheFitCheckAndLockInputsAreNotRun` holds the skip, and the US2.11 coverage row cites the tests that reach
+  both statuses through a run (`ALockTakenIsFailedTakesLockInEveryMode`, and T114's).
+- T094, T095 (Phase 4 review): a license target whose scan cannot run is written null, and the validator accepts the
+  null only when every mode's status has a `BuildNotRun` reason whose `build` is that target and whose reason starts
+  `license scan: `. The writer already wrote null, which the validator refused, so such a run exited 1 where FR-037 asks
+  for 0. Null keeps the decision from reading a made-up Pass, and the reason carries what happened. A `NotRun`
+  verdict object was not taken, since it would add a verdict to license-scan.md's set that the classifier never gives.
+  The license phase also catches the JSON and member exceptions a collector can throw, so they become that reason
+  instead of ending the run.
+- T095 (Phase 4 review): every string the run copies from an outcome file, a child or an exception goes through
+  `ReportText.Scrub`. It writes `--work`, `--engines`, `--publish`, `--status-inputs`, NuGet's packages folder and the
+  repository by name, longest first and only where the path stands whole, masks any other absolute path as `<path>`
+  (up to the next space, quote, bracket, colon, comma or semicolon, so a compiler line keeps its position and message)
+  and any clock time as `<time>`. The report rule forbids both, and a real failed build's last lines hold compiler
+  paths and MSBuild's `Time Elapsed`, so such a run's report would not validate. The validator and the cleaning share
+  `ReportText.AbsolutePath()` and `ClockTime()`, so they cannot drift apart. The outcome files keep the raw lines.
+  `build-failed`'s committed `interp-prebuilt` outcome now ends with such a line and `Time Elapsed 00:00:41.23`, and
+  its `expected.json` gives them as the report does.
+- T095 (Phase 4 review): `vehicles select run`'s agreement runner is now `ChildProcessAgreementRunner`, and it is also
+  `SelectionRun`'s default. The in-process runner built Bepu's server factory inside the run's own process, which never
+  carries Bepu's vector pin, so the guard refused and Bepu would have been NotBuilt in every mode even with every
+  build passing; the tests hid it because their process is pinned. The runner starts `simcore agreement run-build --work
+  <dir> --build <build>`, a new subcommand that runs `InProcessAgreementRunner.RunBuild` and checks the pin first for a
+  Bepu work directory, through the run's launcher with the candidate's environment, which `AgreementRunRequest` now
+  carries. Like the in-process runner it computes a work directory once, in one child, and copies the files to each
+  later build. The tests still name the in-process runner, in their pinned process; `ChildProcessAgreementRunnerTests`
+  shows Bepu's child gets the pin and no other candidate's does, and that a real child's environment, not the caller's,
+  decides whether a Bepu build runs. vehicles-cli.md documents the subcommand.

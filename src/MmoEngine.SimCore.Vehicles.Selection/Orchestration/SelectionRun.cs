@@ -102,7 +102,10 @@ public sealed class SelectionRunOptions
     /// </summary>
     public string? ReportPath { get; init; }
 
-    /// <summary>The agreement phase's runner; null uses <see cref="InProcessAgreementRunner"/>.</summary>
+    /// <summary>
+    /// The agreement phase's runner; null uses <see cref="ChildProcessAgreementRunner"/> through the run's launcher, so each
+    /// candidate's builds run in a child process with the candidate's environment (Bepu's vector pin).
+    /// </summary>
     public IAgreementRunner? AgreementRunner { get; init; }
 
     /// <summary>The phases to run; every phase by default.</summary>
@@ -162,8 +165,11 @@ public sealed class SelectionRunOptions
 /// other candidate, so no other candidate's process carries the variable. The run's own environment is never changed.
 /// A child that exits otherwise than its command's verdict codes, whose output cannot be read, or that runs past its
 /// phase's timeout is that phase's <see cref="PhaseFailure"/>, and its checks are <c>NotRun</c> with that reason; the run
-/// goes on with the next phase and candidate (FR-021). Output names no absolute path: the repository and the work
-/// directory are written as <c>&lt;repository&gt;</c> and <c>&lt;work&gt;</c>, and the children's Serilog lines are left out.
+/// goes on with the next phase and candidate (FR-021). Output names no absolute path and no clock time: every string the
+/// run copies from an outcome file, a child or an exception is written as <see cref="ReportText.Scrub"/> writes it, the
+/// work directory, <c>--engines</c>, <c>--publish</c>, <c>--status-inputs</c>, NuGet's packages folder and the
+/// repository by name (<c>&lt;work&gt;</c>, …, <c>&lt;repository&gt;</c>) and any other path or time masked, and the
+/// children's Serilog lines are left out.
 /// </para>
 /// <para>
 /// After every candidate and status input, the run writes one line per candidate and mode, <c>&lt;candidate&gt;
@@ -278,7 +284,8 @@ public static partial class SelectionRun
             RunEnvironment(),
             options.EnginesDirectory is null ? null : Path.GetFullPath(options.EnginesDirectory),
             options.PublishDirectory is null ? null : Path.GetFullPath(options.PublishDirectory),
-            options.AgreementRunner ?? new InProcessAgreementRunner(),
+            options.StatusInputs is null ? null : Path.GetFullPath(options.StatusInputs),
+            options.AgreementRunner ?? new ChildProcessAgreementRunner(launcher),
             EngineFingerprints(root),
             licenseInputs);
         Directory.CreateDirectory(context.Work);
@@ -697,7 +704,7 @@ public static partial class SelectionRun
         IReadOnlyList<CheckResult> read;
         try
         {
-            read = CheckResultJson.Read(File.ReadAllText(json));
+            read = [.. CheckResultJson.Read(File.ReadAllText(json)).Select(check => check.NotRunReason is { } why ? check with { NotRunReason = Sanitize(context, why) } : check)];
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -876,9 +883,14 @@ public static partial class SelectionRun
         return message ?? "no output";
     }
 
-    /// <summary><paramref name="text"/> with the work directory and the repository written as <c>&lt;work&gt;</c> and <c>&lt;repository&gt;</c>.</summary>
-    private static string Sanitize(RunContext context, string text) =>
-        text.Replace(context.Work, "<work>", StringComparison.Ordinal).Replace(context.Root, "<repository>", StringComparison.Ordinal);
+    /// <summary>
+    /// <paramref name="text"/> as the report may hold it (<see cref="ReportText.Scrub"/>): the work directory,
+    /// <c>--engines</c>, <c>--publish</c>, <c>--status-inputs</c>, NuGet's packages folder and the repository written as
+    /// <c>&lt;work&gt;</c>, <c>&lt;engines&gt;</c>, <c>&lt;publish&gt;</c>, <c>&lt;status-inputs&gt;</c>, <c>&lt;nuget&gt;</c>
+    /// and <c>&lt;repository&gt;</c>, and any other absolute path and any clock time masked. The run passes every string it
+    /// copies from an outcome file, a child process or an exception through it.
+    /// </summary>
+    private static string Sanitize(RunContext context, string text) => ReportText.Scrub(text, context.NamedRoots);
 
     private static string[] Lines(string text) =>
         [.. text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0)];
@@ -944,9 +956,22 @@ public static partial class SelectionRun
         IReadOnlyDictionary<string, string> Environment,
         string? Engines,
         string? Publish,
+        string? StatusInputs,
         IAgreementRunner Runner,
         IReadOnlyDictionary<string, string?> Fingerprints,
-        LicenseInputs? License);
+        LicenseInputs? License)
+    {
+        /// <summary>The folders a report string names by name (<see cref="Sanitize"/>), each with its name.</summary>
+        public IReadOnlyList<(string Path, string Name)> NamedRoots { get; } =
+        [
+            (Work, "<work>"),
+            (Engines ?? string.Empty, "<engines>"),
+            (Publish ?? string.Empty, "<publish>"),
+            (StatusInputs ?? string.Empty, "<status-inputs>"),
+            (License?.Packages is { Length: > 0 } packages ? Path.GetFullPath(packages) : string.Empty, "<nuget>"),
+            (Root, "<repository>"),
+        ];
+    }
 
     /// <summary>One candidate or status input of the run: its candidate, its folder under <c>--work</c> and, for a status input, the input.</summary>
     private sealed record RunUnit(SelectionCandidate Candidate, string Work, StatusInput? Input);

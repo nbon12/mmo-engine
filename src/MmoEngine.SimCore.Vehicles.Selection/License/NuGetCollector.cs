@@ -98,9 +98,11 @@ public sealed class LicenseOverrides
 /// or a bare <c>&lt;licenseUrl&gt;</c>, unless an override names the package and version (then the override's expression,
 /// basis <c>nuspec-override</c>); its <c>basis</c> is otherwise <c>nuspec-expression</c>; its <c>origin</c> is the nuspec,
 /// <c>&lt;nuget&gt;/&lt;id lowercased&gt;/&lt;version lowercased&gt;/&lt;id lowercased&gt;.nuspec</c>, as NuGet lays the
-/// folder out. A path under the packages folder is written from <c>&lt;nuget&gt;</c> and any other path under the
-/// repository from <c>&lt;repo&gt;</c>; a path under neither is refused, so no absolute path reaches an inventory. A
-/// package whose nuspec is missing or unreadable is refused (<see cref="InvalidDataException"/>), never guessed.
+/// folder out. A nuspec under the packages folder is written from <c>&lt;nuget&gt;</c> and any other path under the
+/// repository from <c>&lt;repo&gt;</c>; a runtime-pack component's origin is the build-output file that names it, written
+/// from <c>&lt;inputs&gt;</c>, the scanned outputs folder, wherever that folder lies (a CI publish is written outside the
+/// repository). A path under none of its roots is refused, so no absolute path reaches an inventory. A package whose
+/// nuspec is missing or unreadable is refused (<see cref="InvalidDataException"/>), never guessed.
 /// </para>
 /// <para>
 /// A browser package counts when it is a <c>package</c> under the assets file's <c>targets["net10.0/browser-wasm"]</c>
@@ -128,6 +130,7 @@ public static class NuGetCollector
     private const string RuntimePackPrefix = "runtimepack.";
     private const string NuGetRoot = "<nuget>";
     private const string RepoRoot = "<repo>";
+    private const string InputsRoot = "<inputs>";
     private const string JsonStart = "/*json-start*/";
     private const string JsonEnd = "/*json-end*/";
     private const string Placeholder = "_._";
@@ -203,17 +206,18 @@ public static class NuGetCollector
     /// The server target's <c>runtime-pack</c> components: each framework the publish's <c>&lt;app&gt;.runtimeconfig.json</c>
     /// beside <paramref name="depsJsonPath"/> runs on (a framework-dependent publish), and each deps file library of
     /// <c>"type": "runtimepack"</c> (a self-contained one), by name and version, each <c>MIT</c> with basis
-    /// <c>owner-default</c> and the file that names it as origin.
+    /// <c>owner-default</c> and the file that names it as origin, <c>&lt;inputs&gt;/&lt;path under
+    /// <paramref name="inputsRoot"/>&gt;</c>.
     /// </summary>
     /// <exception cref="ArgumentException">An argument is null or empty.</exception>
-    /// <exception cref="InvalidDataException">A file is not of its shape, or lies outside the repository.</exception>
+    /// <exception cref="InvalidDataException">A file is not of its shape, or lies outside <paramref name="inputsRoot"/>.</exception>
     /// <exception cref="IOException">A file cannot be read.</exception>
-    public static IReadOnlyList<InventoryComponent> CollectServerRuntimePacks(string depsJsonPath, string repositoryRoot)
+    public static IReadOnlyList<InventoryComponent> CollectServerRuntimePacks(string depsJsonPath, string inputsRoot)
     {
         ArgumentException.ThrowIfNullOrEmpty(depsJsonPath);
-        ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
+        ArgumentException.ThrowIfNullOrEmpty(inputsRoot);
         var components = new List<InventoryComponent>();
-        var depsOrigin = Origin(depsJsonPath, null, repositoryRoot);
+        var depsOrigin = InputsOrigin(depsJsonPath, inputsRoot);
         using (var deps = ReadJson(depsJsonPath))
         {
             foreach (var library in Libraries(deps.RootElement, depsJsonPath).Where(library => library.Type == RuntimePackType))
@@ -229,7 +233,7 @@ public static class NuGetCollector
             var runtimeConfig = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(depsJsonPath))!, name0[..^DepsSuffix.Length] + RuntimeConfigSuffix);
             if (File.Exists(runtimeConfig))
             {
-                var origin = Origin(runtimeConfig, null, repositoryRoot);
+                var origin = InputsOrigin(runtimeConfig, inputsRoot);
                 using var config = ReadJson(runtimeConfig);
                 foreach (var (name, version) in Frameworks(config.RootElement, runtimeConfig))
                 {
@@ -245,16 +249,16 @@ public static class NuGetCollector
     /// The browser target's <c>runtime-pack</c> components: the assets file's <c>project.frameworks[*].downloadDependencies</c>
     /// whose name starts <c>Microsoft.NETCore.App.Runtime.</c> (the WebAssembly runtime pack the host ships), each with
     /// the lower bound of its range (NuGet pins a pack as <c>[v, v]</c>), <c>MIT</c>, basis <c>owner-default</c>, origin
-    /// the assets file.
+    /// the assets file, <c>&lt;inputs&gt;/&lt;path under <paramref name="inputsRoot"/>&gt;</c>.
     /// </summary>
     /// <exception cref="ArgumentException">An argument is null or empty.</exception>
-    /// <exception cref="InvalidDataException">The file is not of its shape, or lies outside the repository.</exception>
+    /// <exception cref="InvalidDataException">The file is not of its shape, or lies outside <paramref name="inputsRoot"/>.</exception>
     /// <exception cref="IOException">The file cannot be read.</exception>
-    public static IReadOnlyList<InventoryComponent> CollectBrowserRuntimePacks(string assetsJsonPath, string repositoryRoot)
+    public static IReadOnlyList<InventoryComponent> CollectBrowserRuntimePacks(string assetsJsonPath, string inputsRoot)
     {
         ArgumentException.ThrowIfNullOrEmpty(assetsJsonPath);
-        ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
-        var origin = Origin(assetsJsonPath, null, repositoryRoot);
+        ArgumentException.ThrowIfNullOrEmpty(inputsRoot);
+        var origin = InputsOrigin(assetsJsonPath, inputsRoot);
         using var assets = ReadJson(assetsJsonPath);
         var components = new List<InventoryComponent>();
         if (assets.RootElement.TryGetProperty("project", out var project) && project.ValueKind == JsonValueKind.Object
@@ -292,12 +296,15 @@ public static class NuGetCollector
     /// <paramref name="packagesRoot"/>, else <c>&lt;repo&gt;</c> when it lies under <paramref name="repositoryRoot"/>.
     /// </summary>
     /// <exception cref="InvalidDataException">The path lies under neither.</exception>
-    internal static string Origin(string path, string? packagesRoot, string repositoryRoot)
-    {
-        (string, string)[] roots = packagesRoot is null ? [(RepoRoot, repositoryRoot)] : [(NuGetRoot, packagesRoot), (RepoRoot, repositoryRoot)];
-        return Inventory.Relative(path, roots)
-            ?? throw new InvalidDataException($"{Path.GetFileName(path)} lies under neither {(packagesRoot is null ? string.Empty : "the packages folder nor ")}the repository, so it has no origin relative to a named root");
-    }
+    internal static string Origin(string path, string packagesRoot, string repositoryRoot) =>
+        Inventory.Relative(path, (NuGetRoot, packagesRoot), (RepoRoot, repositoryRoot))
+            ?? throw new InvalidDataException($"{Path.GetFileName(path)} lies under neither the packages folder nor the repository, so it has no origin relative to a named root");
+
+    /// <summary><paramref name="path"/> relative to <c>&lt;inputs&gt;</c>, the scanned outputs folder <paramref name="inputsRoot"/>.</summary>
+    /// <exception cref="InvalidDataException">The path lies outside the folder.</exception>
+    internal static string InputsOrigin(string path, string inputsRoot) =>
+        Inventory.Relative(path, (InputsRoot, inputsRoot))
+            ?? throw new InvalidDataException($"{Path.GetFileName(path)} lies outside the scanned inputs, so it has no origin relative to {InputsRoot}");
 
     private static void Check(string candidate, string packagesRoot, string repositoryRoot, LicenseOverrides overrides)
     {

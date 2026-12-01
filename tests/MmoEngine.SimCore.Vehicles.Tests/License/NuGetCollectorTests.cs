@@ -30,7 +30,10 @@ namespace MmoEngine.SimCore.Vehicles.Tests.License;
 /// URL) on the server only; <c>Fixture.BuildOnly</c> 1.0.0, a browser-target package with build assets only;
 /// <c>Fixture.Gamma</c> 0.9.0, listed under the assets file's <c>net10.0</c> target only, although the boot manifest names an
 /// assembly <c>Fixture.Gamma</c>; and the projects <c>simcore</c> and <c>MmoEngine.SimCore</c>, which are no packages. The
-/// assets file's <c>packageFolders</c> holds a runner's absolute path, which must never reach an inventory.
+/// assets file's <c>packageFolders</c> holds a runner's absolute path, which must never reach an inventory. The runtime
+/// packs the builds run on are the server publish's <c>simcore.runtimeconfig.json</c> framework
+/// (<c>Microsoft.NETCore.App</c> 10.0.0) and the assets file's <c>downloadDependencies</c> entry
+/// <c>Microsoft.NETCore.App.Runtime.Mono.browser-wasm</c> <c>[10.0.0, 10.0.0]</c>.
 /// </para>
 /// <para>
 /// The API these tests call beyond the contract, settled here (tasks.md T093 implements it), in
@@ -247,6 +250,58 @@ public sealed partial class NuGetCollectorTests
             """;
         var refusedEmpty = Assert.Throws<InvalidDataException>(() => LicenseOverrides.Parse(EmptyEvidence));
         Assert.Contains("evidence", refusedEmpty.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// contracts/license-scan.md#api, the runtime-pack collectors, and the scan's <c>--inputs</c>, a build's outputs
+    /// wherever they lie (the selection job publishes under <c>$RUNNER_TEMP</c>, contracts/ci-jobs.md; tasks.md T093's
+    /// review fix). Given the committed tree, and a copy of it in a temporary folder outside the repository, When
+    /// <c>BuildScan.Server</c> and <c>BuildScan.Browser</c> scan each (the repository root the same, the packages folder
+    /// each tree's own), Then neither refuses, and for each target the copy's inventory text equals the committed tree's
+    /// byte for byte; the server's <c>runtime-pack</c> components are exactly <c>Microsoft.NETCore.App</c> 10.0.0
+    /// <c>MIT</c>, basis <c>owner-default</c>, origin <c>&lt;inputs&gt;/simcore.runtimeconfig.json</c>; the browser's exactly
+    /// <c>Microsoft.NETCore.App.Runtime.Mono.browser-wasm</c> 10.0.0 <c>MIT</c>, basis <c>owner-default</c>, origin
+    /// <c>&lt;inputs&gt;/project.assets.json</c>; the <c>nuget</c> components are the collectors' (four on the server, two on
+    /// the browser); and no string of either text holds the temporary folder or the repository's path.
+    /// </summary>
+    [Fact]
+    public void RuntimePacksAreWrittenFromTheScannedInputsWhereverTheyLie()
+    {
+        using var outside = TempDirectories.CopyOf(TreePath(), "nuget-outside-repository");
+        Assert.True(
+            Path.GetRelativePath(RepoPaths.Root, outside.Path).StartsWith("..", StringComparison.Ordinal),
+            $"the copy {outside.Path} must lie outside the repository {RepoPaths.Root}");
+
+        var inRepository = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["server"] = BuildScan.Server(Candidate, TreePath(), TreePath("packages"), RepoPaths.Root, LicenseOverrides.Empty).ToJson(),
+            ["browser"] = BuildScan.Browser(Candidate, TreePath(), TreePath("packages"), RepoPaths.Root, LicenseOverrides.Empty).ToJson(),
+        };
+        var copied = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["server"] = BuildScan.Server(Candidate, outside.Path, outside.Combine("packages"), RepoPaths.Root, LicenseOverrides.Empty).ToJson(),
+            ["browser"] = BuildScan.Browser(Candidate, outside.Path, outside.Combine("packages"), RepoPaths.Root, LicenseOverrides.Empty).ToJson(),
+        };
+
+        var runtimePacks = new Dictionary<string, Component>(StringComparer.Ordinal)
+        {
+            ["server"] = new("runtime-pack", "Microsoft.NETCore.App", "10.0.0", "MIT", "owner-default", "<inputs>/simcore.runtimeconfig.json"),
+            ["browser"] = new("runtime-pack", "Microsoft.NETCore.App.Runtime.Mono.browser-wasm", "10.0.0", "MIT", "owner-default", "<inputs>/project.assets.json"),
+        };
+        var packages = new Dictionary<string, Component[]>(StringComparer.Ordinal)
+        {
+            ["server"] = [Alpha, Beta, FileLicense, UrlLicense],
+            ["browser"] = [Alpha, FileLicense],
+        };
+        foreach (var target in Targets)
+        {
+            Assert.Equal(inRepository[target], copied[target]);
+            var components = Components(ParseInventory(copied[target], target));
+            Assert.Equal(packages[target], components.Where(c => c.Ecosystem == Nuget).ToArray());
+            Assert.Equal([runtimePacks[target]], components.Where(c => c.Ecosystem != Nuget).ToArray());
+            Assert.DoesNotContain(Path.TrimEndingDirectorySeparator(outside.Path), copied[target], StringComparison.Ordinal);
+            Assert.DoesNotContain(Path.TrimEndingDirectorySeparator(RepoPaths.Root), copied[target], StringComparison.Ordinal);
+        }
     }
 
     /// <summary>A path in the committed tree.</summary>

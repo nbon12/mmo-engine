@@ -152,7 +152,12 @@ public static class SelectionReportWriter
         writer.WriteEndArray();
     }
 
-    /// <summary><c>license</c>: <c>server</c> then <c>browser</c>, each the classifier's result, null for a target the run did not scan.</summary>
+    /// <summary>
+    /// <c>license</c>: <c>server</c> then <c>browser</c>, each the classifier's result; null for a target the run did not
+    /// scan, which in a full run is a target whose scan could not run, beside its <c>BuildNotRun</c> reason
+    /// <c>license scan: …</c> in every mode (contracts/selection-report.md, License), so the decision never reads a result
+    /// that was not made.
+    /// </summary>
     private static void WriteLicense(Utf8JsonWriter writer, CandidateResult result)
     {
         writer.WriteStartObject("license");

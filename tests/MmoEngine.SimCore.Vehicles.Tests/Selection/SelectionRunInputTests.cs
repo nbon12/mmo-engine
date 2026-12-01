@@ -9,6 +9,7 @@ using System.Text.RegularExpressions;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Fixture;
 using MmoEngine.SimCore.Vehicles.Selection.Config;
+using MmoEngine.SimCore.Vehicles.Selection.License;
 using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 using MmoEngine.SimCore.Vehicles.Selection.Report;
 using MmoEngine.SimCore.Vehicles.Server;
@@ -72,8 +73,10 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// </list>
 /// <para>
 /// Most tests read one shared run (<see cref="SelectionRunInputRun"/>): the default candidates (<c>bepu</c>, <c>jolt</c>,
-/// <c>rapier</c>, <c>fixture</c>, <c>fixture-perturbed</c>), every phase, <c>--status-inputs</c> the committed folder, the
-/// in-process agreement runner, the production child-process launcher, and outcome files that this class writes with
+/// <c>rapier</c>, <c>fixture</c>, <c>fixture-perturbed</c>), every phase, <c>--status-inputs</c> the committed folder, a
+/// report path, so the run writes and validates its report and exits as <c>vehicles select run</c> does, the in-process
+/// agreement runner (this process carries Bepu's vector pin), the production child-process launcher, and outcome files
+/// that this class writes with
 /// the fingerprint <c>EngineIdentityFingerprint.Compute</c> gives at test time for <c>fixture</c>'s pin file, never a
 /// committed value. Its launcher starts no server-checks or lock-test child for <c>bepu</c>, <c>jolt</c> or <c>rapier</c>
 /// (each answers exit 2, so those phases are their <c>BuildNotRun</c>): real engines' verdicts are evidence, never a test
@@ -148,11 +151,30 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     /// </summary>
     private static readonly string[] SkippedRows = ["FitCheckFailed", "TakesLock"];
 
+    /// <summary>
+    /// The lines of <c>build-failed</c>'s <c>interp-prebuilt</c> outcome that the report cannot hold as written, each with
+    /// what it reads in the report (contracts/selection-report.md#build-outcome-files and What <c>validate-report</c>
+    /// checks: no absolute path and no clock time in any string): a compiler line whose path is no folder the run names,
+    /// and MSBuild's elapsed time.
+    /// </summary>
+    private static readonly Dictionary<string, string> ReportedLines = new(StringComparer.Ordinal)
+    {
+        ["/build/agent-7/src/MmoEngine.SimCore.Vehicles.Fixture.Host/Program.cs(3,1): error CS1002: ; expected"] = "<path>(3,1): error CS1002: ; expected",
+        ["Time Elapsed 00:00:41.23"] = "Time Elapsed <time>",
+    };
+
     /// <summary>The build rows, which hold in a build's own mode or modes, not necessarily all three.</summary>
     private static readonly string[] BuildRows = ["BuildFailed", "BuildTimedOut", "ModeNotProduced", "BuildNotRun"];
 
     /// <summary>The real candidates, in the report's order.</summary>
     private static readonly string[] RealCandidates = [EngineCatalog.Bepu, EngineCatalog.Jolt, EngineCatalog.Rapier];
+
+    /// <summary>
+    /// The validation problems a full run's report has until tasks.md T119 gives Rapier its fit check: exactly Rapier's
+    /// missing <c>fitCheck</c> (the writer writes it null until then, plan.md's T094 decision). T119 empties this list, so
+    /// <see cref="AssertExitedZero"/> then holds every run that uses it to exit 0 with a report that validates.
+    /// </summary>
+    internal static readonly string[] ProblemsUntilT119 = ["candidates[2].fitCheck: is required for rapier"];
 
     private readonly SelectionRunInputRun _run;
 
@@ -163,23 +185,25 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     internal static string StatusInputsFolder => RepoPaths.Combine("simcore", "vehicles", "fixtures", "statuses");
 
     /// <summary>
-    /// US2 scenario 11 and the Phase 4 Independent Test ("pass for every FR-037 row"), one row per FR-037 reason code:
-    /// Given the committed folder's one input for the row (the input whose <c>expected.json</c> gives that code first), run
-    /// on the fixture engine by the shared run through its phase runners (child-process server phases, the license phase
-    /// and the in-process agreement runner), When the run ends, Then it exits 0; every candidate, fixture and status input
-    /// of the report has a status in every mode; and, for every row but the two the run skips, the input's
+    /// US2 scenario 11 and the Phase 4 Independent Test ("pass for every FR-037 row the status-inputs phase runs"), one row
+    /// per FR-037 reason code the run evaluates through its status inputs: Given the committed folder's one input for the
+    /// row (the input whose <c>expected.json</c> gives that code first), run on the fixture engine by the shared run through
+    /// its phase runners (child-process server phases, the license phase and the in-process agreement runner), When the run
+    /// ends, Then it ends as a run in which every candidate has a status in every mode ends (<see cref="AssertExitedZero"/>:
+    /// its written report validates, apart from the one problem it has until tasks.md T119, and it exits 0 once that is
+    /// gone); every candidate, fixture and status input of the report has a status in every mode; the input's
     /// <c>expected.json</c> gives the row's status with the row's code as the first reason (in every mode for the license,
-    /// server-side and agreement rows; in at least one mode for a build row, which holds in its build's modes), and the
+    /// server-side and agreement rows; in at least one mode for a build row, which holds in its build's modes); and the
     /// report's <c>fixtureInputs[]</c> entry for the input has exactly the statuses, reason codes and details of its
     /// <c>expected.json</c> in every mode, <c>@fixture-identity</c> replaced by the fixture's identity line. The
-    /// <c>FitCheckFailed</c> and <c>TakesLock</c> inputs give their row in every mode and are not run (no
-    /// <c>fixtureInputs[]</c> entry, no child): their statuses come from Rapier's fit check
-    /// (<c>FitCheckOrchestrationTests</c>) and every candidate's lock test (<c>SelectionRunServerPhaseTests</c>), and
-    /// <c>StatusTableTests.EachRowGivesItsStatusAndReason</c> holds both rows. The <c>Qualified</c> row is the table's last,
-    /// "None of the above": its input is Qualified in every mode with no reason, through the same runners.
+    /// <c>Qualified</c> row is the table's last, "None of the above": its input is Qualified in every mode with no reason,
+    /// through the same runners. The run skips the <c>FitCheckFailed</c> and <c>TakesLock</c> inputs
+    /// (contracts/selection-report.md#how-the-report-is-produced), so those two rows are not rows of this theory:
+    /// <see cref="TheFitCheckAndLockInputsAreNotRun"/> holds the skip, and the rows reach a status through a selection run
+    /// in <c>SelectionRunServerPhaseTests.ALockTakenIsFailedTakesLockInEveryMode</c> (<c>TakesLock</c>) and, from tasks.md
+    /// T114, <c>FitCheckOrchestrationTests.EachFailingCriterionIsNotTestedWithThatCriterion</c> (<c>FitCheckFailed</c>).
     /// </summary>
     [Theory]
-    [InlineData("FitCheckFailed")]
     [InlineData("BuildFailed")]
     [InlineData("BuildTimedOut")]
     [InlineData("ModeNotProduced")]
@@ -189,7 +213,6 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     [InlineData("ServerNotReproducible")]
     [InlineData("ResetNotEquivalent")]
     [InlineData("RejectionNotNeutral")]
-    [InlineData("TakesLock")]
     [InlineData("StepFaulted")]
     [InlineData("StreamNotComparable")]
     [InlineData("CoverageNotMet")]
@@ -218,13 +241,6 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
             Assert.Equal(Modes, rowModes);
         }
 
-        if (Array.IndexOf(SkippedRows, row) >= 0)
-        {
-            Assert.DoesNotContain(FixtureInputs(shared.Report), entry => Text(entry!["input"]) == input);
-            Assert.DoesNotContain(shared.Requests, request => request.Candidate == input);
-            return;
-        }
-
         var statuses = Statuses(InputEntry(shared.Report, input));
         Assert.Equal(Modes, statuses.Select(status => Text(status!["mode"])));
         var actual = Project(statuses);
@@ -235,14 +251,49 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     }
 
     /// <summary>
+    /// The two FR-037 rows whose status input the run skips (contracts/selection-report.md#how-the-report-is-produced: "The
+    /// <c>FitCheckFailed</c> input is skipped because the fit check is Rapier's own phase 1. The <c>TakesLock</c> input is
+    /// skipped because no fixture under the analyzer can take a lock"): Given the committed folder's input for each row,
+    /// When the shared run ends, Then each input's <c>expected.json</c> gives its row's status with its row's code first in
+    /// every mode (<c>NotTested</c> <c>FitCheckFailed</c>, <c>Failed</c> <c>TakesLock</c>), the report's
+    /// <c>fixtureInputs[]</c> has no entry for it, and the run started no child for it. A selection run reaches each status
+    /// in <c>SelectionRunServerPhaseTests.ALockTakenIsFailedTakesLockInEveryMode</c> and, from tasks.md T114,
+    /// <c>FitCheckOrchestrationTests.EachFailingCriterionIsNotTestedWithThatCriterion</c>.
+    /// </summary>
+    [Fact]
+    public void TheFitCheckAndLockInputsAreNotRun()
+    {
+        var shared = _run.Value;
+        AssertExitedZero(shared);
+        foreach (var row in SkippedRows)
+        {
+            var input = InputFor(row);
+            var expected = ExpectedStatuses(input, shared.FixtureIdentity);
+            Assert.Equal(Modes, expected.Select(status => Text(status!["mode"])));
+            Assert.All(expected, status =>
+            {
+                Assert.Equal(RowStatus[row], Text(status!["status"]));
+                Assert.Equal(row, FirstCode(status));
+            });
+            Assert.DoesNotContain(FixtureInputs(shared.Report), entry => Text(entry!["input"]) == input);
+            Assert.DoesNotContain(shared.Requests, request => request.Candidate == input);
+        }
+    }
+
+    /// <summary>
     /// US2 scenario 8 (FR-021, FR-037's failed-build rows): Given the committed <c>build-failed</c> or
     /// <c>build-timed-out</c> input, whose outcome files hold only failed or timed-out entries, each with its failing step
-    /// and exactly the last 50 lines of its output, run by the shared run, When the run ends, Then it exits 0; the input is
-    /// NotBuilt, with the row's code (<c>BuildFailed</c> or <c>BuildTimedOut</c>) first, in every mode in which the row's
-    /// code is a reason, and in at least one; every such reason's details are exactly <c>{build, step, lastLines}</c>, naming
-    /// a build, and its step and exactly 50 lines are those of one of the input's outcome entries; every such entry is
-    /// one of the reasons; and every other candidate is still evaluated: <c>fixture</c>'s twelve checks ran, and every
-    /// candidate, fixture and other status input has a status in every mode.
+    /// and exactly the last 50 lines of its output (<c>build-failed</c>'s <c>interp-prebuilt</c> lines ending as a real
+    /// build's do, with a compiler line that starts with an absolute path and MSBuild's <c>Time Elapsed 00:00:41.23</c>),
+    /// run by the shared run, When the run ends, Then it ends as a run in which every candidate has a status in every mode
+    /// ends (<see cref="AssertExitedZero"/>: its written report validates, so no absolute path or clock time reached it);
+    /// the input is NotBuilt, with the row's code (<c>BuildFailed</c> or <c>BuildTimedOut</c>) first, in every mode in
+    /// which the row's code is a reason, and in at least one; every such reason's details are exactly <c>{build, step,
+    /// lastLines}</c>, naming a build, and its step and exactly 50 lines are those of one of the input's outcome entries as
+    /// the report writes them (contracts/selection-report.md#build-outcome-files: the compiler line as
+    /// <c>&lt;path&gt;(3,1): error CS1002: ; expected</c>, the last as <c>Time Elapsed &lt;time&gt;</c>, every other line
+    /// unchanged and in its place); every such entry is one of the reasons; and every other candidate is still evaluated:
+    /// <c>fixture</c>'s twelve checks ran, and every candidate, fixture and other status input has a status in every mode.
     /// </summary>
     [Theory]
     [InlineData("build-failed", "BuildFailed")]
@@ -265,6 +316,19 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
             Assert.False(string.IsNullOrEmpty(OptionalText(entry["step"])), $"{input}: a {code} outcome names no failing step");
             Assert.Equal(50, entry["lastLines"]!.AsArray().Count);
         });
+        if (input == "build-failed")
+        {
+            var lines = committed.SelectMany(entry => entry["lastLines"]!.AsArray().Select(line => Text(line))).ToArray();
+            Assert.All(ReportedLines.Keys, raw => Assert.Contains(raw, lines));
+        }
+
+        // Each outcome entry as the report must give it: its lines with the absolute path and the clock time written as marks.
+        failed = [.. failed.Select(entry =>
+        {
+            var reported = entry.DeepClone().AsObject();
+            reported["lastLines"] = new JsonArray([.. entry["lastLines"]!.AsArray().Select(line => (JsonNode)ReportedLines.GetValueOrDefault(Text(line), Text(line)))]);
+            return reported;
+        })];
 
         var statuses = Statuses(InputEntry(shared.Report, input));
         var notBuilt = statuses.Where(status => Reasons(status).Any(r => Text(r!["code"]) == code)).Select(status => status!).ToArray();
@@ -740,6 +804,134 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
 
         AssertBuildEntries(control.Report, failedTarget: null, failedMode: null);
         AssertBuildEntries(changed.Report, spec.Target, spec.Mode);
+    }
+
+    /// <summary>
+    /// contracts/selection-report.md, License ("The server target's outputs are <c>&lt;engines&gt;/&lt;engine&gt;/server/</c>
+    /// when it holds a deps file, and the browser target's <c>&lt;publish&gt;/&lt;Host&gt;/interp-prebuilt/</c> when it holds
+    /// the assets file and the boot manifest"), with <c>--engines</c> and <c>--publish</c> outside the repository, as the
+    /// <c>vehicle-selection</c> job passes them (contracts/ci-jobs.md: <c>$RUNNER_TEMP</c>): Given a run of the build-outcome
+    /// and license phases over <c>fixture</c>, whose <c>--engines</c> <c>fixture/server/</c> holds a framework-dependent
+    /// server publish's deps file and runtimeconfig and whose <c>--publish</c> <c>Fixture/interp-prebuilt/</c> holds a
+    /// browser host's assets file and boot manifest, neither naming a package (the fixture's builds add no component
+    /// beyond the core's own), all in a temporary folder, When the run ends, Then the license phase recorded no failure;
+    /// the server target is Pass with one component, the boundary's .NET runtime pack <c>Microsoft.NETCore.App</c>; the
+    /// browser target is Pass with one component, the boundary's <c>Microsoft.NETCore.App.Runtime.Mono.browser-wasm</c>;
+    /// and no mode has a <c>BuildNotRun</c> reason of the license scan.
+    /// </summary>
+    [Fact]
+    public void TheLicensePhaseScansBuildOutputsOutsideTheRepository()
+    {
+        var fingerprint = FixtureFingerprint();
+        using var directory = TempDirectories.Create("selection-license-outside");
+        Assert.True(
+            Path.GetRelativePath(RepoPaths.Root, directory.Path).StartsWith("..", StringComparison.Ordinal),
+            $"the run's --engines and --publish must lie outside the repository {RepoPaths.Root}");
+        var engines = directory.Combine("engines");
+        var publish = directory.Combine("publish");
+        WriteBuiltOutcomes(engines, publish, fingerprint);
+        WriteServerPublish(Path.Combine(engines, EngineCatalog.Fixture, "server"));
+        WriteBrowserPublish(Path.Combine(publish, FixtureHost, Modes[0]));
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var launcher = new Launcher(inner: null, _ => true);
+        var options = new SelectionRunOptions
+        {
+            RepositoryRoot = RepoPaths.Root,
+            WorkDirectory = directory.Combine("work"),
+            RunnerClass = RunnerClass,
+            Candidates = [new SelectionCandidate(EngineCatalog.Fixture, EngineCatalog.Fixture)],
+            Phases = SelectionPhases.BuildOutcomes | SelectionPhases.License,
+            EnginesDirectory = engines,
+            PublishDirectory = publish,
+            AgreementRunner = new InProcessAgreementRunner(),
+        };
+
+        var result = SelectionRun.Run(options, launcher, stdout, stderr);
+
+        var log = Log(stdout, stderr);
+        Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
+        var fixture = Assert.Single(result.Candidates);
+        Assert.True(fixture.PhaseFailures.Count == 0, $"the license phase failed: {string.Join("; ", fixture.PhaseFailures.Select(f => $"{f.Phase} {f.Build}: {f.Reason}"))}{log}");
+        (string Target, string Component)[] packs = [("server", "Microsoft.NETCore.App"), ("browser", "Microsoft.NETCore.App.Runtime.Mono.browser-wasm")];
+        foreach (var (target, component) in packs)
+        {
+            Assert.True(fixture.License.TryGetValue(target, out var license), $"the run has no {target} license result{log}");
+            Assert.Equal(LicenseVerdict.Pass, license!.Verdict);
+            Assert.Equal(1, license.ComponentCount);
+            Assert.Empty(license.Blocked);
+            Assert.Equal(component, Assert.Single(license.Boundary).Component);
+        }
+
+        Assert.All(Modes, mode => Assert.DoesNotContain(
+            StatusTable.Decide(fixture, mode).Reasons,
+            reason => reason.Code == StatusTable.BuildNotRun && (OptionalText(reason.Details["reason"]) ?? string.Empty).StartsWith(SelectionRun.LicensePhaseName, StringComparison.Ordinal)));
+    }
+
+    /// <summary>
+    /// contracts/selection-report.md, License ("A scan that cannot run is <c>BuildNotRun</c> naming the target, with the
+    /// reason <c>license scan: &lt;what happened&gt;</c>") and Fields (a <c>license</c> target is null beside that reason),
+    /// with FR-037's exit code ("The selection run exits 0 whenever every candidate has a status in every mode"): Given a
+    /// run of the build-outcome and license phases over the default candidates with a report path, whose
+    /// <c>--engines</c> <c>fixture/server/</c> holds a deps file that is not JSON, When the run ends, Then <c>fixture</c> and
+    /// <c>fixture-perturbed</c> (both scanned from it) are NotBuilt in every mode with exactly one reason,
+    /// <c>BuildNotRun</c> <c>{build: "server", reason}</c>, the reason starting <c>license scan: </c>; their report entries'
+    /// <c>license.server</c> is null and <c>license.browser</c> a Pass result; and the run ends as a run in which every
+    /// candidate has a status in every mode ends (<see cref="AssertRunEnded"/>): its written report's only problems are
+    /// <see cref="ProblemsUntilT119"/>, so the null target is valid beside its reason, and it exits 0 once T119 empties them.
+    /// </summary>
+    [Fact]
+    public void ALicenseScanThatCannotRunIsBuildNotRunWithANullTarget()
+    {
+        var fingerprint = FixtureFingerprint();
+        using var directory = TempDirectories.Create("selection-license-not-run");
+        var engines = directory.Combine("engines");
+        var publish = directory.Combine("publish");
+        WriteBuiltOutcomes(engines, publish, fingerprint);
+        var server = Path.Combine(engines, EngineCatalog.Fixture, "server");
+        Directory.CreateDirectory(server);
+        File.WriteAllText(Path.Combine(server, "simcore.deps.json"), "{ \"libraries\": ", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        var reportPath = directory.Combine("report.json");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var launcher = new Launcher(inner: null, _ => true);
+        var options = new SelectionRunOptions
+        {
+            RepositoryRoot = RepoPaths.Root,
+            WorkDirectory = directory.Combine("work"),
+            RunnerClass = RunnerClass,
+            Phases = SelectionPhases.BuildOutcomes | SelectionPhases.License,
+            EnginesDirectory = engines,
+            PublishDirectory = publish,
+            ReportPath = reportPath,
+            AgreementRunner = new InProcessAgreementRunner(),
+        };
+
+        var result = SelectionRun.Run(options, launcher, stdout, stderr);
+
+        var log = Log(stdout, stderr);
+        Assert.Empty(launcher.Requests);
+        var report = ParseReport(result);
+        foreach (var name in new[] { EngineCatalog.Fixture, SelectionRunOptions.FixturePerturbed })
+        {
+            var candidate = Assert.Single(result.Candidates, c => c.Candidate == name);
+            foreach (var mode in Modes)
+            {
+                var status = StatusTable.Decide(candidate, mode);
+                Assert.True(status.Status == CandidateStatus.NotBuilt, $"{name} is {status.Status} in {mode}, not NotBuilt: {Describe(status.Reasons)}{log}");
+                var reason = Assert.Single(status.Reasons);
+                Assert.Equal(StatusTable.BuildNotRun, reason.Code);
+                Assert.Equal(["build", "reason"], reason.Details.Select(member => member.Key).Order(StringComparer.Ordinal));
+                Assert.Equal("server", OptionalText(reason.Details["build"]));
+                Assert.StartsWith(SelectionRun.LicensePhaseName + ": ", OptionalText(reason.Details["reason"]), StringComparison.Ordinal);
+            }
+
+            var license = Entry(report, name)["license"]!.AsObject();
+            Assert.True(license.ContainsKey("server") && license["server"] is null, $"{name}: license.server is {license["server"]?.ToJsonString(Output) ?? "missing"}, not null");
+            Assert.Equal("Pass", Text(license["browser"]!["verdict"]));
+        }
+
+        AssertRunEnded(result.ExitCode, reportPath, stdout.ToString(), log);
     }
 
     /// <summary>
@@ -1337,8 +1529,108 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
         Assert.Equal(generated, streams["generated"]!.GetValue<int>());
     }
 
-    private static void AssertExitedZero(SelectionRunInputOutcome shared) =>
-        Assert.True(shared.Result.ExitCode == 0, $"the shared run exited {shared.Result.ExitCode}, not 0{shared.Log}");
+    /// <summary>
+    /// FR-037's exit code, on the production exit path (contracts/vehicles-cli.md#vehicles-select-run: the run writes its
+    /// report, validates it, prints its <c>path: problem</c> lines and exits 1 when it fails, else 0, "every candidate has a
+    /// status in every mode"): the shared run wrote its report; <c>SelectionReportValidator</c> and <c>simcore vehicles
+    /// select validate-report</c> find exactly <see cref="ProblemsUntilT119"/> in it, which the run printed; and the run
+    /// exited 0 when that list is empty, else 1. So every other rule of the report holds on the real run's report, one
+    /// status per candidate, fixture and status input in every mode and one result per required build of the mode among
+    /// them, and from tasks.md T119 on, which empties the list, the run exits 0.
+    /// </summary>
+    private static void AssertExitedZero(SelectionRunInputOutcome shared)
+    {
+        AssertRunEnded(shared.Result.ExitCode, shared.ReportPath, shared.Stdout, shared.Log);
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "select", "validate-report", shared.ReportPath);
+        Assert.True(exit == shared.Result.ExitCode, $"validate-report on the shared run's report exited {exit}, not {shared.Result.ExitCode}; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(ProblemsUntilT119, Lines(stdout));
+    }
+
+    /// <summary>
+    /// <see cref="AssertExitedZero"/> for a run of its own: its written report's problems are exactly
+    /// <see cref="ProblemsUntilT119"/>, which it printed, and it exited 0 when there are none, else 1.
+    /// </summary>
+    private static void AssertRunEnded(int exitCode, string reportPath, string stdout, string log)
+    {
+        Assert.True(File.Exists(reportPath), $"the run wrote no report at {reportPath}{log}");
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(reportPath));
+        Assert.True(
+            problems.SequenceEqual(ProblemsUntilT119, StringComparer.Ordinal),
+            $"the run's report has the problems{Environment.NewLine}  {string.Join(Environment.NewLine + "  ", problems)}{Environment.NewLine}not exactly{Environment.NewLine}  {string.Join(Environment.NewLine + "  ", ProblemsUntilT119)}{log}");
+        var printed = Lines(stdout);
+        Assert.All(problems, problem => Assert.True(Array.IndexOf(printed, problem) >= 0, $"the run did not print \"{problem}\"{log}"));
+        var expectedExit = ProblemsUntilT119.Length == 0 ? 0 : 1;
+        Assert.True(exitCode == expectedExit, $"the run exited {exitCode}, not {expectedExit}{log}");
+    }
+
+    /// <summary>
+    /// A framework-dependent server publish of a build that adds no package, as the fixture's is: <c>simcore.deps.json</c>
+    /// with its one project and <c>simcore.runtimeconfig.json</c> on <c>Microsoft.NETCore.App</c> 10.0.0.
+    /// </summary>
+    private static void WriteServerPublish(string folder)
+    {
+        WriteJson(Path.Combine(folder, "simcore.deps.json"), new JsonObject
+        {
+            ["runtimeTarget"] = new JsonObject { ["name"] = ".NETCoreApp,Version=v10.0", ["signature"] = string.Empty },
+            ["targets"] = new JsonObject { [".NETCoreApp,Version=v10.0"] = new JsonObject { ["simcore/1.0.0"] = new JsonObject() } },
+            ["libraries"] = new JsonObject { ["simcore/1.0.0"] = new JsonObject { ["type"] = "project", ["serviceable"] = false, ["sha512"] = string.Empty } },
+        });
+        WriteJson(Path.Combine(folder, "simcore.runtimeconfig.json"), new JsonObject
+        {
+            ["runtimeOptions"] = new JsonObject
+            {
+                ["tfm"] = "net10.0",
+                ["framework"] = new JsonObject { ["name"] = "Microsoft.NETCore.App", ["version"] = "10.0.0" },
+            },
+        });
+    }
+
+    /// <summary>
+    /// A browser host's publish of a build that adds no package: <c>project.assets.json</c> whose browser target holds only
+    /// its project and whose one download dependency is the WebAssembly runtime pack, and the boot manifest
+    /// <c>wwwroot/_framework/dotnet.js</c> (.NET 10's loader with the manifest between its markers) listing the core.
+    /// </summary>
+    private static void WriteBrowserPublish(string folder)
+    {
+        WriteJson(Path.Combine(folder, "project.assets.json"), new JsonObject
+        {
+            ["version"] = 3,
+            ["targets"] = new JsonObject
+            {
+                ["net10.0"] = new JsonObject { ["MmoEngine.SimCore/1.0.0"] = new JsonObject { ["type"] = "project" } },
+                ["net10.0/browser-wasm"] = new JsonObject { ["MmoEngine.SimCore/1.0.0"] = new JsonObject { ["type"] = "project" } },
+            },
+            ["libraries"] = new JsonObject { ["MmoEngine.SimCore/1.0.0"] = new JsonObject { ["type"] = "project" } },
+            ["project"] = new JsonObject
+            {
+                ["version"] = "1.0.0",
+                ["frameworks"] = new JsonObject
+                {
+                    ["net10.0"] = new JsonObject
+                    {
+                        ["targetAlias"] = "net10.0",
+                        ["downloadDependencies"] = new JsonArray(new JsonObject
+                        {
+                            ["name"] = "Microsoft.NETCore.App.Runtime.Mono.browser-wasm",
+                            ["version"] = "[10.0.0, 10.0.0]",
+                        }),
+                    },
+                },
+            },
+        });
+        var manifest = new JsonObject
+        {
+            ["mainAssemblyName"] = "MmoEngine.SimCore.Vehicles.Fixture.Host",
+            ["resources"] = new JsonObject
+            {
+                ["coreAssembly"] = new JsonArray(new JsonObject { ["virtualPath"] = "System.Private.CoreLib.wasm", ["name"] = "System.Private.CoreLib.wasm" }),
+                ["assembly"] = new JsonArray(new JsonObject { ["virtualPath"] = "MmoEngine.SimCore.wasm", ["name"] = "MmoEngine.SimCore.wasm" }),
+            },
+        };
+        var loader = Path.Combine(folder, "wwwroot", "_framework", "dotnet.js");
+        Directory.CreateDirectory(Path.GetDirectoryName(loader)!);
+        File.WriteAllText(loader, $"//! Licensed to the .NET Foundation under one or more agreements.\nvar e=/*json-start*/{manifest.ToJsonString()}/*json-end*/;\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+    }
 
     /// <summary>A string member's value; <c>(null)</c> for JSON null or a missing member.</summary>
     private static string Text(JsonNode? node) => node is null ? "(null)" : node.GetValue<string>();
@@ -1406,6 +1698,7 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
 public sealed record SelectionRunInputOutcome(
     SelectionRunResult Result,
     JsonObject Report,
+    string ReportPath,
     string Stdout,
     string Stderr,
     IReadOnlyList<ChildProcessRequest> Requests,
@@ -1423,10 +1716,10 @@ public sealed record SelectionRunInputOutcome(
 /// (<c>bepu</c>, <c>jolt</c>, <c>rapier</c>, <c>fixture</c>, <c>fixture-perturbed</c>) with every phase,
 /// <c>--status-inputs</c> the committed <c>simcore/vehicles/fixtures/statuses/</c>, the in-process agreement runner, the
 /// production child-process launcher behind a recorder that starts no server-checks or lock-test child for <c>bepu</c>,
-/// <c>jolt</c> or <c>rapier</c>, and outcome files <c>Built</c> with the fixture's fingerprint computed at test time. No
-/// report path is given, so the run validates nothing and exits 0 whenever every candidate has a status in every mode;
-/// the tests read the report it made (<c>SelectionRunResult.Report</c>). Its work directory is a
-/// <see cref="TempDirectories"/> directory, deleted with the fixture.
+/// <c>jolt</c> or <c>rapier</c>, and outcome files <c>Built</c> with the fixture's fingerprint computed at test time. Its
+/// report path (<c>--out</c>) is a file of its directory, so the run writes and validates its report and exits as
+/// <c>vehicles select run</c> does; the tests read the report it made (<c>SelectionRunResult.Report</c>) and check the
+/// written one. Its work directory is a <see cref="TempDirectories"/> directory, deleted with the fixture.
 /// </summary>
 public sealed class SelectionRunInputRun : IDisposable
 {
@@ -1455,6 +1748,7 @@ public sealed class SelectionRunInputRun : IDisposable
             request => Array.IndexOf(realCandidates, request.Candidate) >= 0 && Array.IndexOf(serverSidePhases, request.Phase) >= 0);
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
+        var reportPath = _directory.Combine("report.json");
         var options = new SelectionRunOptions
         {
             RepositoryRoot = RepoPaths.Root,
@@ -1463,12 +1757,13 @@ public sealed class SelectionRunInputRun : IDisposable
             EnginesDirectory = engines,
             PublishDirectory = publish,
             StatusInputs = SelectionRunInputTests.StatusInputsFolder,
+            ReportPath = reportPath,
             AgreementRunner = new InProcessAgreementRunner(),
         };
 
         var result = SelectionRun.Run(options, launcher, stdout, stderr);
 
         var report = JsonNode.Parse(result.Report!.ToJson())!.AsObject();
-        return new SelectionRunInputOutcome(result, report, stdout.ToString(), stderr.ToString(), [.. launcher.Requests], fingerprint);
+        return new SelectionRunInputOutcome(result, report, reportPath, stdout.ToString(), stderr.ToString(), [.. launcher.Requests], fingerprint);
     }
 }

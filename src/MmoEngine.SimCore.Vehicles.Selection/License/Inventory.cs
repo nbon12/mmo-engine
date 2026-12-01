@@ -8,7 +8,7 @@ namespace MmoEngine.SimCore.Vehicles.Selection.License;
 /// <summary>
 /// One component a collector found (specs/016-vehicle-physics-selection/contracts/license-scan.md#inventory): its
 /// ecosystem, name, version, declared SPDX expression (null when none is declared), the basis the expression was read
-/// from, and its origin, a path relative to a named root (<c>&lt;repo&gt;</c>, <c>&lt;nuget&gt;</c>, …).
+/// from, and its origin, a path relative to a named root (<c>&lt;repo&gt;</c>, <c>&lt;nuget&gt;</c>, <c>&lt;inputs&gt;</c>, …).
 /// </summary>
 public sealed record InventoryComponent(string Ecosystem, string Name, string Version, string? Expression, string Basis, string Origin);
 
@@ -32,8 +32,11 @@ public sealed class Inventory
     /// <summary>The bases an expression may be read from.</summary>
     public static ImmutableArray<string> Bases { get; } = ["nuspec-expression", "nuspec-override", "cargo-license", "spdx-header", "notice", "owner-default", "package-copyright"];
 
-    /// <summary>The named roots an origin is relative to.</summary>
-    public static ImmutableArray<string> Roots { get; } = ["<repo>", "<nuget>", "<cargo>", "<sysroot>", "<jolt>", "<emsdk>", "<os>"];
+    /// <summary>
+    /// The named roots an origin is relative to: <c>&lt;inputs&gt;</c> is the scanned build's outputs folder (the scan's
+    /// <c>--inputs</c>), wherever it lies, so a build written outside the repository has an inventory too.
+    /// </summary>
+    public static ImmutableArray<string> Roots { get; } = ["<repo>", "<nuget>", "<inputs>", "<cargo>", "<sysroot>", "<jolt>", "<emsdk>", "<os>"];
 
     /// <summary>The canonical writer's options: indented by two spaces, LF, and no escaping of <c>&lt;</c>, <c>&gt;</c> or <c>+</c>.</summary>
     internal static readonly JsonWriterOptions WriterOptions = new()

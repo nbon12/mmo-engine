@@ -173,7 +173,86 @@ internal static class AgreementCommand
             stdout,
             logger));
 
-        return new Command("agreement", "The agreement suite's work directory and comparison.") { prepare, compare };
+        var runWork = PathOptions.RequireNonEmpty(new Option<string>("--work") { Description = "The prepared vehicle work directory (manifest version 2).", Required = true });
+        var build = new Option<string>("--build") { Description = "The required build to run: one of the build modes' required builds.", Required = true };
+        var runBuild = new Command("run-build", "Runs one required build of a prepared vehicle work directory in this process (the selection run's runner until the browser runners).")
+        {
+            runWork,
+            build,
+        };
+        runBuild.SetAction(parse => RunBuild(parse.GetValue(runWork)!, parse.GetValue(build)!, stdout, stderr, logger));
+
+        return new Command("agreement", "The agreement suite's work directory and comparison.") { prepare, compare, runBuild };
+    }
+
+    private const string RunBuildName = "agreement run-build";
+
+    /// <summary>
+    /// <c>agreement run-build --work &lt;dir&gt; --build &lt;build&gt;</c> (016, contracts/vehicles-cli.md#vehicles-select-run):
+    /// runs one required build of a prepared vehicle work directory in this process
+    /// (<see cref="Vehicles.Selection.Orchestration.InProcessAgreementRunner.RunBuild"/>), writing
+    /// <c>&lt;work&gt;/&lt;build&gt;/</c>, and prints <c>&lt;build&gt;: &lt;n&gt; streams run</c>. A Bepu work directory checks
+    /// the vector pin first (research R8), printing the guard's message. Exit 0 when the build ran; 2 with an
+    /// <c>agreement run-build: </c> line (or the guard's) when it cannot: a <c>--build</c> that is no mode's required build, a
+    /// work directory with no readable version 2 manifest, an engine this process cannot build, or a file it cannot read
+    /// or write.
+    /// </summary>
+    internal static int RunBuild(string work, string build, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        var builds = BuildNames.VehicleRequired.Values.SelectMany(required => required).ToArray();
+        if (!builds.Contains(build, StringComparer.Ordinal))
+        {
+            stderr.Write($"{RunBuildName}: --build {build}: give one of {string.Join(", ", builds)}\n");
+            return CliExitCodes.Usage;
+        }
+
+        string engine;
+        int streamCount;
+        try
+        {
+            using var manifest = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, "manifest.json")));
+            var root = manifest.RootElement;
+            if (!root.TryGetProperty("formatVersion", out var version) || version.ValueKind != JsonValueKind.Number || version.GetInt32() != 2)
+            {
+                stderr.Write($"{RunBuildName}: --work {work}: manifest.json is not a vehicle work directory's (manifest format version 2)\n");
+                return CliExitCodes.Usage;
+            }
+
+            engine = Vehicles.Selection.Orchestration.InProcessAgreementRunner.ManifestEngine(work);
+            streamCount = root.GetProperty("streams").GetArrayLength();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            stderr.Write($"{RunBuildName}: --work {work}: manifest.json cannot be read ({ex.Message})\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (string.Equals(engine, EngineCatalog.Bepu, StringComparison.Ordinal))
+        {
+            try
+            {
+                VectorWidthGuard.Require128();
+            }
+            catch (InvalidOperationException ex)
+            {
+                stderr.Write($"{ex.Message}\n");
+                return CliExitCodes.Usage;
+            }
+        }
+
+        try
+        {
+            Vehicles.Selection.Orchestration.InProcessAgreementRunner.RunBuild(work, build, Directory.GetCurrentDirectory());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
+        {
+            stderr.Write($"{RunBuildName}: {build}: {ex.Message}\n");
+            return CliExitCodes.Usage;
+        }
+
+        stdout.Write(string.Create(CultureInfo.InvariantCulture, $"{build}: {streamCount} streams run\n"));
+        logger.Information("Ran {Build} of the {Engine} work directory {Work}: {Streams} streams", build, engine, work, streamCount);
+        return CliExitCodes.Success;
     }
 
     /// <summary>

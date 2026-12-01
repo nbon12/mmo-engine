@@ -223,6 +223,25 @@ public sealed partial class SelectionReportValidatorTests
         ["license-without-a-component-count"] = new(r => Remove(r, "fixtures[0].license.server.componentCount"), "fixtures[0].license.server: missing componentCount"),
         ["license-without-a-target"] = new(r => Remove(r, "candidates[0].license.browser"), "candidates[0].license: missing browser"),
 
+        // A null license target only beside its license scan's BuildNotRun reason in every mode.
+        ["license-target-null-without-its-reason"] = new(
+            r => Set(r, "candidates[1].license.server", null),
+            NullTargetProblem("candidates[1].license.server", "server")),
+        ["license-target-null-with-its-reason-in-two-modes"] = new(
+            r =>
+            {
+                Set(r, "fixtures[0]", FixtureWithAServerScanThatCouldNotRun());
+                Set(r, "fixtures[0].statuses[2].reasons[0].details.build", "browser");
+            },
+            NullTargetProblem("fixtures[0].license.server", "server")),
+        ["license-target-null-with-another-reason"] = new(
+            r =>
+            {
+                Set(r, "fixtures[0]", FixtureWithAServerScanThatCouldNotRun());
+                Set(r, "fixtures[0].statuses[1].reasons[0].details.reason", "server checks: simcore vehicles checks exited 134: Aborted");
+            },
+            NullTargetProblem("fixtures[0].license.server", "server")),
+
         // A non-negative seconds on every builds[] entry that ran, and null on one that did not.
         ["ran-with-negative-seconds"] = new(r => Set(r, "candidates[1].builds[0].seconds", -1), "candidates[1].builds[0].seconds: is -1; must be at least 0"),
         ["ran-without-seconds"] = new(r => Remove(r, "candidates[1].builds[0].seconds"), "candidates[1].builds[0].seconds: is required for a build that ran"),
@@ -317,6 +336,32 @@ public sealed partial class SelectionReportValidatorTests
     }
 
     /// <summary>
+    /// contracts/selection-report.md, Fields (<c>license</c>) and License: "A scan that cannot run is <c>BuildNotRun</c>
+    /// naming the target, with the reason <c>license scan: &lt;what happened&gt;</c>", its target written null. Given the
+    /// valid report with <c>fixture</c> replaced by a fixture whose server scan could not run (its <c>license.server</c>
+    /// null, <c>license.browser</c> a Pass result, NotBuilt in every mode with the one reason <c>BuildNotRun</c>
+    /// <c>{build: "server", reason: "license scan: simcore.deps.json: not JSON (…)"}</c>, its later phases skipped), When it
+    /// is validated, Then <c>SelectionReportValidator.ValidateUtf8</c> gives no problem and <c>simcore vehicles select
+    /// validate-report</c> exits 0 with nothing on stdout. The defect rows <c>license-target-null-…</c> hold the other side:
+    /// a null target without that reason in every mode is a problem.
+    /// </summary>
+    [Fact]
+    public void ALicenseTargetWhoseScanCouldNotRunIsNullBesideItsBuildNotRunReason()
+    {
+        var report = ValidReport();
+        Set(report, "fixtures[0]", FixtureWithAServerScanThatCouldNotRun());
+        using var directory = TempDirectories.Create("selection-report-null-license");
+        var path = Write(directory, report);
+
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(path));
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "select", "validate-report", path);
+
+        Assert.True(problems.Count == 0, $"the report has problems:{Environment.NewLine}{string.Join(Environment.NewLine, problems)}");
+        Assert.True(exit == 0, $"validate-report exited {exit}, not 0; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(string.Empty, stdout);
+    }
+
+    /// <summary>
     /// Every rule of contracts/selection-report.md's "What <c>validate-report</c> checks" that tasks.md T089 lists, one row
     /// per defect: Given the valid report with the row's one defect (a mode missing for a candidate; a candidate or
     /// fixture missing or out of order; a status with a required build missing or extra; a Qualified status with a
@@ -329,7 +374,8 @@ public sealed partial class SelectionReportValidatorTests
     /// or <c>componentCount</c>; a <c>builds[]</c> entry that ran without a non-negative <c>seconds</c>, or one that did not
     /// run with one; no <c>fingerprint</c>, or one whose revision, configuration fingerprints or engine disagree with the
     /// report, or whose streams are out of path order; <c>fixtureInputs</c> out of name order or without one status per
-    /// mode; an absolute path or a clock time in a string; an unknown enumerated value), When it is validated, Then
+    /// mode; an absolute path or a clock time in a string; an unknown enumerated value; a null <c>license</c> target without
+    /// its license scan's <c>BuildNotRun</c> reason in every mode), When it is validated, Then
     /// <c>simcore vehicles select validate-report</c> exits 1, every line it prints is a <c>path: problem</c> line, the
     /// row's line is among them, and <c>SelectionReportValidator.ValidateUtf8</c> gives exactly the lines the command
     /// printed.
@@ -599,6 +645,42 @@ public sealed partial class SelectionReportValidatorTests
         statuses: [Qualified("interp-prebuilt", 14, 50), Qualified("interp-relinked", 14, 50), Qualified("aot", 14, 50)],
         parallelEvidence: NotMade("the fixture engine steps single-threaded and has no parallel phase"),
         vectorPin: null);
+
+    /// <summary>
+    /// The fixture whose server license scan could not run (contracts/selection-report.md, License): its
+    /// <c>license.server</c> null, NotBuilt in every mode with the one reason <c>BuildNotRun</c> <c>{build: "server",
+    /// reason: "license scan: …"}</c>, so its server-side and agreement phases were skipped.
+    /// </summary>
+    private static JsonObject FixtureWithAServerScanThatCouldNotRun()
+    {
+        const string ScanReason = "license scan: simcore.deps.json: not JSON ('}' is an invalid start of a value. LineNumber: 0 | BytePositionInLine: 0.)";
+        const string Skipped = "skipped: NotBuilt decides every mode";
+        var entry = Entry(
+            "fixture",
+            "fixture-1",
+            FixtureFingerprint,
+            fitCheck: null,
+            builds: [HostBuild("interp-prebuilt", "Built", 52.5), HostBuild("interp-relinked", "Built", 55.0), HostBuild("aot", "Built", 80.75)],
+            license: License(Target("Pass", [], [], 0), Target("Pass", [], [], 0)),
+            checks: NotRunChecks(Skipped),
+            lockEvidence: null,
+            allocation: null,
+            coverage: null,
+            statuses: [.. Modes.Select(mode => (JsonNode)Status(
+                mode,
+                "NotBuilt",
+                [Reason("BuildNotRun", new JsonObject { ["build"] = "server", ["reason"] = ScanReason })],
+                NotRunResults(mode, Skipped),
+                NotRunResets(mode, Skipped)))],
+            parallelEvidence: NotMade("the fixture engine steps single-threaded and has no parallel phase"),
+            vectorPin: null);
+        entry["license"]!.AsObject()["server"] = null;
+        return entry;
+    }
+
+    /// <summary>The problem a null <c>license</c> target gives without its license scan's <c>BuildNotRun</c> reason in every mode.</summary>
+    private static string NullTargetProblem(string path, string target) =>
+        $"{path}: is null, but not every mode has a BuildNotRun reason with build \"{target}\" and a reason starting \"license scan: \"";
 
     /// <summary>
     /// The fixture with <c>browser-perturb-step-15</c>: Diverged in every mode, <c>RecordDiverged</c> at step 15 of

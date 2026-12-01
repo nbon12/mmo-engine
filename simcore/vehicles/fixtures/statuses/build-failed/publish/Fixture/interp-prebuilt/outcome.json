@@ -50,9 +50,9 @@
     "dotnet publish interp-prebuilt output line 115 of 120",
     "dotnet publish interp-prebuilt output line 116 of 120",
     "dotnet publish interp-prebuilt output line 117 of 120",
-    "dotnet publish interp-prebuilt output line 118 of 120",
-    "dotnet publish interp-prebuilt output line 119 of 120",
-    "error MSB4018: the WasmAppBuilder task failed unexpectedly while publishing the Fixture host in interp-prebuilt"
+    "/build/agent-7/src/MmoEngine.SimCore.Vehicles.Fixture.Host/Program.cs(3,1): error CS1002: ; expected",
+    "error MSB4018: the WasmAppBuilder task failed unexpectedly while publishing the Fixture host in interp-prebuilt",
+    "Time Elapsed 00:00:41.23"
   ],
   "seconds": 15.5,
   "fingerprint": null

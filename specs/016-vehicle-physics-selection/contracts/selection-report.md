@@ -102,17 +102,25 @@ fixture's `flat-accel-30hz` and `--seeds none`, and its folder under `--work` is
   name capitalised (`Fixture`, `Bepu`, `Jolt`). A native engine (Jolt, Rapier) with no `<engine>/outcomes.json`
   under `--engines` has its `server` build `BuildNotRun`.
 - **License.** The server target's outputs are `<engines>/<engine>/server/` when it holds a deps file, and the
-  browser target's `<publish>/<Host>/interp-prebuilt/` when it holds the assets file and the boot manifest. A target
-  with no outputs adds no component, so its result is Pass with 0 components. A scan that cannot run is
-  `BuildNotRun` naming the target, with the reason `license scan: <what happened>`.
+  browser target's `<publish>/<Host>/interp-prebuilt/` when it holds the assets file and the boot manifest, wherever
+  `--engines` and `--publish` lie: the scan writes its runtime-pack origins from `<inputs>`
+  ([license-scan.md](license-scan.md#inventory)). A target with no outputs adds no component, so its result is Pass
+  with 0 components. A scan that cannot run is `BuildNotRun` naming the target, with the reason `license scan: <what
+  happened>`, in every mode, and that target's `license` member is null, so the decision never reads a result that was
+  not made.
 - **Skipping.** The license scan always runs, since each target's result is a member the report needs. The
   server-side phases, as one group, are skipped when the build outcomes and the license already decide every mode,
   and the agreement phase when the phases before it do. A skipped check is `NotRun` with the reason `skipped:
   <status> decides every mode` (with modes of several statuses, `skipped: NotBuilt and Failed decide every mode`).
 - **Agreement.** `agreement prepare --engine <engine>` writes `<work>/<candidate>/agreement`, with the candidate's
-  browser fault as `--fault`. Then each required build runs through the `IAgreementRunner`, the in-process runner
-  until slice 2's Node and Playwright runner, except the builds of a mode whose host publish did not build: each of
-  those is `NotRun`, naming why, which is `BuildNotRun`. Then `agreement compare --require <the builds that ran>`
+  browser fault as `--fault`. Then each required build runs through the `IAgreementRunner`, given the candidate's
+  environment as every child of the candidate is, except the builds of a mode whose host publish did not build: each
+  of those is `NotRun`, naming why, which is `BuildNotRun`. Until slice 2's Node and Playwright runner, `vehicles
+  select run`'s runner is the child-process one: `simcore agreement run-build --work <dir> --build <build>` (the
+  in-process runner in a child, [vehicles-cli.md](vehicles-cli.md#vehicles-select-run)) with the candidate's
+  environment, so Bepu's builds step under its vector pin whatever environment the run itself has, once per work
+  directory, its files copied to each later build. A child that fails makes the builds of its work directory `NotRun`
+  with its last message. Then `agreement compare --require <the builds that ran>`
   runs, read back from `report/agreement.json`. A build whose records diverged is `Diverged`, with its first
   divergence and the fields its divergence report lists. One whose windows diverged after a restart has a `Diverged`
   reset result. One whose comparison names no stream, because its cross-build tables differed, is `Diverged` on the
@@ -138,6 +146,15 @@ passes the third field of `simcore vehicles identity --engine <engine>`. `Core`,
 { "build": "server", "outcome": "Built", "step": null, "lastLines": [], "seconds": 41.2,
   "fingerprint": "c0ffee0123456789", "compiler": "Ubuntu clang version 18.1.3 (1ubuntu1)" }
 ```
+
+The run copies an entry's `step` and `lastLines` into its reasons as the report may hold them (What `validate-report`
+checks: no absolute path and no clock time in any string): `--work`, `--engines`, `--publish`, `--status-inputs`, NuGet's
+packages folder and the repository are written as `<work>`, `<engines>`, `<publish>`, `<status-inputs>`, `<nuget>` and
+`<repository>`; any other absolute path, as far as the next space, quote, bracket, colon, comma or semicolon, as
+`<path>`; and any clock time as `<time>` (`/build/agent-7/src/Host/Program.cs(3,1): error CS1002: ; expected` as
+`<path>(3,1): error CS1002: ; expected`, `Time Elapsed 00:00:41.23` as `Time Elapsed <time>`). The lines keep their
+number (at most 50) and order, and the outcome files keep the raw lines. Every reason the run builds from a child's
+output or an exception's message is written the same way (`ReportText.Scrub`).
 
 `seconds` is the build's wall time, from its first step to its last. `compiler` is the first line of
 `clang --version`, on the native `server` and `evidence-threaded` builds only. `build.sh` fails such a
@@ -257,7 +274,7 @@ The numbers above are placeholders that show the shape, not results.
 | `identity` | from the candidate's pin file (`release` and `fingerprint` null when it is not committed); every `Built` artifact's recorded fingerprint must equal its engine's, else the build is `BuildFailed` at step `fingerprint` ([Build outcome files](#build-outcome-files)) |
 | `fitCheck` | null except for Rapier: `{ order: ["c","b","d","f","a","e"], criteria: { "a": {verdict, notEvaluated, evidence}, … } }` |
 | `builds[]` | one per target (`server`, `browser-module` for native engines, `browser-host` per mode), with `outcome` and `seconds` from its outcome file (`BuildFailed` for a fingerprint mismatch); a build that did not run is `BuildNotRun` with its reason and `seconds` null |
-| `license` | per target (`server`, `browser`), the shape of [license-scan.md](license-scan.md#output): `verdict`, `blocked[]` items `{component, version, expression, reason}`, `boundary[]` items `{component, expression, evidence}` (every boundary component the target's builds use, listed, never only counted; research R18) and `componentCount`; for Rapier, criterion (c)'s scan of both targets, written by the fit check |
+| `license` | per target (`server`, `browser`), the shape of [license-scan.md](license-scan.md#output): `verdict`, `blocked[]` items `{component, version, expression, reason}`, `boundary[]` items `{component, expression, evidence}` (every boundary component the target's builds use, listed, never only counted; research R18) and `componentCount`; or null for a target whose scan could not run, only beside a `BuildNotRun` reason `{build: <target>, reason: "license scan: …"}` in every mode; for Rapier, criterion (c)'s scan of both targets, written by the fit check |
 | `checks[]` | exactly one per US1 scenario 1 to 12, in scenario order (`US1.1` to `US1.12`). A check that ran has `verdict` `Pass` or `Fail`, the stream, the measured values and the bounds ([Check values](#check-values)); a check that did not run has `verdict` `NotRun` and its `reason`, for example a candidate NotTested or NotBuilt in every mode |
 | `coverage` | the generated streams' coverage check (FR-010; `CoverageCheck`, named `coverage` among the server checks' results, after US1 scenarios 1 to 11): `verdict` and `misses[]`, each `{seed, condition}`, in seed order, a seed's `every vehicle travels at least 50 m` before its `at least one vehicle contact event`, and last, when no seed of the run has a vehicle with all four wheels out of contact, `at least one seed has a vehicle with all four wheels out of contact` naming the last seed evaluated; a `Fail` with a miss is `CoverageNotMet` with the first miss's seed and condition (tasks.md T083), and a step that faults while a seed's stream is generated is `StepFaulted` `{stream, step, fault}` naming that `vseed-<nnn>` (the first faulting seed in order), with no miss; null for a candidate whose checks did not run |
 | `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`, a `NotRun` with its `reason`) with the streams compared on that build (`streams: {named, generated}`, both 0 for `NotRun`; SC-001), and the browser reset result per required build |
@@ -367,7 +384,9 @@ report with every divergence result is larger than a measurement report. It chec
   measurement has a reason (US4 scenario 5);
 - every reason's details present for its code;
 - every `license` target with `verdict`, `blocked[]`, `boundary[]` and `componentCount`
-  (`candidates[i].license.server: missing boundary`);
+  (`candidates[i].license.server: missing boundary`), or null when every mode's status has a `BuildNotRun` reason
+  whose `build` is that target and whose `reason` starts `license scan: ` (`candidates[i].license.server: is null,
+  but not every mode has a BuildNotRun reason with build "server" and a reason starting "license scan: "`);
 - the fit check present for Rapier with six criteria;
 - exactly one `checks[]` entry per US1 scenario 1 to 12 for every candidate and fixture, each with a
   verdict, and a `reason` when it is `NotRun` (`candidates[i].checks: missing US1.n`);

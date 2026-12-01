@@ -23,7 +23,8 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// required builds exactly the mode's, each with one result and its <c>streams</c>; each status consistent with its
 /// reasons under FR-037's order; every reason's details for its code; Rapier's fit check with six criteria and every
 /// other entry's null; one <c>checks[]</c> entry per US1 scenario 1 to 12 in order, a <c>NotRun</c> one with its reason;
-/// each <c>license</c> target's four members; each <c>builds[]</c> entry's <c>seconds</c>; <c>parallelEvidence</c> and
+/// each <c>license</c> target's four members, or a null target beside the <c>BuildNotRun</c> reason of its license scan in
+/// every mode; each <c>builds[]</c> entry's <c>seconds</c>; <c>parallelEvidence</c> and
 /// <c>vectorPin</c>; the <c>fingerprint</c> against the top-level fingerprints and each candidate's identity, its streams
 /// in path order; <c>fixtureInputs[]</c> in name order; and every enumerated value. No number is judged against a
 /// threshold (Principle VI). The members tasks.md T106 and T113 add (<c>server</c>, <c>browser</c>, <c>divergence</c>)
@@ -58,6 +59,9 @@ public static partial class SelectionReportValidator
     private static readonly string[] LicenseTargets = ["server", "browser"];
 
     private static readonly string[] LicenseMembers = ["verdict", "blocked", "boundary", "componentCount"];
+
+    /// <summary>The start of the <c>BuildNotRun</c> reason a license scan that could not run gives (<c>license scan: …</c>).</summary>
+    private const string LicenseScanReason = SelectionRun.LicensePhaseName + ": ";
 
     private static readonly string[] FitCheckOrder = ["c", "b", "d", "f", "a", "e"];
 
@@ -141,14 +145,6 @@ public static partial class SelectionReportValidator
 
     /// <summary>A value as the problem shows it: its compact JSON text.</summary>
     private static string Shown(JsonElement value) => JsonSerializer.Serialize(value, CompactOptions);
-
-    /// <summary>A Unix path from the root, or a drive-letter path, inside a string.</summary>
-    [GeneratedRegex(@"(?:^|[\s""'(\[=,;])/[^\s/]|(?<![A-Za-z0-9])[A-Za-z]:\\", RegexOptions.CultureInvariant)]
-    private static partial Regex AbsolutePath();
-
-    /// <summary>An ISO 8601 date and time, or a time of day with seconds, inside a string.</summary>
-    [GeneratedRegex(@"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}|(?<![0-9])[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?![0-9])", RegexOptions.CultureInvariant)]
-    private static partial Regex ClockTime();
 
     [GeneratedRegex("^[0-9a-f]{16}\\z", RegexOptions.CultureInvariant)]
     private static partial Regex Hex16();
@@ -408,6 +404,16 @@ public static partial class SelectionReportValidator
                 }
 
                 var t = $"{at}.{target}";
+                if (result.ValueKind == JsonValueKind.Null)
+                {
+                    if (!LicenseScanNotRunInEveryMode(entry, target))
+                    {
+                        Problems.Add($"{t}: is null, but not every mode has a BuildNotRun reason with build \"{target}\" and a reason starting \"{LicenseScanReason}\"");
+                    }
+
+                    continue;
+                }
+
                 if (result.ValueKind != JsonValueKind.Object)
                 {
                     Problems.Add($"{t}: must be an object");
@@ -440,6 +446,31 @@ public static partial class SelectionReportValidator
                     Problems.Add($"{t}.componentCount: is {Shown(count)}; must be a whole number of at least 0");
                 }
             }
+        }
+
+        /// <summary>
+        /// Whether every status of <paramref name="entry"/> (one per mode, and at least one) has a <c>BuildNotRun</c> reason
+        /// whose <c>build</c> is <paramref name="target"/> and whose <c>reason</c> starts <see cref="LicenseScanReason"/>:
+        /// the reason a license scan that could not run gives in every mode, beside its null target.
+        /// </summary>
+        private static bool LicenseScanNotRunInEveryMode(JsonElement entry, string target)
+        {
+            if (!entry.TryGetProperty("statuses", out var statuses) || statuses.ValueKind != JsonValueKind.Array || statuses.GetArrayLength() == 0)
+            {
+                return false;
+            }
+
+            return statuses.EnumerateArray().All(status =>
+                status.ValueKind == JsonValueKind.Object
+                && status.TryGetProperty("reasons", out var reasons)
+                && reasons.ValueKind == JsonValueKind.Array
+                && reasons.EnumerateArray().Any(reason =>
+                    reason.ValueKind == JsonValueKind.Object
+                    && reason.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == StatusTable.BuildNotRun
+                    && reason.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Object
+                    && details.TryGetProperty("build", out var build) && build.ValueKind == JsonValueKind.String && build.GetString() == target
+                    && details.TryGetProperty("reason", out var text) && text.ValueKind == JsonValueKind.String
+                    && text.GetString()!.StartsWith(LicenseScanReason, StringComparison.Ordinal)));
         }
 
         /// <summary>An array of objects each with <paramref name="members"/>.</summary>
@@ -986,12 +1017,12 @@ public static partial class SelectionReportValidator
                     break;
                 case JsonValueKind.String:
                     var text = element.GetString()!;
-                    if (AbsolutePath().IsMatch(text))
+                    if (ReportText.AbsolutePath().IsMatch(text))
                     {
                         Problems.Add($"{path}: holds an absolute path");
                     }
 
-                    if (ClockTime().IsMatch(text))
+                    if (ReportText.ClockTime().IsMatch(text))
                     {
                         Problems.Add($"{path}: holds a clock time");
                     }
