@@ -20,15 +20,16 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Fixture;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The committed table, <c>simcore/vehicles/fixtures/fault-table.json</c>, is settled here (tasks.md T073 commits
-/// it): an object with exactly <c>formatVersion</c> (1) and <c>faults</c>, an array with one object per fault in
+/// The committed table, <c>simcore/vehicles/fixtures/fault-table.json</c>, has the shape data-model.md defines under
+/// the table (tasks.md T073 commits it): an object with exactly <c>formatVersion</c> (1) and <c>faults</c>, an array with one object per fault in
 /// data-model.md's order, each with exactly the members <c>code</c>, <c>kind</c> (<c>model</c> for a fault of the
 /// fixture's model, the two browser faults included, or <c>input</c> for a committed input or a declared stream
 /// mutation), <c>identityPreserving</c>, <c>targets</c> (the check of US1 scenarios 1 to 11 it targets,
 /// <c>US1.1</c> to <c>US1.11</c>, or else the reason code of the FR-037 status row it exists for, such as
 /// <c>StepFaulted</c>), <c>status</c>, <c>reason</c> (the FR-037 reason code) and <c>detail</c> (data-model.md's
-/// expected detail, as text). <see cref="TheTableHasOneFaultPerCheckAndStatusRow"/> holds the file to exactly
-/// data-model.md's rows (<see cref="ExpectedTable"/>).
+/// expected detail, as text). The table's US2.4, US2.9, US2.10 and US6.2 trace entries name the scenarios that use a
+/// row and are not stored. <see cref="TheTableHasOneFaultPerCheckAndStatusRow"/> holds the file to data-model.md's
+/// rows in that shape (<see cref="ExpectedTable"/>).
 /// </para>
 /// <para>
 /// The checks are <c>VehicleChecks.Run</c>'s (<c>MmoEngine.SimCore.Vehicles.Server.Checks</c>, with the signature
@@ -73,7 +74,9 @@ public sealed class FaultTableTests
     private static readonly string[] RowMembers = ["code", "kind", "identityPreserving", "targets", "status", "reason", "detail"];
 
     /// <summary>
-    /// The fault table of data-model.md, Fixture engine and fault table, row for row: one fault per check of US1
+    /// The fault table of data-model.md, Fixture engine and fault table, row for row in the committed file's shape
+    /// that section defines (<c>targets</c> the US1 check or else the FR-037 reason code, the grouped <c>build-*</c> and
+    /// <c>fit-*</c> rows one row per code): one fault per check of US1
     /// scenarios 1 to 11 and one per FR-037 status row a vehicle model can cause (<c>StepFaulted</c>'s non-finite and
     /// out-of-bounds halves, <c>CoverageNotMet</c>, <c>RecordDiverged</c>, <c>ResetDiverged</c>), then the input rows
     /// for the status rows no deterministic model under the analyzer can cause, <c>fit-*</c> as one row per criterion a
@@ -205,7 +208,7 @@ public sealed class FaultTableTests
 
     /// <summary>
     /// FR-035's table, exactly: Given the committed <c>simcore/vehicles/fixtures/fault-table.json</c>, Then its rows
-    /// are exactly data-model.md's (<see cref="ExpectedTable"/>), in order: one row per check of US1 scenarios 1 to
+    /// are data-model.md's in the shape data-model.md defines for the file (<see cref="ExpectedTable"/>), in order: one row per check of US1 scenarios 1 to
     /// 11, and one per FR-037 status row a vehicle model can cause, <c>StepFaulted</c>'s non-finite and
     /// out-of-bounds halves by <c>non-finite-velocity</c> and <c>drives-out-of-bounds</c>, <c>CoverageNotMet</c> by
     /// <c>coverage-parked</c>, <c>RecordDiverged</c> by <c>browser-perturb-step-15</c> and <c>ResetDiverged</c> by

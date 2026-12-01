@@ -43,8 +43,9 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// &lt;code&gt;]</c> runs <see cref="VehicleChecks.Run"/> with the repository in the working directory and prints one
 /// <c>&lt;scenario&gt; &lt;stream&gt;: pass|fail &lt;measured&gt; (bound &lt;bound&gt;)</c> line per check, in scenario
 /// order, the values as <c>&lt;name&gt;=&lt;value&gt;</c> pairs joined by <c>", "</c> in invariant round-trip form; a
-/// <c>fail</c> line's measured part adds <c>step=&lt;n&gt;</c> when its failure names a step, and a check that measured
-/// nothing (its stream not comparable) prints its reason code in place of the values. Then the total
+/// check that measured nothing (its step faulted or its stream is not comparable) prints its reason code in place of
+/// the values, and a <c>fail</c> line's measured part then adds <c>step=&lt;n&gt;</c> when its failure names a step
+/// (<see cref="CheckLine"/>). Then the total
 /// <c>vehicles checks: &lt;n&gt; checks, &lt;p&gt; pass, &lt;f&gt; fail</c>; <c>--out</c> receives the same text, written
 /// atomically, and <c>--json</c> the results as <see cref="CheckResultJson"/> writes them, each failure with its details,
 /// also atomically (the selection run's server-checks phase reads it, tasks.md T078). It exits 0 when every check
@@ -437,22 +438,23 @@ internal static class VehiclesCommand
     }
 
     /// <summary>
-    /// One check's line: <c>&lt;scenario&gt; &lt;stream&gt;: pass|fail &lt;measured&gt; (bound &lt;bound&gt;)</c>, a
-    /// failure's step added to the measured part as <c>step=&lt;n&gt;</c>, its reason code in place of measured values
-    /// when there are none.
+    /// One check's line: <c>&lt;scenario&gt; &lt;stream&gt;: pass|fail &lt;measured&gt; (bound &lt;bound&gt;)</c>. A check
+    /// that measured nothing (its step faulted or its stream is not comparable) prints its reason code in place of the
+    /// measured values, and a failure's step follows as <c>step=&lt;n&gt;</c>, so a step fault reads
+    /// <c>fail StepFaulted, step=&lt;n&gt;</c> and is never taken for a value outside its bound.
     /// </summary>
     internal static string CheckLine(CheckResult result)
     {
         ArgumentNullException.ThrowIfNull(result);
         var measured = Pairs(result.Measured);
-        if (result.Failure?.Step is { } step)
-        {
-            measured.Add(string.Create(CultureInfo.InvariantCulture, $"step={step}"));
-        }
-
         if (measured.Count == 0)
         {
             measured.Add(result.Failure?.Reason ?? "none");
+        }
+
+        if (result.Failure?.Step is { } step)
+        {
+            measured.Add(string.Create(CultureInfo.InvariantCulture, $"step={step}"));
         }
 
         var verdict = result.Verdict switch

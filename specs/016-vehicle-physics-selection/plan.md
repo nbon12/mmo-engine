@@ -502,8 +502,8 @@ the workflow test.
   sentence in slice 1 (tasks.md T137), tested by the `partial-bitexact` and `mixed-winners` fixtures.
 - **FR-034, managed path**: "A scan of the Bepu assembly … covers the methods the step reaches" becomes
   the test this plan builds: the methods the step executes are counted on a Mono.Cecil-instrumented
-  copy of Bepu's assemblies over 1,000 steps after warm-up, any executed site on MMO1006's blocking list
-  is `TakesLock`, and the static site list is evidence, not the verdict (R16). Read statically, the text
+  copy of Bepu's assemblies over 1,000 steps after warm-up, any executed site that acquires or waits on
+  MMO1006's blocking list (the T077 decision) is `TakesLock`, and the static site list is evidence, not the verdict (R16). Read statically, the text
   would fail Bepu by construction. The spec's FR-034 managed bullet and its "Adapters under the
   analyzer" assumption take the reworded text in slice 1 (tasks.md T137), with the instrumentation's
   self-test named and Mono.Cecil 0.11.6 (MIT, tooling only) listed under Licensing.
@@ -1439,9 +1439,11 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   the managed count in process (`ManagedLockCount`): the engine's assemblies instrumented into a new temporary
   directory and loaded with the adapter in their own `AssemblyLoadContext`, every other assembly shared, so the
   copy's engine is the core's `IVehicleEngine` and its sites count in `LockSiteCounter`'s slots, one block per
-  assembly. A site is a call to a member of MMO1006's blocking types that acquires or waits, by name, or one of
-  MMO1006's blocking members; releases, signals, constructors and state reads are not, so Bepu's constructors and
-  `SpinLock.IsHeld` never count as locks. The blocking list is copied from the analyzer, which is a compiler
+  assembly. A site is a call to a member of MMO1006's blocking types that acquires or waits, by name
+  (`BepuLockSites.AcquiringMembers`), one of MMO1006's blocking members, or any member of PLINQ's types
+  (`ParallelEnumerable`, `ParallelQuery`), every one of which runs on worker threads the caller waits for;
+  releases, signals, constructors and state reads are not, so Bepu's constructors and `SpinLock.IsHeld` never
+  count as locks. The blocking list is copied from the analyzer, which is a compiler
   plug-in, and `LockSitesTests` keeps the copy equal to `Tables.cs`. Bepu's static list is 11 sites (five in
   `BepuPhysics.dll`: `IslandAwakener`'s `SpinLock.Enter`, `ConstraintRemover`'s `lock`, `LocalSpinWait`'s and the
   solver's spins and yield; six in `BepuUtilities.dll`: the thread dispatcher's waits and join, the task stack's
@@ -1515,3 +1517,23 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   stays the end-to-end check of the line through real processes. The launcher is local to the check rather than
   the selection's `IChildProcessLauncher`, because that one runs a child to its end and US1.8 runs both at once
   and stops the first when the second cannot start.
+- T073 (Phase 3 third review): the committed `fault-table.json` stores `targets` as the US1 check (`US1.1` to
+  `US1.11`) or else the FR-037 reason code of the status row the fault exists for, not data-model.md's trace
+  entries (US2.4, US2.9, US2.10, US6.2, "FR-037 row"), because `FaultTableTests` and the selection pick rows by that
+  code and "FR-037 row" cannot tell `StepFaulted`, `CoverageNotMet` and `StreamNotComparable` apart. The browser
+  faults are `kind` `model` with `identityPreserving` true, and `build-*` and `fit-*` are one JSON row per code.
+  data-model.md now defines the file's shape under the table, its browser rows' Kind reads "model,
+  identity-preserving, browser builds only", and T062 and T073 say the rows follow data-model.md in that shape. The
+  file and the tests are unchanged.
+- T068, T072 (Phase 3 third review): a check that measured nothing prints its reason code before `step=<n>`, so a
+  step fault reads `fail StepFaulted, step=<n> (bound …)` rather than the earlier review bullet's
+  `fail step=<n> (bound …)`, which shows a step and a bound with no value and does not say the step faulted.
+  `VehiclesCommand.CheckLine` looks at the measured values before it adds the step; vehicles-cli.md says so, and
+  `CheckLineTests` holds the step-fault, not-comparable, diverged, behavior-failure and pass lines. A
+  not-comparable line names no step and is unchanged.
+- T071 (Phase 3 third review): US1.5's late-airborne failure reports every value the run reached.
+  `RampJumpCheck` returned on the late clause before it measured the landing, so a late run that landed reported
+  `landings` 1 with no landing or settling value, while selection-report.md's Check values leaves those out only
+  for `airbornePhases` 0 or `landings` 0. The late clause is judged first and stays the failure; the landing
+  clauses decide only when it holds; a late run that never lands still fails late, with `landings` 0. The late
+  rows of `RampJumpCheckTests` assert all six values.

@@ -805,8 +805,12 @@ projects for one variable).
 - **Managed path (Bepu).** MMO1006 covers the adapters, the fixture engine and the core. For Bepu's own
   assemblies, "the methods the step reaches" are **the methods the step actually executes**, computed
   dynamically: `BepuLockSites` scans `BepuPhysics.dll` and `BepuUtilities.dll` with Mono.Cecil for every
-  call site to a member on MMO1006's blocking list (a `lock`'s `Monitor.Enter`, `SpinLock.Enter`,
-  `Thread.SpinWait`, `SpinWait.SpinOnce`, waits on tasks and events, and the rest of the list), writes an
+  call site that acquires or waits (a `lock`'s `Monitor.Enter`, `SpinLock.Enter`, `Thread.SpinWait`,
+  `SpinWait.SpinOnce`, waits on tasks and events): a call to one of MMO1006's blocking members, to any
+  member of a PLINQ type (`ParallelEnumerable`, `ParallelQuery`), or to a member of one of MMO1006's
+  blocking types whose name is in `BepuLockSites.AcquiringMembers`. Releases, signals,
+  constructors and state reads (`Monitor.Exit`, `SpinLock.Exit`, an event's `Set`, `SpinLock.IsHeld`) are
+  not sites, a narrowing settled in implementation (plan.md, the T077 decision). It writes an
   instrumented copy with a counter before each site, and runs 1,000 steps after warm-up on the copy in a
   child process. Any executed site is `TakesLock`, naming the member and the Bepu method. The static
   site list is reported as evidence. The instrumentation is itself tested on a fixture assembly that

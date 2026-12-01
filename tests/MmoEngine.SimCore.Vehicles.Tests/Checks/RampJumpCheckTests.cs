@@ -83,6 +83,10 @@ public sealed class RampJumpCheckTests
     private const string Penetration = "penetration above the tolerance";
     private const string NotSettled = "not settled within the bound";
 
+    /// <summary>Every measured value of a run that leaves the lip airborne and lands, in the check's order.</summary>
+    private static readonly string[] AllMeasured =
+        ["lipAirborneOffsetSteps", "landingPastLipMetres", "landingPenetration", "settleSteps", "airbornePhases", "landings"];
+
     /// <summary>The ramp's mesh ID in the vehicle world.</summary>
     private const uint RampMeshId = 2;
 
@@ -182,7 +186,8 @@ public sealed class RampJumpCheckTests
     /// wheels in contact from the landing step on, a chassis tilted 10.01° about the travel axis (past
     /// <c>acceleration.maxTiltDeg</c> 10) until ⌈2 s × rate⌉ steps after landing and upright from the next step fails
     /// the same way, while one tilted 10.0° throughout passes with <c>settleSteps</c> 0. A late airborne run's failure
-    /// names the run's first step.
+    /// names the run's first step, and since that run still lands past the lip and settles, the result reports all six
+    /// measured values (offset, distance past the lip, penetration 0, settle steps, one airborne phase, one landing).
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -230,6 +235,16 @@ public sealed class RampJumpCheckTests
                 Assert.Equal((double)definition.Offset, failure.Measured);
                 Assert.Equal(lipWithin, failure.Bound);
                 Assert.Equal(built.AirborneStep, failure.Step);
+
+                // The late run still lands past the lip and settles, so every value it reached is reported
+                // (contracts/selection-report.md#check-values leaves them out only for airbornePhases 0 or landings 0).
+                Assert.Equal(AllMeasured, result.Measured.Keys);
+                Assert.Equal((double)definition.Offset, result.Measured["lipAirborneOffsetSteps"]);
+                Close((double)built.LandingX - RampLipX, result.Measured["landingPastLipMetres"], 1e-9, $"{label}: measured landingPastLipMetres");
+                Assert.Equal(0.0, result.Measured["landingPenetration"]);
+                Assert.Equal((double)built.SettleSteps, result.Measured["settleSteps"]);
+                Assert.Equal(1.0, result.Measured["airbornePhases"]);
+                Assert.Equal(1.0, result.Measured["landings"]);
                 break;
             case LandedShort:
                 Assert.True(built.LandingX < RampLipX, $"{label}: the arranged landing is at x = {built.LandingX}, not before the lip");

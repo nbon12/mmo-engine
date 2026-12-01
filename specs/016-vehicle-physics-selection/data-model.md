@@ -329,12 +329,25 @@ from `simcore/vehicles/engines/fixture.json`, or from `--fault` on the commands 
 | `non-finite-velocity` | model | FR-037 row | Failed | `StepFaulted`: `NonFinite` at `vehicles[0].linearVelocity.y` |
 | `drives-out-of-bounds` | model | FR-037 row (its out-of-bounds half) | Failed | `StepFaulted`: `VehicleOutOfBounds` at `vehicles[0].position.x` |
 | `coverage-parked` | model | FR-037 row | Failed | `CoverageNotMet`: the seed and condition |
-| `browser-perturb-step-15` | identity-preserving, browser builds only (the manifest's `injectedFault`) | US2.9 | Diverged | `RecordDiverged`: the stream, step 15, the build, `vehicles[0].position.x` |
-| `browser-hidden-accumulator` | identity-preserving, browser builds only (the manifest's `injectedFault`) | US2.4, FR-037's `ResetDiverged` row | Diverged | `ResetDiverged`: the build, the stream, restart step 15 and first differing step 16 |
+| `browser-perturb-step-15` | model, identity-preserving, browser builds only (the manifest's `injectedFault`) | US2.9 | Diverged | `RecordDiverged`: the stream, step 15, the build, `vehicles[0].position.x` |
+| `browser-hidden-accumulator` | model, identity-preserving, browser builds only (the manifest's `injectedFault`) | US2.4, FR-037's `ResetDiverged` row | Diverged | `ResetDiverged`: the build, the stream, restart step 15 and first differing step 16 |
 | `other-identity-stream` | input | FR-037 row | Failed | `StreamNotComparable`: the stream and both identities |
 | `build-failed`, `build-timed-out`, `mode-not-produced`, `build-not-run` | input | FR-037 rows | NotBuilt | the matching code, the build and the reason |
 | `license-gpl-transitive` | input | US2.10 | LicenseBlocked | `LicenseNotAllowed`: the component and `GPL-3.0-only` |
 | `fit-*` (one per criterion a to f) | input | US6.2 | NotTested | `FitCheckFailed`: that criterion |
+
+The committed file is an object with exactly `formatVersion` (1) and `faults`, one object per row above in table
+order, the grouped rows expanded to one object per code (`build-failed`, `build-timed-out`, `mode-not-produced`,
+`build-not-run`; `fit-a` to `fit-f`). Each object has exactly `code`, `kind`, `identityPreserving`, `targets`,
+`status`, `reason` and `detail`. `kind` is `model` for a fault of the fixture's model, the two browser faults
+included, or `input` for a committed input or a declared stream mutation, and `identityPreserving` is true for the
+two browser faults only. `targets` is the US1 check the row targets (`US1.1` to `US1.11`), or else the FR-037 reason
+code of the status row it exists for (`StepFaulted` for both of its halves, `CoverageNotMet`, `RecordDiverged`,
+`ResetDiverged`, `StreamNotComparable`, the four build codes, `LicenseNotAllowed`, `FitCheckFailed`), because the
+tests and the selection pick rows by that code. The Targets column's US2.4, US2.9, US2.10 and US6.2 entries name the
+scenarios that use a row; they are not stored in the file. `status` and `reason` are the Status column and the
+reason code, and `detail` is the expected detail as plain text, without its code formatting (plan.md, the T073
+fault-table decision).
 
 A lock cannot be written under the analyzer, so the `TakesLock` row is tested on the native lock test
 library and the instrumented fixture assembly instead (research R16).

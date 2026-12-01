@@ -36,6 +36,12 @@ namespace MmoEngine.SimCore.Vehicles.Server.Checks;
 /// the settled step minus the landing step, or the steps from landing to past the last step when it never settles;
 /// else <c>not settled within the bound</c>, naming the landing step).
 /// </para>
+/// <para>
+/// A failed check still reports every value the run reached (contracts/selection-report.md#check-values): the
+/// landing and settling values are left out only when the vehicle never lands (<c>landings</c> 0), and every value
+/// but <c>airbornePhases</c> only when it never leaves the ramp airborne. So a late airborne run that lands reports
+/// all six values, its failure still the late clause.
+/// </para>
 /// </remarks>
 public static class RampJumpCheck
 {
@@ -98,27 +104,17 @@ public static class RampJumpCheck
         }
 
         var offset = (double)(airborne - crossing);
+        var late = offset > lipWithin
+            ? CheckResults.Behavior(LateCondition, offset, lipWithin, steps[airborne].Step)
+            : null;
         var landing = IndexOf(steps, airborne, frame => frame.Vehicles[0].WheelsInContact > 0);
-        if (offset > lipWithin)
-        {
-            return Failed(
-                CheckValues.Of(("lipAirborneOffsetSteps", offset), ("airbornePhases", 1.0), ("landings", landing < 0 ? 0.0 : 1.0)),
-                bounds,
-                LateCondition,
-                offset,
-                lipWithin,
-                steps[airborne].Step);
-        }
-
         if (landing < 0)
         {
-            return Failed(
+            return CheckResults.Of(
+                Scenario,
                 CheckValues.Of(("lipAirborneOffsetSteps", offset), ("airbornePhases", 1.0), ("landings", 0.0)),
                 bounds,
-                NoLandingCondition,
-                0.0,
-                1.0,
-                null);
+                late ?? CheckResults.Behavior(NoLandingCondition, 0.0, 1.0, null));
         }
 
         var pastLip = approach.Past(D3.Of(steps[landing].Vehicles[0].Position));
@@ -150,21 +146,9 @@ public static class RampJumpCheck
             ("settleSteps", settleSteps),
             ("airbornePhases", 1.0),
             ("landings", 1.0));
-        var landingStep = steps[landing].Step;
-        CheckFailure? failure = null;
-        if (!(pastLip > 0.0))
-        {
-            failure = CheckResults.Behavior(ShortCondition, pastLip, 0.0, landingStep);
-        }
-        else if (deepest > tolerance)
-        {
-            failure = CheckResults.Behavior(PenetrationCondition, deepest, tolerance, firstAbove);
-        }
-        else if (settled < 0 || settleSteps > maxSettle)
-        {
-            failure = CheckResults.Behavior(NotSettledCondition, settleSteps, maxSettle, landingStep);
-        }
 
+        // The late clause fails first, but a run that landed still reports every value it reached.
+        var failure = late ?? LandedFailure(pastLip, deepest, tolerance, firstAbove, settled, settleSteps, maxSettle, steps[landing].Step);
         return CheckResults.Of(Scenario, measured, bounds, failure);
     }
 
@@ -179,6 +163,35 @@ public static class RampJumpCheck
             ("maxSettleSteps", CheckGeometry.Steps(selection.Landing.SettleSeconds, vehicles.StepRateHz)),
             ("minAirbornePhases", 1.0),
             ("minLandings", 1.0));
+    }
+
+    /// <summary>
+    /// The first failing clause of a run that left the lip in time and landed: short of the lip (naming the landing
+    /// step), the penetration (naming the first step above the tolerance), then settling (naming the landing step).
+    /// </summary>
+    private static CheckFailure? LandedFailure(
+        double pastLip,
+        double deepest,
+        double tolerance,
+        uint? firstAbove,
+        int settled,
+        double settleSteps,
+        double maxSettle,
+        uint landingStep)
+    {
+        if (!(pastLip > 0.0))
+        {
+            return CheckResults.Behavior(ShortCondition, pastLip, 0.0, landingStep);
+        }
+
+        if (deepest > tolerance)
+        {
+            return CheckResults.Behavior(PenetrationCondition, deepest, tolerance, firstAbove);
+        }
+
+        return settled < 0 || settleSteps > maxSettle
+            ? CheckResults.Behavior(NotSettledCondition, settleSteps, maxSettle, landingStep)
+            : null;
     }
 
     private static CheckResult Failed(CheckValues measured, CheckValues bounds, string condition, double value, double bound, uint? step) =>

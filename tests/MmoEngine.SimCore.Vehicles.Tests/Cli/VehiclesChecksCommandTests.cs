@@ -29,7 +29,8 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// <c>&lt;bound&gt;</c> its bounds, each as <c>&lt;name&gt;=&lt;value&gt;</c> pairs joined by <c>", "</c>, with the
 /// selection report's <c>checks[]</c> names (those of <c>FixtureChecksTests</c>) and the values in invariant
 /// round-trip form. A <c>fail</c> line's measured part also holds <c>step=&lt;n&gt;</c> when its failure names a
-/// step (the <c>CheckFailure.Step</c> of the check tests). Scenario 8's measured part holds <c>processes=2</c>, the
+/// step (the <c>CheckFailure.Step</c> of the check tests), after the reason code that a check which measured nothing
+/// prints in place of its values (<see cref="CheckLineTests"/>). Scenario 8's measured part holds <c>processes=2</c>, the
 /// child <c>streams verify</c> runs whose output it collected. The total is <c>vehicles checks: &lt;n&gt; checks,
 /// &lt;p&gt; pass, &lt;f&gt; fail</c>, counting the lines above it, in the shape of 015's totals.
 /// </para>
