@@ -38,7 +38,9 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// any file is read or written. The vehicle path writes, removes and logs through the same single
 /// <see cref="StreamFiles"/> calls as 015's, its regeneration entries add the <c>Vehicle rules revision</c> and
 /// <c>Engine</c> lines, and <c>record</c> refuses an <c>--out</c> under the other catalog's folder or another
-/// engine's (exit 2, nothing written). Without <c>--engine</c> both commands are 015's.
+/// engine's, compared without regard to letter case, and a <c>--fault</c> that gives the engine another identity than
+/// its pin file's with an <c>--out</c> at or under the engine's own committed folder (exit 2, nothing written). Without
+/// <c>--engine</c> both commands are 015's.
 /// </para>
 /// </remarks>
 internal static class StreamsCommand
@@ -396,6 +398,12 @@ internal static class StreamsCommand
         }
 
         identity = engines.Identity;
+        if (CommittedFolderProblem(options, identity) is { } folderProblem)
+        {
+            stderr.Write($"{RecordName}: {folderProblem}\n");
+            return CliExitCodes.Usage;
+        }
+
         if (!TrySelectVehicles(options, stderr, out var scenarios))
         {
             return CliExitCodes.Usage;
@@ -781,7 +789,8 @@ internal static class StreamsCommand
     /// <c>--engine</c>"): resolved against the working directory, without an engine it may not be at or under
     /// <see cref="VehicleStreamsRoot"/>, and with one it may be neither at or under <see cref="DefaultStreams"/> nor
     /// under another engine's folder of <see cref="VehicleStreamsRoot"/>, so <c>--all</c>, which removes the streams
-    /// that left its catalog, never removes the other catalog's or another engine's.
+    /// that left its catalog, never removes the other catalog's or another engine's. The folders are compared without
+    /// regard to letter case (<see cref="AtOrUnder"/>).
     /// </summary>
     private static string? OutProblem(string output, string? engine)
     {
@@ -810,13 +819,50 @@ internal static class StreamsCommand
         return null;
     }
 
+    /// <summary>
+    /// Why <c>record</c> refuses to record <paramref name="recorded"/>, the identity <c>--fault</c> gives the engine, into
+    /// <c>--out</c>, or null (contracts/vehicles-cli.md, Faults): the engine's committed folder
+    /// <see cref="VehicleStreams"/> holds the streams of the identity its pin file gives, which <c>streams verify</c> and
+    /// <c>vehicles checks</c> read by default, so a <c>--fault</c> that gives another identity (a model fault, for the
+    /// committed <c>fault</c> <c>none</c>) may not record at or under it. Without <c>--fault</c>, or with one that keeps
+    /// the pin file's identity (<c>none</c>, an identity-preserving fault, or the pin file's own), any folder
+    /// <see cref="OutProblem"/> allows is allowed.
+    /// </summary>
+    private static string? CommittedFolderProblem(RecordOptions options, EngineIdentity recorded)
+    {
+        var folder = VehicleStreams(options.Engine!);
+        if (options.Fault is null || !AtOrUnder(FullPath(options.Out), FullPath(folder)))
+        {
+            return null;
+        }
+
+        EngineIdentity committed;
+        try
+        {
+            committed = EngineCatalog.Identity(options.Engine!, Directory.GetCurrentDirectory());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            return $"{options.Engine}: {ex.Message}";
+        }
+
+        return committed.Fingerprint == recorded.Fingerprint
+            ? null
+            : $"--fault {options.Fault}: it gives the {options.Engine} engine another identity than its pin file's, so its streams cannot go in {folder}, which holds the streams of the pin file's identity; record them into another folder with --out";
+    }
+
     /// <summary>The absolute form of <paramref name="path"/>, resolved against the working directory, with no trailing separator.</summary>
     private static string FullPath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
 
-    /// <summary>Whether <paramref name="path"/> is <paramref name="folder"/> or lies under it; both absolute, compared ordinally.</summary>
+    /// <summary>
+    /// Whether <paramref name="path"/> is <paramref name="folder"/> or lies under it; both absolute, compared ordinally
+    /// without regard to letter case on every platform, so a differently cased <c>--out</c> on a case-insensitive file
+    /// system (APFS, NTFS) cannot reach a guarded folder. The guarded folders' names are all lowercase, so a
+    /// case-only difference never names a distinct folder anyone needs on a case-sensitive one.
+    /// </summary>
     private static bool AtOrUnder(string path, string folder) =>
-        string.Equals(path, folder, StringComparison.Ordinal)
-        || path.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.Ordinal);
+        string.Equals(path, folder, StringComparison.OrdinalIgnoreCase)
+        || path.StartsWith(folder + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     /// <summary>
     /// <paramref name="engine"/>'s server factory from <see cref="EngineCatalog.Create"/>, with its pin file and

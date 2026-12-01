@@ -48,10 +48,13 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// (<see cref="CheckLine"/>). Then the total
 /// <c>vehicles checks: &lt;n&gt; checks, &lt;p&gt; pass, &lt;f&gt; fail</c>; <c>--out</c> receives the same text, written
 /// atomically, and <c>--json</c> the results as <see cref="CheckResultJson"/> writes them, each failure with its details,
-/// also atomically (the selection run's server-checks phase reads it, tasks.md T078). It exits 0 when every check
-/// passed and 1 when any failed. <c>--fault</c> takes <c>--engine fixture</c> only; a refused fault or engine, a
-/// selection configuration that does not validate, or a check that cannot run (<see cref="VehicleChecksException"/>)
-/// prints a <c>vehicles checks: </c> line on stderr, writes nothing and exits 2. The coverage check of the generated
+/// also atomically (the selection run's server-checks phase reads it, tasks.md T078); the two are written together or
+/// not at all (<see cref="WriteTogether"/>). It exits 0 when every check passed and 1 when any failed. <c>--fault</c>
+/// takes <c>--engine fixture</c> only; a refused fault or engine, a selection configuration that does not validate, an
+/// <c>--out</c> or <c>--json</c> that cannot be written (a directory, or a file whose directory does not exist, refused
+/// before the checks run; any other write failure once they ran, printed as <c>vehicles checks: --out|--json
+/// &lt;file&gt;: the file cannot be written (&lt;reason&gt;)</c>), or a check that cannot run
+/// (<see cref="VehicleChecksException"/>) prints a <c>vehicles checks: </c> line on stderr, writes nothing and exits 2. The coverage check of the generated
 /// streams and its <c>--seeds</c> option land with tasks.md T092.
 /// </para>
 /// <para>
@@ -108,6 +111,10 @@ internal static class VehiclesCommand
     private const string ChecksName = "vehicles checks";
 
     private const string LockcountName = "vehicles lockcount";
+
+    private const string OutOption = "--out";
+
+    private const string JsonOption = "--json";
 
     /// <summary>The vehicle test world's file under the vehicle content folder.</summary>
     private const string VehicleWorldFile = "vehicle-world.mmcd";
@@ -235,6 +242,15 @@ internal static class VehiclesCommand
             return CliExitCodes.Usage;
         }
 
+        foreach (var (option, path) in Outputs(options))
+        {
+            if (OutputProblem(path) is { } outputProblem)
+            {
+                stderr.Write($"{ChecksName}: {option} {path}: the file cannot be written ({outputProblem})\n");
+                return CliExitCodes.Usage;
+            }
+        }
+
         IReadOnlyList<CheckResult> results;
         try
         {
@@ -259,30 +275,13 @@ internal static class VehiclesCommand
 
         var failed = results.Count(r => r.Verdict != CheckVerdict.Pass);
         text.Append(string.Create(CultureInfo.InvariantCulture, $"{ChecksName}: {results.Count} checks, {results.Count - failed} pass, {failed} fail\n"));
-        if (options.Out is { } path)
+        var outputs = Outputs(options)
+            .Select(output => (output.Option, output.Path, Bytes: Encoding.UTF8.GetBytes(
+                string.Equals(output.Option, OutOption, StringComparison.Ordinal) ? text.ToString() : CheckResultJson.Write(results))))
+            .ToArray();
+        if (!WriteTogether(outputs, stderr))
         {
-            try
-            {
-                AtomicFile.WriteAllText(path, text.ToString());
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                stderr.Write($"{ChecksName}: --out {path}: the file cannot be written ({ex.Message})\n");
-                return CliExitCodes.Usage;
-            }
-        }
-
-        if (options.Json is { } jsonPath)
-        {
-            try
-            {
-                AtomicFile.WriteAllText(jsonPath, CheckResultJson.Write(results));
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                stderr.Write($"{ChecksName}: --json {jsonPath}: the file cannot be written ({ex.Message})\n");
-                return CliExitCodes.Usage;
-            }
+            return CliExitCodes.Usage;
         }
 
         stdout.Write(text.ToString());
@@ -294,6 +293,94 @@ internal static class VehiclesCommand
             results.Count - failed,
             failed);
         return failed == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
+    }
+
+    /// <summary><c>vehicles checks</c>' output files: <c>--out</c> and then <c>--json</c>, each when given.</summary>
+    private static IEnumerable<(string Option, string Path)> Outputs(ChecksOptions options)
+    {
+        if (options.Out is { } path)
+        {
+            yield return (OutOption, path);
+        }
+
+        if (options.Json is { } json)
+        {
+            yield return (JsonOption, json);
+        }
+    }
+
+    /// <summary>
+    /// Why <paramref name="path"/> cannot receive an output file, or null: it is a directory, or its directory does not
+    /// exist. Checked before the checks run, so a run whose results could not be written is refused at once (exit 2)
+    /// rather than after minutes of stepping.
+    /// </summary>
+    private static string? OutputProblem(string path)
+    {
+        string target;
+        try
+        {
+            target = Path.GetFullPath(path);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return ex.Message;
+        }
+
+        if (Directory.Exists(target))
+        {
+            return "it is a directory";
+        }
+
+        return Path.GetDirectoryName(target) is { } directory && Directory.Exists(directory) ? null : "its directory does not exist";
+    }
+
+    /// <summary>
+    /// Writes every one of <paramref name="outputs"/> or none (contracts/vehicles-cli.md, <c>vehicles checks</c>: exit 2
+    /// "with nothing written"): each is staged beside its target first (<see cref="AtomicFile.Stage"/>), and only once all
+    /// are staged is each renamed over its target. A file that cannot be staged prints <c>vehicles checks: &lt;option&gt;
+    /// &lt;path&gt;: the file cannot be written (&lt;reason&gt;)</c>, every staged file is deleted, no target changes, and it
+    /// returns false.
+    /// </summary>
+    private static bool WriteTogether(IReadOnlyList<(string Option, string Path, byte[] Bytes)> outputs, TextWriter stderr)
+    {
+        var staged = new List<AtomicFile.Staged>(outputs.Count);
+        try
+        {
+            foreach (var (option, path, bytes) in outputs)
+            {
+                try
+                {
+                    staged.Add(AtomicFile.Stage(path, bytes));
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                {
+                    stderr.Write($"{ChecksName}: {option} {path}: the file cannot be written ({ex.Message})\n");
+                    return false;
+                }
+            }
+
+            for (var i = 0; i < staged.Count; i++)
+            {
+                try
+                {
+                    staged[i].Commit();
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    stderr.Write($"{ChecksName}: {outputs[i].Option} {outputs[i].Path}: the file cannot be written ({ex.Message})\n");
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        finally
+        {
+            foreach (var file in staged)
+            {
+                file.Dispose();
+            }
+        }
     }
 
     private static Command CreateLockcount(TextWriter stdout, TextWriter stderr, ILogger logger)

@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.Intrinsics;
+using System.Runtime.Intrinsics.X86;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Server;
 
@@ -48,9 +49,14 @@ public sealed class VectorWidthGuardTests
     }
 
     /// <summary>
-    /// FR-001, research R8, contracts/vehicles-cli.md (Engines): Given a child <c>simcore streams verify --engine bepu</c>
-    /// whose environment does not carry <c>DOTNET_PreferredVectorBitWidth</c>, When it runs, Then it exits 2 and its
-    /// stderr names the variable: <c>Bepu needs DOTNET_PreferredVectorBitWidth=128</c>.
+    /// FR-001, research R8, contracts/vehicles-cli.md (Engines): Given a host whose default vector width exceeds 128 bits
+    /// and a child <c>simcore streams verify --engine bepu</c> whose environment does not carry
+    /// <c>DOTNET_PreferredVectorBitWidth</c>, When it runs, Then it exits 2 and its stderr names the variable:
+    /// <c>Bepu needs DOTNET_PreferredVectorBitWidth=128</c>. The Given is read from the hardware, not the pin:
+    /// <c>Avx2.IsSupported</c>, which stays true under the pin (research R8), is what makes an unpinned process's
+    /// <c>Vector&lt;float&gt;</c> 8 lanes wide with <c>Vector256</c> accelerated. On a host without AVX2 (ARM64, or an
+    /// older x64), an unpinned process is already in the pinned state, so the same child must run past the guard: no
+    /// <c>Bepu needs</c> line, and the verify total line printed.
     /// </summary>
     [Fact]
     public void ABepuCommandWithoutThePinExitsTwoNamingTheVariable()
@@ -59,7 +65,18 @@ public sealed class VectorWidthGuardTests
 
         var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(RepoPaths.Root, withoutPin, "streams", "verify", "--engine", "bepu");
 
-        Assert.True(exit == 2, $"exit {exit}, not 2{Environment.NewLine}stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}");
-        Assert.Contains(Refusal, stderr, StringComparison.Ordinal);
+        var label = $"exit {exit}{Environment.NewLine}stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}";
+        if (Avx2.IsSupported)
+        {
+            Assert.True(exit == 2, $"exit {exit}, not 2, on a host with AVX2: {label}");
+            Assert.Contains(Refusal, stderr, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.DoesNotContain("Bepu needs", stderr, StringComparison.Ordinal);
+            Assert.True(
+                stdout.Split('\n').Any(line => line.StartsWith("streams verify: ", StringComparison.Ordinal)),
+                $"a host without AVX2 is already in the pinned state, so the child must run past the guard to its total line: {label}");
+        }
     }
 }

@@ -1537,3 +1537,42 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   for `airbornePhases` 0 or `landings` 0. The late clause is judged first and stays the failure; the landing
   clauses decide only when it holds; a late run that never lands still fails late, with `landings` 0. The late
   rows of `RampJumpCheckTests` assert all six values.
+- T072 (Phase 3 fourth review): `vehicles checks` writes `--out` and `--json` together or not at all, as the
+  contract's "exit 2 … with nothing written" requires. It wrote `--out` first, so a `--json` that failed left a
+  written `--out` behind an exit 2. A directory, or a file whose directory does not exist, is now refused before
+  the checks run, which also spares a long Bepu run whose results could not be saved; once they ran, both files are
+  staged beside their targets (`AtomicFile.Stage`) and only then renamed into place, so a later failure deletes the
+  staged files and leaves every target as it was, an earlier `--out` included. `VehiclesChecksCommandTests` holds
+  both orders of a missing directory and a `--json` whose temporary file name is too long, which fails only after
+  the checks ran.
+- T070 (Phase 3 fourth review): `streams record --engine` refuses a `--fault` that gives the engine another
+  identity than its pin file's when `--out` resolves to or under the engine's committed folder, the default
+  included. Without the refusal, `--fault weak-brake --all` with no `--out` replaced the 14 committed fixture
+  streams with streams that the unfaulted fixture cannot compare and appended a faulted entry to their log. The
+  rule compares the recorded identity with the pin file's own rather than refusing every model fault, so a pin
+  file that commits a fault still records into its folder and `--fault none` or an identity-preserving fault is
+  accepted there. The refusal comes after the engine is built, where the identity is known, and before anything is
+  read or recorded.
+- T070 (Phase 3 fourth review): the `--out` refusals compare folders without regard to letter case on every
+  platform. On a case-insensitive file system (APFS, NTFS) `--out simcore/vehicles/streams/Bepu` with `--engine
+  fixture` reached Bepu's committed streams past the ordinal comparison. Every guarded folder name is lowercase, so
+  refusing a case-only variant on a case-sensitive host costs nothing, and the rule and its test rows are the same
+  on every host.
+- T078 (Phase 3 fourth review): a faulted fixture's `streams record` child that stops at a step fault is that
+  stream's `StepFaulted` `{stream, step, fault}`, not `BuildNotRun`. FR-037 makes a step fault Failed, and the
+  T062/T063 decision already said a named-stream step fault "fails every check that steps that stream". The run
+  reads 015's `streams record: <stream>: step <n> faulted: …` line from an exit 1, fails each check whose streams
+  (`VehicleChecks.NamedStreamsOf`, which US1.8 and US1.10 give as all 14) hold that stream, and marks the others
+  NotRun, since the record stopped before their streams existed. No check measured anything, so these results carry
+  no values or bounds. A timeout, any other exit, or an exit 1 without that line stays the phase's failure. No fault
+  of the table reaches this today; `SelectionRunServerPhaseTests` drives it through a scripted launcher.
+- T064 (Phase 3 fourth review): `ABepuCommandWithoutThePinExitsTwoNamingTheVariable` takes its expectation from
+  the hardware. Its Given is a host whose default vector width exceeds 128 bits: there an unpinned process has
+  8-lane `Vector<float>` with `Vector256` accelerated, and the guard refuses. On ARM64 or an x64 without AVX2 an
+  unpinned process is already in the pinned state and the guard rightly admits it. The test reads
+  `Avx2.IsSupported`, which research R8 measured as unchanged by the pin, and asserts the refusal when it is true
+  and, otherwise, a child that ran past the guard to the verify total line. Nothing is skipped on either host.
+- T077 (Phase 3 fourth review): `LockCountResult.Rejections` is the vehicle input-rejection events of the counted
+  steps, one per rejected vehicle command, as `ManagedLockCount` counts them and the `<r> rejections` line reads;
+  its doc comment said "the counted steps that had" one. The doc comment and vehicles-cli.md now say events; the
+  exit 2 rule, any rejection in the counted window, is the same either way.

@@ -76,6 +76,7 @@ public sealed class SelectionRunServerPhaseTests
 {
     private const string Fixture = "fixture";
     private const string FaultedFixture = "fixture-faulted";
+    private const string WeakBrake = "weak-brake";
     private const string VectorPinVariable = "DOTNET_PreferredVectorBitWidth";
     private const string VectorPinValue = "128";
 
@@ -358,6 +359,98 @@ public sealed class SelectionRunServerPhaseTests
     }
 
     /// <summary>
+    /// FR-037's <c>StepFaulted</c> row ("a step faulted: <c>{stream, step, fault}</c>", Failed) when the step fault stops
+    /// the faulted fixture's recording (plan.md, the T062/T063 and T078 decisions: a step fault in a named stream stops
+    /// <c>streams record --fault</c> and fails every check that steps that stream): Given a run of the server checks phase
+    /// only over the fixture with <c>--fault weak-brake</c>, a model fault, so its streams are recorded first, through a
+    /// launcher whose <c>streams record</c> child exits 1 with 015's step-fault line <c>streams record: brake-to-stop: step
+    /// 42 faulted: NonFinite at vehicles[0].linearVelocity.y</c>, When the run ends, Then it exits 0; the launcher was
+    /// asked for that one child and no <c>vehicles checks</c> child; US1.2, US1.8 and US1.10, the checks that step
+    /// <c>brake-to-stop</c>, are Fail <c>StepFaulted</c> on that stream naming that step and fault; every other check of
+    /// US1 scenarios 1 to 11 is NotRun with a reason naming the stopped record; there is no phase failure; and the fixture
+    /// is Failed, not NotBuilt, in <c>interp-prebuilt</c>, <c>interp-relinked</c> and <c>aot</c> with exactly one reason,
+    /// <c>StepFaulted</c> <c>{stream: "brake-to-stop", step: 42, fault: "NonFinite at vehicles[0].linearVelocity.y"}</c>.
+    /// </summary>
+    [Fact]
+    public void AStepFaultThatStopsTheRecordIsFailedStepFaultedInEveryMode()
+    {
+        const string Stream = "brake-to-stop";
+        const string Fault = "NonFinite at vehicles[0].linearVelocity.y";
+        var (result, launcher, log) = RunServerChecksWithRecordAnswer(
+            "selection-record-fault",
+            new ChildProcessResult(1, string.Empty, $"streams record: {Stream}: step 42 faulted: {Fault}\n", TimedOut: false));
+
+        Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
+        var request = Assert.Single(launcher.Requests);
+        Assert.Equal(["streams", "record", "--engine", EngineCatalog.Fixture, "--fault", WeakBrake, "--all"], request.Arguments.Take(7));
+        var fixture = Assert.Single(result.Candidates);
+        Assert.Empty(fixture.PhaseFailures);
+        Assert.Equal(Scenarios, fixture.Checks.Select(c => c.Scenario));
+        string[] stepping = ["US1.2", "US1.8", "US1.10"];
+        foreach (var check in fixture.Checks.Take(11))
+        {
+            if (stepping.Contains(check.Scenario, StringComparer.Ordinal))
+            {
+                Assert.True(check.Verdict == CheckVerdict.Fail, $"{check.Scenario} is {check.Verdict}, not Fail{log}");
+                Assert.Equal(Stream, check.Stream);
+                var failure = Assert.IsType<CheckFailure>(check.Failure);
+                Assert.Equal(StepFaulted, failure.Reason);
+                Assert.Equal(Stream, failure.Stream);
+                Assert.Equal(42u, failure.Step);
+                Assert.Equal(Fault, failure.Fault);
+            }
+            else
+            {
+                Assert.True(check.Verdict == CheckVerdict.NotRun, $"{check.Scenario} is {check.Verdict}, not NotRun{log}");
+                Assert.Contains($"stopped at {Stream} step 42", check.NotRunReason, StringComparison.Ordinal);
+            }
+        }
+
+        Assert.All(Modes, mode =>
+        {
+            var status = StatusTable.Decide(fixture, mode);
+            Assert.True(status.Status == CandidateStatus.Failed, $"the fixture is {status.Status} in {mode}, not Failed: {Describe(status.Reasons)}{log}");
+            var reason = Assert.Single(status.Reasons);
+            Assert.Equal(StepFaulted, reason.Code);
+            Assert.Equal(DetailMembers[StepFaulted], Details(reason).EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal(Stream, Details(reason).GetProperty("stream").GetString());
+            Assert.Equal(42u, Details(reason).GetProperty("step").GetUInt32());
+            Assert.Equal(Fault, Details(reason).GetProperty("fault").GetString());
+        });
+    }
+
+    /// <summary>
+    /// The boundary of <see cref="AStepFaultThatStopsTheRecordIsFailedStepFaultedInEveryMode"/> (contracts/selection-report.md,
+    /// How the report is produced: a child that crashes is its phase's <c>BuildNotRun</c>): Given the same run, When the
+    /// <c>streams record</c> child exits 1 with no step-fault line on stderr, Then it is the phase's failure: the fixture is
+    /// NotBuilt in every mode with exactly one reason, <c>BuildNotRun</c> for the <c>server</c> build, and every check of US1
+    /// scenarios 1 to 11 is NotRun with that reason.
+    /// </summary>
+    [Fact]
+    public void ARecordThatExitsOneWithoutAStepFaultIsThePhasesFailure()
+    {
+        var (result, _, log) = RunServerChecksWithRecordAnswer(
+            "selection-record-crash",
+            new ChildProcessResult(1, string.Empty, "Unhandled exception. System.InvalidOperationException: boom\n", TimedOut: false));
+
+        Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
+        var fixture = Assert.Single(result.Candidates);
+        var phaseFailure = Assert.Single(fixture.PhaseFailures);
+        Assert.Equal(SelectionRun.ServerChecksPhase, phaseFailure.Phase);
+        Assert.All(fixture.Checks.Take(11), check => Assert.True(
+            check.Verdict == CheckVerdict.NotRun && check.NotRunReason!.StartsWith(SelectionRun.ServerChecksPhase + ": ", StringComparison.Ordinal),
+            $"{check.Scenario} is {check.Verdict} ({check.NotRunReason}), not NotRun with the phase's reason{log}"));
+        Assert.All(Modes, mode =>
+        {
+            var status = StatusTable.Decide(fixture, mode);
+            Assert.True(status.Status == CandidateStatus.NotBuilt, $"the fixture is {status.Status} in {mode}, not NotBuilt: {Describe(status.Reasons)}{log}");
+            var reason = Assert.Single(status.Reasons);
+            Assert.Equal(StatusTable.BuildNotRun, reason.Code);
+            Assert.Equal(SelectionRun.ServerBuild, Details(reason).GetProperty("build").GetString());
+        });
+    }
+
+    /// <summary>
     /// FR-001, research R8 (contracts/selection-report.md, phase 4: "in a child process per candidate with the
     /// candidate's environment (Bepu's vector pin)"): Given a run of the server-side phases over <c>bepu</c>,
     /// <c>jolt</c>, <c>rapier</c> and <c>fixture</c>, in this test process, which carries
@@ -416,6 +509,30 @@ public sealed class SelectionRunServerPhaseTests
                     $"{request.Candidate}'s phase process carries {VectorPinVariable}; only Bepu's may.");
             }
         });
+    }
+
+    /// <summary>
+    /// Runs the server checks phase only over the fixture with <c>--fault weak-brake</c>, through a launcher that answers
+    /// its <c>streams record</c> child with <paramref name="answer"/>, and returns the run, the launcher and the run's
+    /// output for failure messages.
+    /// </summary>
+    private static (SelectionRunResult Result, ScriptedLauncher Launcher, string Log) RunServerChecksWithRecordAnswer(string prefix, ChildProcessResult answer)
+    {
+        using var work = TempDirectories.Create(prefix);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var launcher = new ScriptedLauncher(["streams", "record"], answer);
+        var options = new SelectionRunOptions
+        {
+            RepositoryRoot = RepoPaths.Root,
+            WorkDirectory = work.Path,
+            RunnerClass = "vehicles-tests",
+            Candidates = [new SelectionCandidate(FaultedFixture, EngineCatalog.Fixture, WeakBrake)],
+            Phases = SelectionPhases.ServerChecks,
+        };
+
+        var result = SelectionRun.Run(options, launcher, stdout, stderr);
+        return (result, launcher, $"{Environment.NewLine}stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}");
     }
 
     /// <summary>A reason's details as a JSON element.</summary>

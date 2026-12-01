@@ -58,7 +58,10 @@ After the fixture pair, the run evaluates the fixture engine once per **status i
 `--status-inputs` (default `simcore/vehicles/fixtures/statuses/`), through the same phase runners as every
 candidate: child-process server phases, the real collectors and, from slice 2, `NodeAndPlaywrightRunner`.
 A model-fault input first records the fixture's streams with `streams record --engine fixture --fault
-<code>` into its work directory, and its server phases read them. An input's agreement phase runs
+<code>` into its work directory, and its server phases read them. A record that stops at a step fault (exit 1
+with 015's `streams record: <stream>: step <n> faulted: <code> at <path>` line) is not a crash: every check
+that steps that stream (scenario 8 and 10 step them all) is Fail `StepFaulted` `{stream, step, fault}` and the
+others `NotRun`, so the input is Failed as a step fault in the checks makes it (tasks.md T078). An input's agreement phase runs
 `flat-accel-30hz` only, because the fixture pair has already run every stream through every build. A
 stream-fault input (`stale-expected-hash`, `other-identity-stream`) holds no stream bytes: its
 `stream-mutation.json`, `{ "base": "flat-accel-30hz", "mutation": "expected-hash", "stepIndex": 14 }` (the

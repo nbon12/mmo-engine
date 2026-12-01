@@ -36,7 +36,11 @@ public sealed record LockCountResult
     /// <summary>The counted steps.</summary>
     public required int Steps { get; init; }
 
-    /// <summary>The counted steps that had a <c>vehicleInputRejections</c> event.</summary>
+    /// <summary>
+    /// The <c>vehicleInputRejections</c> events of the counted steps, one per rejected vehicle command (the
+    /// <c>&lt;r&gt; rejections</c> of <c>vehicles lockcount</c>'s line); any nonzero value means a counted step was not the
+    /// steady state's, which the command exits 2 for.
+    /// </summary>
     public required int Rejections { get; init; }
 
     /// <summary>The lock calls counted, every site's count summed.</summary>

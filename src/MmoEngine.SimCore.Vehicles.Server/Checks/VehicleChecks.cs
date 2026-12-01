@@ -113,6 +113,14 @@ public static class VehicleChecks
         return [.. selected.Select(scenario => Check(scenario, context))];
     }
 
+    /// <summary>
+    /// The named streams the check of <paramref name="scenario"/> steps (one of <see cref="Scenarios"/>), in the order it
+    /// reads them: so a step fault in one of them fails that check (the selection run's server-checks phase reads a faulted
+    /// <c>streams record</c> this way, tasks.md T078).
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="scenario"/> is not one of <see cref="Scenarios"/>.</exception>
+    public static ImmutableArray<string> NamedStreamsOf(string scenario) => [.. StreamsOf(scenario)];
+
     /// <summary>The named streams <paramref name="scenario"/> reads; US1.8 reads every stream of the folder, these among them.</summary>
     private static string[] StreamsOf(string scenario) => scenario switch
     {

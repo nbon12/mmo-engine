@@ -145,6 +145,12 @@ public sealed partial class VehiclesChecksCommandTests
     }
 
     /// <summary>
+    /// The rows of <see cref="AnOutputInAMissingDirectoryExitsTwoWithNothingWritten"/>: the option, <c>--out</c> or
+    /// <c>--json</c>, that names a file in a directory that does not exist.
+    /// </summary>
+    public static TheoryData<string> UnwritableOutputs => ["--out", "--json"];
+
+    /// <summary>
     /// The rows of <see cref="MissingStreamsExitTwo"/>: a <c>--streams</c> directory that does not exist, one that is
     /// empty, and a copy of the fixture's committed streams without <c>brake-to-stop.mmrs</c>.
     /// </summary>
@@ -390,6 +396,62 @@ public sealed partial class VehiclesChecksCommandTests
         Assert.DoesNotContain("vehicles checks: ", stdout, StringComparison.Ordinal);
         Assert.False(File.Exists(report), $"{label}: the --out file {report} was written");
         Assert.False(File.Exists(json), $"{label}: the --json file {json} was written");
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, <c>vehicles checks</c>: exit "2 cannot run (... an <c>--out</c> or <c>--json</c> file that
+    /// cannot be written ...), with nothing written". Given a working directory laid out as the repository, When
+    /// <c>vehicles checks --engine fixture --out &lt;file&gt; --json &lt;file&gt;</c> runs with the row's option naming a file
+    /// in a directory that does not exist and the other naming a file in a writable temporary directory, Then it exits 2,
+    /// prints <c>vehicles checks: &lt;option&gt; &lt;file&gt;: the file cannot be written (</c> on stderr and nothing on
+    /// stdout, and neither file exists afterwards: the writable one is not written either.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UnwritableOutputs))]
+    public void AnOutputInAMissingDirectoryExitsTwoWithNothingWritten(string unwritable)
+    {
+        using var layout = RepositoryLayout($"vehicles-checks-unwritable{unwritable}");
+        using var output = TempDirectories.Create($"vehicles-checks-unwritable{unwritable}-out");
+        var missing = output.Combine("missing", "file");
+        var report = unwritable == "--out" ? missing : output.Combine("checks.txt");
+        var json = unwritable == "--json" ? missing : output.Combine("checks.json");
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
+            layout.Path, NoEnvironment, "vehicles", "checks", "--engine", Fixture, "--out", report, "--json", json);
+
+        var label = $"simcore vehicles checks --engine fixture with {unwritable} in a missing directory (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.Contains(Lines(stderr), line => line.StartsWith($"vehicles checks: {unwritable} {missing}: the file cannot be written (", StringComparison.Ordinal));
+        Assert.Equal(string.Empty, stdout);
+        Assert.False(File.Exists(report), $"{label}: the --out file {report} was written");
+        Assert.False(File.Exists(json), $"{label}: the --json file {json} was written");
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, <c>vehicles checks</c>: exit 2 "with nothing written", when a file fails only once the
+    /// checks ran. Given a working directory laid out as the repository, When <c>vehicles checks --engine fixture --out
+    /// &lt;tmp&gt;/checks.txt --json &lt;tmp&gt;/&lt;250 letters&gt;.json</c> runs, a <c>--json</c> name of 255 characters that
+    /// the file system accepts but whose temporary file beside it (the name, a dot, 32 hex digits and <c>.tmp</c>) it
+    /// refuses as too long, so the checks run and only then does the <c>--json</c> file fail, Then it exits 2, prints
+    /// <c>vehicles checks: --json &lt;file&gt;: the file cannot be written (</c> on stderr and nothing on stdout, and the
+    /// <c>--out</c> file, which could have been written, does not exist, nor any temporary file in the directory.
+    /// </summary>
+    [Fact]
+    public void AnOutputThatFailsAfterTheChecksRanLeavesTheOtherUnwritten()
+    {
+        using var layout = RepositoryLayout("vehicles-checks-late-failure");
+        using var output = TempDirectories.Create("vehicles-checks-late-failure-out");
+        var report = output.Combine("checks.txt");
+        var json = output.Combine(new string('a', 250) + ".json");
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
+            layout.Path, NoEnvironment, "vehicles", "checks", "--engine", Fixture, "--out", report, "--json", json);
+
+        var label = $"simcore vehicles checks --engine fixture with a --json whose temporary file name is too long (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.Contains(Lines(stderr), line => line.StartsWith($"vehicles checks: --json {json}: the file cannot be written (", StringComparison.Ordinal));
+        Assert.Equal(string.Empty, stdout);
+        Assert.Empty(Directory.GetFileSystemEntries(output.Path));
     }
 
     /// <summary>

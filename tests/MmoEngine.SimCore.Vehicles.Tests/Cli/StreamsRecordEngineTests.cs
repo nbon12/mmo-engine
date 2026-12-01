@@ -45,6 +45,9 @@ public sealed partial class StreamsRecordEngineTests
 
     private const string Reason = "test";
 
+    /// <summary>A row value that stands for no <c>--out</c> option.</summary>
+    private const string NoOut = "(no --out)";
+
     /// <summary>The regeneration log's file name inside a streams folder.</summary>
     private const string RegenerationLog = "REGENERATIONS.md";
 
@@ -86,7 +89,9 @@ public sealed partial class StreamsRecordEngineTests
     /// <summary>
     /// Rows <c>(out, engine)</c>, <c>--out</c> relative to the working directory: the vehicle catalog's fixture folder
     /// and the vehicle catalog itself without <c>--engine</c>; 015's catalog and a folder under it, and Bepu's folder
-    /// and a folder under it, with <c>--engine fixture</c>.
+    /// and a folder under it, with <c>--engine fixture</c>; and the same folders cased differently (<c>Vehicles</c>,
+    /// <c>Streams</c>, <c>Bepu</c>), which a case-insensitive file system (APFS, NTFS) resolves to the guarded folders,
+    /// so they are refused on every host.
     /// </summary>
     public static TheoryData<string, string?> RefusedOuts => new()
     {
@@ -96,7 +101,22 @@ public sealed partial class StreamsRecordEngineTests
         { "simcore/streams/old", Fixture },
         { "simcore/vehicles/streams/bepu", Fixture },
         { "simcore/vehicles/streams/bepu/old", Fixture },
+        { "simcore/Vehicles/streams", null },
+        { "simcore/Streams", Fixture },
+        { "simcore/vehicles/streams/Bepu", Fixture },
     };
+
+    /// <summary>
+    /// Rows of <see cref="AModelFaultIsNotRecordedIntoTheCommittedFolder"/>: <see cref="NoOut"/>, no <c>--out</c> (the
+    /// engine's folder by default), and a folder under the engine's folder.
+    /// </summary>
+    public static TheoryData<string> CommittedFolderOuts => [NoOut, "simcore/vehicles/streams/fixture/old"];
+
+    /// <summary>
+    /// Rows of <see cref="AFaultThatKeepsTheIdentityRecordsIntoTheCommittedFolder"/>: <c>none</c> and an
+    /// identity-preserving browser fault, each of which keeps the identity the pin file gives.
+    /// </summary>
+    public static TheoryData<string> IdentityKeepingFaults => ["none", "browser-perturb-step-15"];
 
     /// <summary>
     /// contracts/vehicles-cli.md, "Regenerations with <c>--engine</c>": Given a working directory laid out as the
@@ -309,7 +329,8 @@ public sealed partial class StreamsRecordEngineTests
     /// contracts/vehicles-cli.md, "Regenerations with <c>--engine</c>": "<c>streams record</c> refuses, with exit 2 and
     /// nothing written, an <c>--out</c> that resolves to or under <c>simcore/vehicles/streams/</c> of the working
     /// directory without <c>--engine</c>, one that resolves to or under <c>simcore/streams/</c> with <c>--engine</c>, and
-    /// one under <c>simcore/vehicles/streams/&lt;other&gt;/</c> for another engine than <c>--engine</c>." Given a working
+    /// one under <c>simcore/vehicles/streams/&lt;other&gt;/</c> for another engine than <c>--engine</c>", the folders
+    /// "compared without regard to letter case". Given a working
     /// directory laid out as the repository, When <c>streams record [--engine fixture] --all --reason "test" --out
     /// &lt;row&gt;</c> runs in it, Then it exits 2, prints a <c>streams record: </c> line on stderr naming the folder,
     /// and no file under the working directory is added, changed or removed (so <c>--all</c> removed no stream of the
@@ -371,6 +392,63 @@ public sealed partial class StreamsRecordEngineTests
         ];
         Array.Sort(expected, StringComparer.Ordinal);
         Assert.Equal(expected, Differences(before, Snapshot(layout.Path)));
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, Faults ("a <c>--fault</c> that gives the fixture another identity than its pin file's
+    /// is refused, with exit 2 and nothing written, when <c>--out</c> resolves to or under the engine's committed folder
+    /// <c>simcore/vehicles/streams/&lt;engine&gt;</c>"): Given a working directory laid out as the repository, whose
+    /// <c>fixture.json</c> commits <c>fault</c> <c>none</c>, When <c>streams record --engine fixture --fault weak-brake
+    /// --all --reason "test"</c> runs with the row's <c>--out</c> (none, so the engine's folder, or a folder under it),
+    /// Then it exits 2, prints a <c>streams record: --fault weak-brake: </c> line on stderr naming
+    /// <c>simcore/vehicles/streams/fixture</c> and nothing on stdout, and no file under the working directory is added,
+    /// changed or removed: the committed fixture streams and their <c>REGENERATIONS.md</c> stay byte for byte.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CommittedFolderOuts))]
+    public void AModelFaultIsNotRecordedIntoTheCommittedFolder(string output)
+    {
+        using var layout = RepositoryLayout("streams-record-model-fault");
+        string[] args = output == NoOut
+            ? ["streams", "record", "--engine", Fixture, "--fault", "weak-brake", "--all", "--reason", Reason]
+            : ["streams", "record", "--engine", Fixture, "--fault", "weak-brake", "--all", "--reason", Reason, "--out", output];
+        var before = Snapshot(layout.Path);
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(layout.Path, NoEnvironment, args);
+
+        var label = $"simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.True(
+            stderr.Split('\n').Any(line => line.StartsWith("streams record: --fault weak-brake: ", StringComparison.Ordinal)
+                && line.Contains("simcore/vehicles/streams/fixture", StringComparison.Ordinal)),
+            $"{label}: no 'streams record: --fault weak-brake: ' line on stderr names simcore/vehicles/streams/fixture");
+        Assert.Equal(string.Empty, stdout);
+        Assert.Empty(Differences(before, Snapshot(layout.Path)));
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, Faults (an identity-preserving fault "keeps the fixture's identity and is inert on the
+    /// server"; <c>none</c> is "the fixture's identity and behavior with no fault"): Given a working directory laid out as
+    /// the repository with the fixture's committed streams, When <c>streams record --engine fixture --fault &lt;row&gt;
+    /// --scenario flat-accel-30hz --reason "test"</c> runs with no <c>--out</c>, into the engine's committed folder, Then
+    /// it is not refused: it exits 0, prints <c>flat-accel-30hz: unchanged; …</c> and the total <c>streams record: 1
+    /// streams, 0 changed, 0 added, 0 removed, 1 unchanged</c>, and no file under the working directory changes.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(IdentityKeepingFaults))]
+    public void AFaultThatKeepsTheIdentityRecordsIntoTheCommittedFolder(string fault)
+    {
+        using var layout = RepositoryLayout("streams-record-kept-identity");
+        var before = Snapshot(layout.Path);
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
+            layout.Path, NoEnvironment, "streams", "record", "--engine", Fixture, "--fault", fault, "--scenario", Scenario, "--reason", Reason);
+
+        var label = $"simcore streams record --engine fixture --fault {fault} --scenario {Scenario} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 0, $"{label}: exit {exit}, not 0");
+        Assert.StartsWith($"{Scenario}: unchanged; ", stdout, StringComparison.Ordinal);
+        Assert.EndsWith("streams record: 1 streams, 0 changed, 0 added, 0 removed, 1 unchanged\n", stdout, StringComparison.Ordinal);
+        Assert.Empty(Differences(before, Snapshot(layout.Path)));
     }
 
     // ---------------------------------------------------------------- helpers

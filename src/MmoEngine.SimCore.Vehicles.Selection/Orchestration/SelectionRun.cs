@@ -118,7 +118,11 @@ public sealed class SelectionRunOptions
 /// for a fixture candidate whose fault changes its identity: its streams are first recorded into
 /// <c>&lt;work&gt;/&lt;candidate&gt;/streams</c> with <c>simcore streams record --engine fixture --fault &lt;code&gt; --all</c>,
 /// as a model-fault status input's are, since the committed streams carry the unfaulted identity and would not be
-/// comparable, and the checks read them with <c>--streams</c>.</item>
+/// comparable, and the checks read them with <c>--streams</c>. A record that stops at a step fault (exit 1 with its
+/// <c>streams record: &lt;stream&gt;: step &lt;n&gt; faulted: &lt;code&gt; at &lt;path&gt;</c> line) is FR-037's
+/// <c>StepFaulted</c> <c>{stream, step, fault}</c> for every check that steps that stream, the others <c>NotRun</c>, so the
+/// candidate is Failed as a step fault in the checks makes it, not NotBuilt; any other record exit is the phase's
+/// failure.</item>
 /// <item><b>Lock test</b> (phase 5): <c>simcore vehicles lockcount --engine &lt;engine&gt;</c> with its <c>--fault</c>, read
 /// into US1 scenario 12's check (stream <c>steady-8</c>, measured <c>lockCalls</c>, bound <c>maxLockCalls</c> 0): a pass
 /// with no lock call, <c>TakesLock</c> naming the first counted site with one, or <c>StepFaulted</c> when a step of the
@@ -364,6 +368,11 @@ public static partial class SelectionRun
                 "--reason", $"selection run: {candidate.Name} with --fault {fault}", "--out", streams,
             ];
             var recorded = Launch(context, candidate, ServerChecksPhase, record, environment, RecordTimeout);
+            if (!recorded.TimedOut && recorded.ExitCode == 1 && RecordFault(recorded) is { } recordFault)
+            {
+                return (RecordFaulted(recordFault.Stream, recordFault.Step, recordFault.Fault, fault), [], null);
+            }
+
             if (recorded.TimedOut || recorded.ExitCode != 0)
             {
                 return ([], [], Failure(context, ServerChecksPhase, record, recorded, RecordTimeout));
@@ -402,6 +411,47 @@ public static partial class SelectionRun
         var additional = read.Where(r => !VehicleChecks.Scenarios.Contains(r.Scenario, StringComparer.Ordinal)).ToArray();
         return (known, additional, null);
     }
+
+    /// <summary>
+    /// The step fault a <c>streams record</c> child that exited 1 reports on stderr, <c>streams record: &lt;stream&gt;:
+    /// step &lt;n&gt; faulted: &lt;code&gt; at &lt;path&gt;</c> (specs/015-shared-simulation-core/contracts/simcore-cli.md,
+    /// streams record step 3) for one of the vehicle catalog's streams, or null.
+    /// </summary>
+    private static (string Stream, uint Step, string Fault)? RecordFault(ChildProcessResult result)
+    {
+        foreach (var line in Lines(result.Stderr))
+        {
+            if (RecordFaultedLine().Match(line) is { Success: true } faulted
+                && VehicleScenarioCatalog.Names.Contains(faulted.Groups["stream"].Value, StringComparer.Ordinal))
+            {
+                return (faulted.Groups["stream"].Value, uint.Parse(faulted.Groups["step"].Value, CultureInfo.InvariantCulture), faulted.Groups["fault"].Value);
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// US1 scenarios 1 to 11 when recording the faulted fixture's streams stopped at a step fault in
+    /// <paramref name="stream"/>: FR-037's <c>StepFaulted</c> <c>{stream, step, fault}</c> for every check that steps
+    /// that stream (<see cref="VehicleChecks.NamedStreamsOf"/>; US1.8 and US1.10 step them all), so the candidate is
+    /// Failed, not NotBuilt, as a step fault in the checks themselves makes it; and every other check <c>NotRun</c>, since
+    /// the record stopped before its streams existed. No check measured anything, so none carries values or bounds.
+    /// </summary>
+    private static CheckResult[] RecordFaulted(string stream, uint step, string fault, string candidateFault) =>
+    [
+        .. VehicleChecks.Scenarios.Select(scenario => VehicleChecks.NamedStreamsOf(scenario).Contains(stream, StringComparer.Ordinal)
+            ? new CheckResult
+            {
+                Scenario = scenario,
+                Stream = stream,
+                Verdict = CheckVerdict.Fail,
+                Failure = new CheckFailure { Reason = CheckReasons.StepFaulted, Stream = stream, Step = step, Fault = fault },
+            }
+            : NotRun(scenario, string.Create(
+                CultureInfo.InvariantCulture,
+                $"{ServerChecksPhase}: simcore streams record --fault {candidateFault} stopped at {stream} step {step}, so the streams this check reads were not recorded"))),
+    ];
 
     /// <summary>Phase 5: the lock test in a child process, read into US1 scenario 12's check.</summary>
     private static (CheckResult? Check, LockCountResult? Count, PhaseFailure? Failure) LockTest(
@@ -577,6 +627,9 @@ public static partial class SelectionRun
 
     [GeneratedRegex(@"^(?<engine>\S+): (?<source>steady-[0-9]+) step (?<step>[0-9]+) faulted: (?<fault>.+)$", RegexOptions.CultureInvariant)]
     private static partial Regex FaultedLine();
+
+    [GeneratedRegex(@"^streams record: (?<stream>[a-z0-9-]+): step (?<step>[0-9]+) faulted: (?<fault>.+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex RecordFaultedLine();
 
     [GeneratedRegex(@"^(?<function>.+): (?<count>[0-9]+)$", RegexOptions.CultureInvariant)]
     private static partial Regex SiteLine();
