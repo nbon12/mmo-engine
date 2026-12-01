@@ -1821,3 +1821,38 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   catalog to be the only naming file and to hold no file-writing text, and `StreamsCommand.cs` to take its constant from
   the catalog, beside its unchanged rule that `StreamsCommand.cs` writes only through `StreamFiles.WriteCommitted`, once;
   vehicles-cli.md says so, and `EngineCatalogStreamsTests` covers the new member.
+- T096, T097 (Phase 5 red check): the tests settle what the contract left open, and decision-record.md now says it.
+  `DecisionRecord.ConditionalOn`, `ProvisionalCondition` and `ProvisionalGivesUp` (in
+  `MmoEngine.SimCore.Vehicles.Selection.Decision`) hold the record's fixed texts, so the tests compare the constants
+  with the contract's text rather than only the file. A `reasoning[]` entry's `lowestBrotli` is `{candidate,
+  brotliBytes}`; `lowestBrotli` and `brotliTied` are null when the cost band holds one candidate; `tieBreak` is non-null
+  exactly when rule step 1.4 decides; the `nonExactBepu` and `none` branches form no set. `gate9.statement` names each
+  BitExact mode followed by its winner and uses three fixed phrases, so a test can check it without matching a whole
+  sentence. `provenance.engines` is each candidate's `identity`, `decidingNumbers[]` has one entry per mode and
+  candidate, and `amendmentCandidates[]` one per component, version, expression and candidate that needs it. The rule
+  tests run `decide` in a fresh child process at the repository root, and `TheRecordsFingerprintIsTheReports` gives
+  each report fingerprint values no repository has, so a `decide` that recomputed the fingerprint would fail it.
+- T098 (Phase 5 red check): `SimCoreVersion.VehicleRulesRevision` is a constant no file holds, so the revision row goes
+  through a seam, `VehiclesCommand.CheckStale(record, repositoryRoot, recompute, stdout, stderr, logger)`, the command
+  after option parsing with the recomputation passed in; every other row runs the real command in a child process
+  whose working directory is a repository copy. A `stale:` line's `<input>` follows the fingerprint's members
+  (`engine <engine>`, `vehicleRulesRevision`, `vehicleConfig`, `selectionConfig`, `stream <path>`), with `none` for a
+  null engine fingerprint or a stream on one side only, in the fingerprint's order. An invalid record is one that
+  does not parse, has no `fingerprint` or has a `formatVersion` other than 1; a named record that is missing never
+  falls back to the default path, which its row checks by putting a current record there.
+- T099, T100, T100a (Phase 5 red check): these files name no new type, so they are red at run time: `vehicles
+  decide` and `vehicles decision` are unknown to 015's parser, and the fixtures are not committed. `decide` reads its
+  report as `validate-report` does (16 MiB, `SelectionReportValidator.ValidateUtf8`), so a file that is not JSON is a
+  report that fails validation (exit 1) and a missing, directory or oversized file is unreadable (exit 2, a `vehicles
+  decide: ` line), and an exit-2 row asserts that refusal and no `Unrecognized command or argument`. The gate plan's
+  line has no whitespace and its `require` values are FR-018's required builds per mode.
+- T100a (Phase 5 red check): an `evidence.parallelPhases` entry is `candidate` followed by every member of that
+  candidate's `parallelEvidence`, `citation` included, as the rule table says; the record example showed a `note` member
+  and no `citation`, and now follows the table. A `winnerLoadsExactlyOnServer` entry is exactly `{candidate,
+  serverResetEquivalent}`, one per distinct winner. Each evidence row also decides a changed copy, which may differ
+  from the first record only in that row's `evidence` member, so the rule is shown never to read a check, the evidence
+  run or the pin.
+- Phase 5 checkpoint (red check): the checkpoint's filter was `FullyQualifiedName~Decision`, which also matches Phase 4's
+  `SelectionRunInputTests.TheDecisionNeverReadsFixtureInputs`; that test runs the whole selection over the status inputs
+  and passes only from T119, so Phase 5's checkpoint could not pass. The filter now names the `Decision` folder's
+  namespace, `FullyQualifiedName~Vehicles.Tests.Decision.`, beside `VehiclesDecideCommand`.

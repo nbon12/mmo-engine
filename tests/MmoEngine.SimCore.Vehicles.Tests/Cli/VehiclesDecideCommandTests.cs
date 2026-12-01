@@ -1,0 +1,534 @@
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using MmoEngine.SimCore.Tests.Support;
+using MmoEngine.SimCore.Vehicles.Selection.Report;
+
+namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
+
+/// <summary>
+/// <c>simcore vehicles decide --report &lt;file&gt; --out &lt;file&gt; [--fixtures]</c>, its exit codes and its output
+/// (FR-037: "The decision command exits 0 for every outcome, None included. It exits 1 when its input report fails
+/// validation, and 2 on a usage error or an unreadable input."; specs/016-vehicle-physics-selection/contracts/decision-record.md
+/// #exit-codes-and-output: "1 when the report fails validation (its <c>path: problem</c> lines are printed and nothing is
+/// written) [...] Output: one line per mode, <c>&lt;mode&gt;: &lt;outcome&gt; &lt;winner|-&gt;</c>, then <c>decision:
+/// &lt;conditional|unconditional&gt;; provisional: &lt;yes|no&gt;</c>. With <c>--fixtures</c>, it decides over the report's
+/// fixture pair instead of the real candidates, which the selection's fixture self-check uses."; contracts/vehicles-cli.md
+/// #vehicles-commands; tasks.md T100, made green by T101). US3 scenario 5's "The decision command exits 0" is
+/// <see cref="DecideExitsZeroForEveryOutcomeNoneIncluded"/>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The reports are the committed decision fixture reports, <c>simcore/vehicles/fixtures/decision/&lt;case&gt;.report.json</c>
+/// (contracts/decision-record.md#fixture-reports; tasks.md T101 commits them), named by absolute path and only read; every
+/// record and every changed copy is written in the row's own temporary directory. The command runs in process
+/// (<see cref="SimcoreCli.Run"/>), since it reads only its <c>--report</c> and never the repository.
+/// </para>
+/// <para>
+/// The outcomes a row expects are the contract's for its case: <c>nonexact-bepu</c> NonExact (Bepu) in every mode, as US3
+/// scenario 4 and tasks.md T096 describe it, unconditional and provisional; <c>none-every-mode</c> None in every mode;
+/// <c>mixed-mode</c> None in <c>interp-prebuilt</c> and <c>interp-relinked</c> and NonExact (Bepu) in <c>aot</c>;
+/// <c>mixed-winners</c> BitExact with Bepu in the two interpreted modes and Jolt in <c>aot</c>; <c>partial-bitexact</c>
+/// BitExact with Jolt in the two interpreted modes and None in <c>aot</c>; <c>one-qualified</c> BitExact in every mode, its
+/// one candidate left to the fixture. The contract leaves the modes of <c>none-bepu-beyond-bound</c>,
+/// <c>none-bepu-failed</c>, <c>none-bepu-notbuilt</c> and <c>none-bepu-licenseblocked</c> to their fixtures, so their
+/// rows require a None in at least one mode.
+/// </para>
+/// <para>
+/// Settled here (tasks.md T100, for T101): the report is validated as <c>vehicles select validate-report</c> validates it,
+/// through <see cref="SelectionReportValidator.ValidateUtf8"/> on at most <see cref="SelectionReportValidator.MaxFileLength"/>
+/// bytes, so a file that is not JSON is a report that fails validation (exit 1, its one <c>$: is not valid JSON (…)</c>
+/// line), while a file that cannot be read, a directory, or one over the limit, even a valid report padded past it, is an
+/// unreadable input (exit 2). The problems are printed on stdout, exactly the validator's lines in its order, and nothing
+/// else; a refusal of an unreadable input is a <c>vehicles decide: </c> line on stderr naming the file, as every other
+/// <c>vehicles</c> command refuses its inputs; the options are declared as the other commands declare theirs, so a missing
+/// one is System.CommandLine's required-option error and an empty path 015's empty-path error. For
+/// <see cref="FixturesFlagDecidesOverTheFixturePair"/>, the decision fixture reports carry the fixture pair as a selection
+/// run gives it: <c>fixture</c> Qualified and <c>fixture-perturbed</c> Diverged in every mode (the row checks its Given).
+/// </para>
+/// <para>
+/// Every exit-2 row also asserts that stderr does not hold <see cref="UnknownArgument"/>: 015's parse error for a command
+/// it does not know also exits 2, so only the command's own refusal passes those rows (the exit-0 and exit-1 rows assert
+/// the same, so a failure names the missing command plainly).
+/// </para>
+/// </remarks>
+public sealed class VehiclesDecideCommandTests
+{
+    /// <summary>The committed decision fixture reports' folder, relative to the repository root.</summary>
+    private const string FixtureReports = "simcore/vehicles/fixtures/decision";
+
+    /// <summary>A valid fixture report, which the invalid copies and the refusal rows start from.</summary>
+    private const string ValidCase = "one-qualified";
+
+    /// <summary>The start of the command's own refusal of an input it cannot read.</summary>
+    private const string RefusalPrefix = "vehicles decide: ";
+
+    /// <summary>
+    /// The start of the parse error <c>simcore</c> logs for a command, option or value it does not know (015's CLI,
+    /// System.CommandLine's text). It also exits 2, so an exit-2 row asserts its stderr does not hold it.
+    /// </summary>
+    private const string UnknownArgument = "Unrecognized command or argument";
+
+    /// <summary>The three build modes, in the report's and the record's order (FR-018).</summary>
+    private static readonly string[] Modes = ["interp-prebuilt", "interp-relinked", "aot"];
+
+    /// <summary>The real candidates, the only winners without <c>--fixtures</c> (FR-026: the fixtures never take part).</summary>
+    private static readonly string[] RealCandidates = ["bepu", "jolt", "rapier"];
+
+    /// <summary>The three outcomes of contracts/decision-record.md#the-rule-per-mode.</summary>
+    private static readonly string[] OutcomeNames = ["BitExact", "NonExact", "None"];
+
+    /// <summary>What an existing file at <c>--out</c> holds before a run that must write nothing.</summary>
+    private static readonly byte[] PreviousRecord = Encoding.UTF8.GetBytes("{ \"previous\": \"a record no run of this test writes\" }\n");
+
+    private static readonly JsonSerializerOptions Indented = new() { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>
+    /// Rows <c>(given, fixture case, each mode's outcome in mode order, or null where the contract leaves the modes to the
+    /// fixture and the row requires a None in at least one)</c>: BitExact, NonExact and None, each in every mode, None
+    /// beside NonExact, and US3 scenario 5's four None fixtures.
+    /// </summary>
+    public static TheoryData<string, string, string[]?> Outcomes => new()
+    {
+        { "BitExact in every mode (US3 scenario 1)", "one-qualified", ["BitExact", "BitExact", "BitExact"] },
+        { "NonExact in every mode (US3 scenario 4)", "nonexact-bepu", ["NonExact", "NonExact", "NonExact"] },
+        { "None in every mode (US3 scenario 5)", "none-every-mode", ["None", "None", "None"] },
+        { "None and NonExact (US3 scenario 6)", "mixed-mode", ["None", "None", "NonExact"] },
+        { "None, Bepu beyond a bound (US3 scenario 5)", "none-bepu-beyond-bound", null },
+        { "None, Bepu Failed (US3 scenario 5)", "none-bepu-failed", null },
+        { "None, Bepu NotBuilt (US3 scenario 5)", "none-bepu-notbuilt", null },
+        { "None, Bepu LicenseBlocked (US3 scenario 5)", "none-bepu-licenseblocked", null },
+    };
+
+    /// <summary>The defects that make a copy of the valid fixture report fail validation.</summary>
+    public static TheoryData<string> Defects =>
+    [
+        "a candidate without its last mode's status",
+        "no fingerprint",
+        "the fixtures out of order",
+        "not JSON",
+    ];
+
+    /// <summary>The usage errors and unreadable inputs, each of which exits 2.</summary>
+    public static TheoryData<string> Refusals =>
+    [
+        "no --report",
+        "no --out",
+        "an empty --report",
+        "an empty --out",
+        "a --report that does not exist",
+        "a --report that is a directory",
+        "a valid --report padded past 16 MiB",
+    ];
+
+    /// <summary>Rows <c>(fixture case, stdout's lines)</c>: every combination of conditional and provisional.</summary>
+    public static TheoryData<string, string[]> Outputs => new()
+    {
+        {
+            "none-every-mode",
+            ["interp-prebuilt: None -", "interp-relinked: None -", "aot: None -", "decision: unconditional; provisional: no"]
+        },
+        {
+            "nonexact-bepu",
+            ["interp-prebuilt: NonExact bepu", "interp-relinked: NonExact bepu", "aot: NonExact bepu", "decision: unconditional; provisional: yes"]
+        },
+        {
+            "mixed-mode",
+            ["interp-prebuilt: None -", "interp-relinked: None -", "aot: NonExact bepu", "decision: conditional; provisional: yes"]
+        },
+        {
+            "mixed-winners",
+            ["interp-prebuilt: BitExact bepu", "interp-relinked: BitExact bepu", "aot: BitExact jolt", "decision: conditional; provisional: no"]
+        },
+        {
+            "partial-bitexact",
+            ["interp-prebuilt: BitExact jolt", "interp-relinked: BitExact jolt", "aot: None -", "decision: conditional; provisional: no"]
+        },
+    };
+
+    /// <summary>
+    /// FR-037's first exit code and US3 scenario 5's last sentence ("The decision command exits 0"). Given the row's
+    /// committed fixture report, whose outcomes are the row's (BitExact, NonExact or None in every mode, None beside
+    /// NonExact, or one of the four None fixtures of US3 scenario 5), When <c>simcore vehicles decide --report &lt;it&gt; --out
+    /// &lt;tmp&gt;</c> runs, Then it exits 0, with no parse error, and writes the record at <c>--out</c>, whose
+    /// <c>outcomes</c> are one per mode in mode order with the row's outcomes (for the four None fixtures, a None in at least
+    /// one mode), a None with no winner and any other outcome with a real candidate; and stdout's first three lines are the
+    /// record's outcomes as <c>&lt;mode&gt;: &lt;outcome&gt; &lt;winner|-&gt;</c>, then its summary line.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Outcomes))]
+    public void DecideExitsZeroForEveryOutcomeNoneIncluded(string given, string fixtureCase, string[]? outcomes)
+    {
+        using var work = TempDirectories.Create("vehicles-decide-outcome");
+        var output = work.Combine("decision.json");
+
+        var (exit, stdout, stderr) = Decide(ReportPath(fixtureCase), output);
+
+        Assert.True(exit == 0, Log($"vehicles decide on {fixtureCase} ({given})", exit, 0, stdout, stderr));
+        Assert.DoesNotContain(UnknownArgument, stderr, StringComparison.Ordinal);
+        Assert.True(File.Exists(output), $"vehicles decide on {fixtureCase} exited 0 but wrote no record at --out {output}");
+        var entries = RecordOutcomes(ReadObject(output));
+        Assert.Equal(Modes, entries.Select(entry => entry.Mode).ToArray());
+        foreach (var entry in entries)
+        {
+            Assert.True(
+                OutcomeNames.Contains(entry.Outcome, StringComparer.Ordinal),
+                $"{fixtureCase}'s record gives {entry.Mode} the outcome {entry.Outcome}, which is none of BitExact, NonExact and None");
+            Assert.True(
+                entry.Outcome == "None" ? entry.Winner is null : entry.Winner is not null && RealCandidates.Contains(entry.Winner, StringComparer.Ordinal),
+                $"{fixtureCase}'s record gives {entry.Mode} {entry.Outcome} with the winner {entry.Winner ?? "null"}: None has no winner, and every other outcome a real candidate");
+        }
+
+        if (outcomes is null)
+        {
+            Assert.True(
+                entries.Any(entry => entry.Outcome == "None"),
+                $"{fixtureCase} ({given}) should give None in at least one mode; its record gives {string.Join(", ", ModeLines(entries))}");
+        }
+        else
+        {
+            Assert.Equal(outcomes, entries.Select(entry => entry.Outcome).ToArray());
+        }
+
+        var lines = StdoutLines(stdout);
+        Assert.True(lines.Length == Modes.Length + 1, $"vehicles decide on {fixtureCase} printed {lines.Length} lines, not {Modes.Length + 1}; stdout: {stdout}");
+        Assert.Equal(ModeLines(entries), lines[..Modes.Length]);
+        Assert.StartsWith("decision: ", lines[^1], StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// FR-037's second exit code and contracts/decision-record.md: "1 when the report fails validation (its <c>path:
+    /// problem</c> lines are printed and nothing is written)". Given a copy of the valid fixture report <c>one-qualified</c>
+    /// (which itself validates) with the row's defect (a candidate without its last mode's status, no <c>fingerprint</c>,
+    /// the fixtures out of order, or the first half of its text, which is not JSON), whose problems
+    /// <see cref="SelectionReportValidator.ValidateUtf8"/> lists, When <c>vehicles decide</c> runs on it, first with an
+    /// <c>--out</c> where no file is, then with an <c>--out</c> that holds an earlier record, Then each run exits 1 with no
+    /// parse error, stdout is exactly the problems as <c>path: problem</c> lines in the validator's order, and nothing is
+    /// written: the first <c>--out</c>'s folder stays empty, with no record and no staged file, and the earlier record keeps
+    /// its bytes and stays the one file of its folder.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Defects))]
+    public void AnInvalidReportExitsOneAndWritesNothing(string defect)
+    {
+        var valid = RepoPaths.ReadAllBytes(Split(ReportRelative(ValidCase)));
+        var validProblems = SelectionReportValidator.ValidateUtf8(valid);
+        Assert.True(
+            validProblems.Count == 0,
+            $"{ValidCase}.report.json should validate, so that the row's defect is its copy's only problem; it has:{Environment.NewLine}{string.Join(Environment.NewLine, validProblems)}");
+
+        using var work = TempDirectories.Create("vehicles-decide-invalid");
+        var report = work.Combine("invalid.report.json");
+        File.WriteAllBytes(report, WithDefect(defect, valid));
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(report));
+        Assert.True(problems.Count > 0, $"the copy with {defect} should fail validation");
+        var expected = string.Concat(problems.Select(problem => problem + "\n"));
+
+        var absentFolder = Directory.CreateDirectory(work.Combine("absent")).FullName;
+        var absent = Path.Combine(absentFolder, "decision.json");
+        var first = Decide(report, absent);
+
+        Assert.True(first.Exit == 1, Log($"vehicles decide on a report with {defect}, no file at --out", first.Exit, 1, first.Stdout, first.Stderr));
+        Assert.DoesNotContain(UnknownArgument, first.Stderr, StringComparison.Ordinal);
+        Assert.Equal(expected, first.Stdout);
+        Assert.True(
+            Directory.GetFileSystemEntries(absentFolder).Length == 0,
+            $"vehicles decide on a report with {defect} wrote {string.Join(", ", Directory.GetFileSystemEntries(absentFolder))}; it must write nothing");
+
+        var existingFolder = Directory.CreateDirectory(work.Combine("existing")).FullName;
+        var existing = Path.Combine(existingFolder, "decision.json");
+        File.WriteAllBytes(existing, PreviousRecord);
+        var second = Decide(report, existing);
+
+        Assert.True(second.Exit == 1, Log($"vehicles decide on a report with {defect}, a record at --out", second.Exit, 1, second.Stdout, second.Stderr));
+        Assert.DoesNotContain(UnknownArgument, second.Stderr, StringComparison.Ordinal);
+        Assert.Equal(expected, second.Stdout);
+        Assert.Equal(PreviousRecord, File.ReadAllBytes(existing));
+        Assert.Equal([existing], Directory.GetFileSystemEntries(existingFolder));
+    }
+
+    /// <summary>
+    /// FR-037's third exit code: "2 on a usage error or an unreadable input". Given the row's command line (no
+    /// <c>--report</c>, no <c>--out</c>, an empty <c>--report</c> or <c>--out</c>, a <c>--report</c> that does not exist or is
+    /// a directory, or the valid fixture report <c>one-qualified</c> padded with spaces past
+    /// <see cref="SelectionReportValidator.MaxFileLength"/> bytes, still a valid report but over the limit of a selection
+    /// report's bounded read), When <c>vehicles decide</c> runs, Then it exits 2, prints nothing on stdout, writes nothing in
+    /// <c>--out</c>'s folder, and stderr holds the command's own refusal and no parse error for an unknown command: the
+    /// missing option named as required, 015's empty-path error naming the option (<c>&lt;option&gt;: the path must not be
+    /// empty or whitespace</c>), or a <c>vehicles decide: </c> line naming the file it cannot read.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Refusals))]
+    public void AUsageErrorOrUnreadableInputExitsTwo(string row)
+    {
+        using var work = TempDirectories.Create("vehicles-decide-usage");
+        var outFolder = Directory.CreateDirectory(work.Combine("out")).FullName;
+        var output = Path.Combine(outFolder, "decision.json");
+        var valid = ReportPath(ValidCase);
+
+        string[] arguments;
+        Action<string> refusal;
+        switch (row)
+        {
+            case "no --report":
+                arguments = ["--out", output];
+                refusal = error => AssertRequired(error, "--report");
+                break;
+
+            case "no --out":
+                arguments = ["--report", valid];
+                refusal = error => AssertRequired(error, "--out");
+                break;
+
+            case "an empty --report":
+                arguments = ["--report", string.Empty, "--out", output];
+                refusal = error => Assert.Contains("--report: the path must not be empty or whitespace", error, StringComparison.Ordinal);
+                break;
+
+            case "an empty --out":
+                arguments = ["--report", valid, "--out", string.Empty];
+                refusal = error => Assert.Contains("--out: the path must not be empty or whitespace", error, StringComparison.Ordinal);
+                break;
+
+            case "a --report that does not exist":
+                {
+                    var missing = work.Combine("missing.report.json");
+                    arguments = ["--report", missing, "--out", output];
+                    refusal = error => AssertRefusedNaming(error, missing);
+                    break;
+                }
+
+            case "a --report that is a directory":
+                {
+                    var directory = Directory.CreateDirectory(work.Combine("a-directory.report.json")).FullName;
+                    arguments = ["--report", directory, "--out", output];
+                    refusal = error => AssertRefusedNaming(error, directory);
+                    break;
+                }
+
+            case "a valid --report padded past 16 MiB":
+                {
+                    var oversized = work.Combine("oversized.report.json");
+                    WritePaddedPastTheLimit(oversized, RepoPaths.ReadAllBytes(Split(ReportRelative(ValidCase))));
+                    arguments = ["--report", oversized, "--out", output];
+                    refusal = error => AssertRefusedNaming(error, oversized);
+                    break;
+                }
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(row), row, "Unknown row.");
+        }
+
+        var (exit, stdout, stderr) = SimcoreCli.Run(["vehicles", "decide", .. arguments]);
+
+        Assert.True(exit == 2, Log($"vehicles decide with {row}", exit, 2, stdout, stderr));
+        Assert.Equal(string.Empty, stdout);
+        Assert.DoesNotContain(UnknownArgument, stderr, StringComparison.Ordinal);
+        refusal(stderr);
+        Assert.True(
+            Directory.GetFileSystemEntries(outFolder).Length == 0,
+            $"vehicles decide with {row} wrote {string.Join(", ", Directory.GetFileSystemEntries(outFolder))}; it must write nothing");
+    }
+
+    /// <summary>
+    /// contracts/decision-record.md's output: "one line per mode, <c>&lt;mode&gt;: &lt;outcome&gt; &lt;winner|-&gt;</c>, then
+    /// <c>decision: &lt;conditional|unconditional&gt;; provisional: &lt;yes|no&gt;</c>". Given the row's committed fixture
+    /// report (None in every mode; NonExact Bepu in every mode; None, None and NonExact Bepu; Bepu, Bepu and Jolt BitExact;
+    /// Jolt, Jolt BitExact and None), When <c>vehicles decide</c> runs, Then it exits 0 and stdout is exactly the row's four
+    /// lines, each ending in LF: its three mode lines in mode order, a None as <c>None -</c>, then the summary, conditional
+    /// when the outcome or the winner differs between modes and provisional yes when any mode is NonExact. The lines are the
+    /// written record's: its <c>outcomes</c>, its <c>conditional</c>, and its <c>provisional</c> (yes when it is not null).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Outputs))]
+    public void OutputIsOneLinePerModeThenTheSummary(string fixtureCase, string[] lines)
+    {
+        using var work = TempDirectories.Create("vehicles-decide-output");
+        var output = work.Combine("decision.json");
+
+        var (exit, stdout, stderr) = Decide(ReportPath(fixtureCase), output);
+
+        Assert.True(exit == 0, Log($"vehicles decide on {fixtureCase}", exit, 0, stdout, stderr));
+        Assert.Equal(string.Concat(lines.Select(line => line + "\n")), stdout);
+        Assert.True(File.Exists(output), $"vehicles decide on {fixtureCase} exited 0 but wrote no record at --out {output}");
+        var record = ReadObject(output);
+        Assert.Equal(lines[..Modes.Length], ModeLines(RecordOutcomes(record)));
+        Assert.Equal(lines[^1], SummaryLine(record));
+    }
+
+    /// <summary>
+    /// contracts/decision-record.md: "With <c>--fixtures</c>, it decides over the report's fixture pair instead of the real
+    /// candidates, which the selection's fixture self-check uses"; contracts/vehicles-cli.md, <c>vehicles select
+    /// check-fixtures</c>: "<c>decide --fixtures</c> giving <c>fixture</c> with BitExact". Given the committed fixture report
+    /// <c>none-every-mode</c>, whose real candidates give None in every mode and whose <c>fixtures</c> are <c>fixture</c>,
+    /// Qualified in every mode, and <c>fixture-perturbed</c>, Diverged in every mode, When <c>vehicles decide --fixtures</c>
+    /// runs on it, Then it exits 0, prints <c>&lt;mode&gt;: BitExact fixture</c> for each mode and <c>decision: unconditional;
+    /// provisional: no</c>, and its record's <c>outcomes</c> are BitExact with the winner <c>fixture</c> in every mode; and
+    /// without <c>--fixtures</c> the same report gives None in every mode, so the flag, not the report, chose the candidates.
+    /// </summary>
+    [Fact]
+    public void FixturesFlagDecidesOverTheFixturePair()
+    {
+        const string fixtureCase = "none-every-mode";
+        var report = ReportPath(fixtureCase);
+        AssertTheFixturePairIsQualifiedAndDiverged(fixtureCase, ReadObject(report));
+        using var work = TempDirectories.Create("vehicles-decide-fixtures");
+        var fixturesRecord = work.Combine("fixtures.decision.json");
+        var candidatesRecord = work.Combine("candidates.decision.json");
+
+        var fixtures = SimcoreCli.Run("vehicles", "decide", "--report", report, "--out", fixturesRecord, "--fixtures");
+        var candidates = Decide(report, candidatesRecord);
+
+        Assert.True(fixtures.Exit == 0, Log($"vehicles decide --fixtures on {fixtureCase}", fixtures.Exit, 0, fixtures.Stdout, fixtures.Stderr));
+        Assert.Equal(
+            "interp-prebuilt: BitExact fixture\ninterp-relinked: BitExact fixture\naot: BitExact fixture\ndecision: unconditional; provisional: no\n",
+            fixtures.Stdout);
+        Assert.True(File.Exists(fixturesRecord), $"vehicles decide --fixtures on {fixtureCase} exited 0 but wrote no record at --out {fixturesRecord}");
+        Assert.Equal(
+            Modes.Select(mode => new ModeOutcome(mode, "BitExact", "fixture")).ToArray(),
+            RecordOutcomes(ReadObject(fixturesRecord)));
+
+        Assert.True(candidates.Exit == 0, Log($"vehicles decide on {fixtureCase}", candidates.Exit, 0, candidates.Stdout, candidates.Stderr));
+        Assert.Equal(
+            "interp-prebuilt: None -\ninterp-relinked: None -\naot: None -\ndecision: unconditional; provisional: no\n",
+            candidates.Stdout);
+    }
+
+    /// <summary>One mode's entry of the record's <c>outcomes</c>.</summary>
+    private sealed record ModeOutcome(string Mode, string Outcome, string? Winner);
+
+    /// <summary>Runs <c>simcore vehicles decide --report &lt;report&gt; --out &lt;output&gt;</c> in process.</summary>
+    private static (int Exit, string Stdout, string Stderr) Decide(string report, string output) =>
+        SimcoreCli.Run("vehicles", "decide", "--report", report, "--out", output);
+
+    /// <summary>The record's <c>outcomes</c>, in its order.</summary>
+    private static ModeOutcome[] RecordOutcomes(JsonObject record)
+    {
+        var outcomes = Assert.IsType<JsonArray>(record["outcomes"]);
+        return
+        [
+            .. outcomes.Select(entry => new ModeOutcome(
+                Text(entry?["mode"]),
+                Text(entry?["outcome"]),
+                entry?["winner"] is { } winner ? Text(winner) : null)),
+        ];
+    }
+
+    /// <summary>The outcomes as the command prints them: <c>&lt;mode&gt;: &lt;outcome&gt; &lt;winner|-&gt;</c>.</summary>
+    private static string[] ModeLines(IEnumerable<ModeOutcome> outcomes) =>
+        [.. outcomes.Select(entry => $"{entry.Mode}: {entry.Outcome} {entry.Winner ?? "-"}")];
+
+    /// <summary>The summary line the record gives: <c>decision: &lt;conditional|unconditional&gt;; provisional: &lt;yes|no&gt;</c>.</summary>
+    private static string SummaryLine(JsonObject record)
+    {
+        var conditional = record["conditional"]?.GetValueKind() == JsonValueKind.True;
+        var provisional = record["provisional"] is not null;
+        return $"decision: {(conditional ? "conditional" : "unconditional")}; provisional: {(provisional ? "yes" : "no")}";
+    }
+
+    /// <summary>
+    /// The row's Given for <see cref="FixturesFlagDecidesOverTheFixturePair"/>: the report's <c>fixtures</c> are
+    /// <c>fixture</c>, Qualified in every mode, and <c>fixture-perturbed</c>, Diverged in every mode.
+    /// </summary>
+    private static void AssertTheFixturePairIsQualifiedAndDiverged(string fixtureCase, JsonObject report)
+    {
+        var fixtures = Assert.IsType<JsonArray>(report["fixtures"]);
+        Assert.Equal(["fixture", "fixture-perturbed"], fixtures.Select(entry => Text(entry?["candidate"])).ToArray());
+        string[] Statuses(JsonNode? entry) =>
+            [.. Assert.IsType<JsonArray>(entry?["statuses"]).Select(status => $"{Text(status?["mode"])} {Text(status?["status"])}")];
+        Assert.True(
+            Statuses(fixtures[0]).SequenceEqual(Modes.Select(mode => $"{mode} Qualified"), StringComparer.Ordinal),
+            $"{fixtureCase}.report.json's fixture should be Qualified in every mode, as a selection run gives it; it is {string.Join(", ", Statuses(fixtures[0]))}");
+        Assert.True(
+            Statuses(fixtures[1]).SequenceEqual(Modes.Select(mode => $"{mode} Diverged"), StringComparer.Ordinal),
+            $"{fixtureCase}.report.json's fixture-perturbed should be Diverged in every mode, as a selection run gives it; it is {string.Join(", ", Statuses(fixtures[1]))}");
+    }
+
+    /// <summary>The valid report's bytes with the row's defect.</summary>
+    private static byte[] WithDefect(string defect, byte[] valid)
+    {
+        var text = Encoding.UTF8.GetString(valid);
+        if (defect == "not JSON")
+        {
+            return Encoding.UTF8.GetBytes(text[..(text.Length / 2)]);
+        }
+
+        var report = JsonNode.Parse(text)!.AsObject();
+        switch (defect)
+        {
+            case "a candidate without its last mode's status":
+                Assert.IsType<JsonArray>(report["candidates"]?[0]?["statuses"]).RemoveAt(Modes.Length - 1);
+                break;
+
+            case "no fingerprint":
+                Assert.True(report.Remove("fingerprint"), $"{ValidCase}.report.json should hold a fingerprint");
+                break;
+
+            case "the fixtures out of order":
+                {
+                    var fixtures = Assert.IsType<JsonArray>(report["fixtures"]);
+                    var first = fixtures[0];
+                    fixtures.RemoveAt(0);
+                    fixtures.Add(first);
+                    break;
+                }
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(defect), defect, "Unknown defect.");
+        }
+
+        return Encoding.UTF8.GetBytes(report.ToJsonString(Indented) + "\n");
+    }
+
+    /// <summary>Writes <paramref name="report"/> followed by spaces to one byte past the selection report's limit.</summary>
+    private static void WritePaddedPastTheLimit(string path, byte[] report)
+    {
+        Assert.True(report.Length < SelectionReportValidator.MaxFileLength, $"{ValidCase}.report.json should be under the limit it is padded past");
+        var padding = new byte[SelectionReportValidator.MaxFileLength + 1 - report.Length];
+        Array.Fill(padding, (byte)' ');
+        using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        stream.Write(report);
+        stream.Write(padding);
+    }
+
+    /// <summary>A missing required option: its name and "required", from the option's declaration, on stderr.</summary>
+    private static void AssertRequired(string stderr, string option)
+    {
+        Assert.Contains(option, stderr, StringComparison.Ordinal);
+        Assert.Contains("required", stderr, StringComparison.Ordinal);
+    }
+
+    /// <summary>An unreadable input: a <c>vehicles decide: </c> line on stderr naming the file.</summary>
+    private static void AssertRefusedNaming(string stderr, string path) =>
+        Assert.True(
+            stderr.Split('\n').Any(line => line.StartsWith(RefusalPrefix, StringComparison.Ordinal) && line.Contains(path, StringComparison.Ordinal)),
+            $"stderr should hold a \"{RefusalPrefix}\" line naming {path}; it is: {stderr}");
+
+    /// <summary>The committed fixture report's path, relative to the repository root.</summary>
+    private static string ReportRelative(string fixtureCase) => $"{FixtureReports}/{fixtureCase}.report.json";
+
+    /// <summary>The committed fixture report's absolute path.</summary>
+    private static string ReportPath(string fixtureCase) => RepoPaths.Combine(Split(ReportRelative(fixtureCase)));
+
+    /// <summary>A JSON object file, read only.</summary>
+    private static JsonObject ReadObject(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return Assert.IsType<JsonObject>(JsonNode.Parse(reader.ReadToEnd()));
+    }
+
+    /// <summary>Stdout's lines, without the final line feed's empty remainder.</summary>
+    private static string[] StdoutLines(string stdout) =>
+        (stdout.EndsWith('\n') ? stdout[..^1] : stdout).Split('\n');
+
+    /// <summary>A JSON string's value, or the node's JSON (<c>null</c> for none), for comparisons and messages.</summary>
+    private static string Text(JsonNode? node) =>
+        node is null ? "null" : node.GetValueKind() == JsonValueKind.String ? node.GetValue<string>() : node.ToJsonString();
+
+    private static string Log(string run, int exit, int expected, string stdout, string stderr) =>
+        $"{run} exited {exit}, not {expected}; stdout: {stdout}; stderr: {stderr}";
+
+    private static string[] Split(string relative) => relative.Split('/');
+}

@@ -1,0 +1,556 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using MmoEngine.SimCore.Cli.Commands;
+using MmoEngine.SimCore.Tests.Support;
+using MmoEngine.SimCore.Vehicles.Selection.Report;
+using Serilog.Core;
+
+namespace MmoEngine.SimCore.Vehicles.Tests.Decision;
+
+/// <summary>
+/// The decision record's staleness check (FR-028; specs/016-vehicle-physics-selection/contracts/decision-record.md#staleness-check;
+/// contracts/vehicles-cli.md, <c>vehicles decision check-stale</c>; tasks.md T098, T102). US3 scenario 8: "Given a
+/// committed decision record, When an input the record fingerprints differs from the one in the repository, Then the
+/// staleness check fails and names each input that changed. The inputs are the engine versions or build settings, the
+/// vehicle rules revision, the vehicle configuration, the selection configuration and the committed vehicle streams.
+/// When the record carries the provisional flag, the check prints it." With the contract's rows for no record at the
+/// default path (<c>decision record: none</c>, exit 0, and <c>gate-plan</c>'s <c>NoRecord</c>) and for a named record
+/// that is missing, or any record that fails to parse or validate (exit 2).
+/// </summary>
+/// <remarks>
+/// <para>
+/// Every test works on its own temporary repository copy (<see cref="RepositoryCopy"/>): <c>simcore/vehicles/</c> and
+/// each committed pin file's <c>identityInputs</c>, the files <c>InputFingerprint.Compute</c> reads, copied from the
+/// repository opened read-only, with any committed <c>simcore/vehicles/selection/decision.json</c> removed. The record
+/// is a committed fixture record, <c>simcore/vehicles/fixtures/decision/&lt;case&gt;.expected.json</c> (tasks.md T101):
+/// <c>one-qualified</c> (BitExact, no provisional flag) or <c>nonexact-bepu</c> (NonExact, provisional). A fixture
+/// record's <c>fingerprint</c> is its fixture report's, which no repository has, so each test replaces that member, in
+/// place, with <c>InputFingerprint.Compute</c> of the copy: the record is current until the test changes one input.
+/// The record is written two-space indented with LF and a final newline, every other member as committed.
+/// </para>
+/// <para>
+/// The command recomputes the fingerprint from the repository it runs in, so it runs in a fresh child process whose
+/// working directory is the copy (<see cref="SimcoreCli.RunInFreshProcess(string, IReadOnlyDictionary{string, string}, string[])"/>).
+/// <c>SimCoreVersion.VehicleRulesRevision</c> is a constant no file holds, so its row goes through the recomputation
+/// seam, the one API these tests call beyond the contracts, settled here (tasks.md T098, T102): in
+/// <c>MmoEngine.SimCore.Cli.Commands</c>, <c>internal static int VehiclesCommand.CheckStale(string? record, string
+/// repositoryRoot, Func&lt;string, InputFingerprint&gt; recompute, TextWriter stdout, TextWriter stderr, ILogger
+/// logger)</c> is the whole of <c>vehicles decision check-stale</c> after option parsing: <c>record</c> is
+/// the <c>--record</c> value, or null for the default path <c>simcore/vehicles/selection/decision.json</c> under
+/// <c>repositoryRoot</c>; <c>recompute</c> is called with <c>repositoryRoot</c> and gives the repository's fingerprint;
+/// it prints the command's output and returns its exit code. The command calls it with the working directory and
+/// <c>InputFingerprint.Compute</c>.
+/// </para>
+/// <para>
+/// The <c>&lt;input&gt;</c> of a <c>stale: &lt;input&gt;: record &lt;old&gt;, repository &lt;new&gt;</c> line, settled
+/// here, follows the fingerprint's members (contracts/decision-record.md, the staleness check's Input column):
+/// <c>engine &lt;engine&gt;</c> with its fingerprint, <c>vehicleRulesRevision</c> as a decimal integer,
+/// <c>vehicleConfig</c>, <c>selectionConfig</c>, and <c>stream &lt;path&gt;</c> with its trailer checksum, each value as
+/// the record writes it, and <c>none</c> for an engine fingerprint that is null and for a stream that is on one side
+/// only (a stream added or removed). The lines come in the fingerprint's order (engines in the record's order, the
+/// revision, the two configurations, then streams in ordinal path order), one per changed input, then
+/// <c>decision record: stale</c>; <see cref="StaleInputs"/> builds them from the record's fingerprint and the
+/// recomputed one, and each row first checks that its change touched exactly its own input.
+/// </para>
+/// </remarks>
+public sealed partial class StalenessTests
+{
+    private const string FixtureRecords = "simcore/vehicles/fixtures/decision";
+    private const string DefaultRecord = "simcore/vehicles/selection/decision.json";
+    private const string VehiclesFolder = "simcore/vehicles";
+    private const string EnginesFolder = "simcore/vehicles/engines";
+    private const string BepuPinFile = "simcore/vehicles/engines/bepu.json";
+    private const string VehicleConfigFile = "simcore/vehicles/config/default.json";
+    private const string SelectionConfigFile = "simcore/vehicles/selection.json";
+
+    /// <summary>A committed Bepu stream the stream-changed row re-records, here by the fixture's stream of the same scenario.</summary>
+    private const string ChangedStream = "simcore/vehicles/streams/bepu/flat-accel-30hz.mmrs";
+
+    /// <summary>The bytes the changed stream takes: a valid stream of another engine, so its trailer checksum differs.</summary>
+    private const string ReplacementStream = "simcore/vehicles/streams/fixture/flat-accel-30hz.mmrs";
+
+    /// <summary>A stream path no slice commits, which the stream-added row adds.</summary>
+    private const string AddedStream = "simcore/vehicles/streams/bepu/added-stream.mmrs";
+
+    /// <summary>A committed Bepu stream the stream-removed row removes.</summary>
+    private const string RemovedStream = "simcore/vehicles/streams/bepu/thin-wall.mmrs";
+
+    /// <summary>The fixture record with the outcome BitExact in every mode and no provisional flag.</summary>
+    private const string BitExactCase = "one-qualified";
+
+    /// <summary>The fixture record with the outcome NonExact, which carries the provisional flag.</summary>
+    private const string NonExactCase = "nonexact-bepu";
+
+    /// <summary>FR-027's exact provisional condition.</summary>
+    private const string ProvisionalCondition =
+        "vehicle correction distances under the 014 network profiles (harness/profiles/*.json) are not measured against stated bounds";
+
+    private const string CurrentVerdict = "decision record: current\n";
+    private const string StaleVerdict = "decision record: stale\n";
+    private const string NoRecordVerdict = "decision record: none\n";
+    private const string NoRecordPlan = """{"gate":"NoRecord","legs":[],"provisional":false}""";
+
+    /// <summary>A value on one side only: a null engine fingerprint, or a stream added or removed.</summary>
+    private const string Absent = "none";
+
+    /// <summary>The vehicle rules revision the seam row recomputes: one more than the committed constant.</summary>
+    private const uint NextRulesRevision = SimCoreVersion.VehicleRulesRevision + 1u;
+
+    private const string PinFileChange = "engine pin file";
+    private const string IdentityInputChange = "engine identity input file";
+    private const string RulesRevisionChange = "vehicle rules revision";
+    private const string VehicleConfigChange = "vehicle config block";
+    private const string SelectionConfigChange = "selection configuration";
+    private const string StreamChangedChange = "committed stream changed";
+    private const string StreamAddedChange = "stream added";
+    private const string StreamRemovedChange = "stream removed";
+
+    private const string MissingRecord = "missing";
+    private const string NotJson = "not JSON";
+    private const string NoFingerprint = "no fingerprint";
+    private const string UnknownFormatVersion = "formatVersion 2";
+
+    /// <summary>Where a named record that is not at the default path goes, under the copy.</summary>
+    private const string NamedRecord = "records/named-record.json";
+
+    /// <summary>A named record that the copy does not hold.</summary>
+    private const string MissingNamedRecord = "records/missing-record.json";
+
+    private static readonly string[] CheckStaleCommand = ["vehicles", "decision", "check-stale"];
+    private static readonly string[] GatePlanCommand = ["vehicles", "decision", "gate-plan"];
+
+    private static readonly IReadOnlyDictionary<string, string?> NoEnvironment = new Dictionary<string, string?>(StringComparer.Ordinal);
+
+    /// <summary>The record as the copy holds it: two-space indentation, LF, strings with only the escapes JSON requires.</summary>
+    private static readonly JsonSerializerOptions Indented = new()
+    {
+        WriteIndented = true,
+        IndentSize = 2,
+        NewLine = "\n",
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false);
+
+    /// <summary>
+    /// Rows <c>(change, the input it names)</c>: each input the fingerprint covers (contracts/decision-record.md#staleness-check),
+    /// changed one at a time. An engine pin file (Bepu's <c>adapterRevision</c> raised by one) and an engine identity
+    /// input file (a line feed appended to Bepu's first <c>identityInputs</c> file) both change <c>engine bepu</c>; the
+    /// vehicle rules revision goes through the seam; the vehicle config block (<c>vehicles.brakeDeceleration</c> raised
+    /// by one); the selection configuration (<c>acceleration.maxTiltDeg</c> raised by one); a committed stream
+    /// re-recorded, one added and one removed.
+    /// </summary>
+    public static TheoryData<string, string> Changes => new()
+    {
+        { PinFileChange, "engine bepu" },
+        { IdentityInputChange, "engine bepu" },
+        { RulesRevisionChange, "vehicleRulesRevision" },
+        { VehicleConfigChange, "vehicleConfig" },
+        { SelectionConfigChange, "selectionConfig" },
+        { StreamChangedChange, "stream " + ChangedStream },
+        { StreamAddedChange, "stream " + AddedStream },
+        { StreamRemovedChange, "stream " + RemovedStream },
+    };
+
+    /// <summary>Rows: whether <c>--record</c> names the record, or the command reads the default path.</summary>
+    public static TheoryData<bool> RecordOptions => new() { true, false };
+
+    /// <summary>Rows: whether the provisional record is stale (its vehicle config block changed) or current.</summary>
+    public static TheoryData<bool> ProvisionalStates => new() { false, true };
+
+    /// <summary>
+    /// Rows <c>(defect, named)</c>: a record named with <c>--record</c> that does not exist, and a record that does not
+    /// parse (a truncated record), has no <c>fingerprint</c>, or has <c>formatVersion</c> 2, each at the default path
+    /// and named. A named record's row also holds a current record at the default path, which the command must not
+    /// fall back to.
+    /// </summary>
+    public static TheoryData<string, bool> InvalidRecords => new()
+    {
+        { MissingRecord, true },
+        { NotJson, false },
+        { NotJson, true },
+        { NoFingerprint, false },
+        { NoFingerprint, true },
+        { UnknownFormatVersion, false },
+        { UnknownFormatVersion, true },
+    };
+
+    /// <summary>
+    /// US3 scenario 8 (FR-028). Given a temporary repository copy holding a current fixture record, When one input the
+    /// record fingerprints changes (the row's) and <c>simcore vehicles decision check-stale --record &lt;copy&gt;</c> runs
+    /// in the copy (the rules revision through <c>VehiclesCommand.CheckStale</c>'s recomputation seam), Then stdout is
+    /// exactly <c>stale: &lt;input&gt;: record &lt;old&gt;, repository &lt;new&gt;</c> for that input alone, with the
+    /// record's value and the recomputed one, then <c>decision record: stale</c>, and it exits 1.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Changes))]
+    public void EachChangedInputIsNamed(string change, string input)
+    {
+        using var copy = RepositoryCopy();
+        var committed = InputFingerprint.Compute(copy.Path);
+        var record = WriteRecord(copy, BitExactCase, copy.Combine(Split(DefaultRecord)));
+
+        var repository = Change(copy, change);
+
+        var stale = StaleInputs(committed, repository);
+        Assert.True(
+            stale.Count == 1 && string.Equals(stale[0].Input, input, StringComparison.Ordinal),
+            $"the {change} change should change exactly {input}; it changes {string.Join(", ", stale.Select(s => s.Input))}");
+        var (exit, stdout, stderr) = string.Equals(change, RulesRevisionChange, StringComparison.Ordinal)
+            ? CheckStaleThroughSeam(record, copy.Path, root => WithRulesRevision(InputFingerprint.Compute(root), NextRulesRevision))
+            : RunInCopy(copy, [.. CheckStaleCommand, "--record", record]);
+
+        Assert.True(exit == 1, $"check-stale after the {change} change exited {exit}, expected 1; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal($"{stale[0].Line}\n{StaleVerdict}", stdout);
+    }
+
+    /// <summary>
+    /// FR-028, the current case (contracts/decision-record.md#staleness-check: <c>decision record: current</c>, exit 0).
+    /// Given a repository copy holding a BitExact fixture record whose fingerprint is the copy's, When
+    /// <c>check-stale</c> runs in the copy with <c>--record</c> naming it, or with no <c>--record</c> so that it reads the
+    /// default path, Then stdout is exactly <c>decision record: current</c> (no <c>stale:</c> line and no
+    /// <c>provisional:</c> line, the record carrying no flag) and it exits 0.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RecordOptions))]
+    public void AnUnchangedRepositoryIsCurrent(bool named)
+    {
+        using var copy = RepositoryCopy();
+        var record = WriteRecord(copy, BitExactCase, copy.Combine(Split(DefaultRecord)));
+        Assert.Null(FixtureRecord(BitExactCase)["provisional"]);
+
+        var (exit, stdout, stderr) = named ? RunInCopy(copy, [.. CheckStaleCommand, "--record", record]) : RunInCopy(copy, CheckStaleCommand);
+
+        Assert.True(exit == 0, $"check-stale on an unchanged copy (named: {named}) exited {exit}, expected 0; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(CurrentVerdict, stdout);
+    }
+
+    /// <summary>
+    /// US3 scenario 8's last sentence (FR-028: "It MUST print the record's provisional flag when the flag is set";
+    /// contracts/decision-record.md: "<c>provisional: &lt;condition&gt;</c> first when the record carries the flag").
+    /// Given a repository copy holding the NonExact fixture record, whose <c>provisional.condition</c> is FR-027's exact
+    /// condition, current or with its vehicle config block changed, When <c>check-stale --record</c> runs in the copy,
+    /// Then the first line is <c>provisional: &lt;condition&gt;</c>, followed by exactly
+    /// <c>decision record: current</c> (exit 0), or by the <c>vehicleConfig</c> stale line and
+    /// <c>decision record: stale</c> (exit 1).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ProvisionalStates))]
+    public void TheProvisionalFlagIsPrintedFirst(bool stale)
+    {
+        using var copy = RepositoryCopy();
+        var committed = InputFingerprint.Compute(copy.Path);
+        var record = WriteRecord(copy, NonExactCase, copy.Combine(Split(DefaultRecord)));
+        var provisional = FixtureRecord(NonExactCase)["provisional"];
+        Assert.True((bool?)provisional?["flag"] == true, $"{NonExactCase}.expected.json should carry the provisional flag");
+        Assert.Equal(ProvisionalCondition, (string?)provisional?["condition"]);
+        var expected = new StringBuilder("provisional: ").Append(ProvisionalCondition).Append('\n');
+        if (stale)
+        {
+            foreach (var input in StaleInputs(committed, Change(copy, VehicleConfigChange)))
+            {
+                expected.Append(input.Line).Append('\n');
+            }
+
+            expected.Append(StaleVerdict);
+        }
+        else
+        {
+            expected.Append(CurrentVerdict);
+        }
+
+        var (exit, stdout, stderr) = RunInCopy(copy, [.. CheckStaleCommand, "--record", record]);
+
+        Assert.True(exit == (stale ? 1 : 0), $"check-stale on the provisional record (stale: {stale}) exited {exit}; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(expected.ToString(), stdout);
+    }
+
+    /// <summary>
+    /// contracts/decision-record.md#staleness-check: "With no <c>--record</c> and no file at the default path, it prints
+    /// <c>decision record: none</c> and exits 0", and #gate-plan: "With no committed record it prints
+    /// <c>{"gate":"NoRecord","legs":[],"provisional":false}</c>" (plan.md's pre-implementation decision, option a). Given a
+    /// repository copy with no <c>simcore/vehicles/selection/decision.json</c>, When <c>check-stale</c> runs in it with no
+    /// <c>--record</c>, Then stdout is exactly <c>decision record: none</c> and it exits 0; and When <c>gate-plan</c> runs
+    /// in the same copy, Then stdout is exactly that one JSON line and it exits 0.
+    /// </summary>
+    [Fact]
+    public void NoRecordAtTheDefaultPathIsNotStale()
+    {
+        using var copy = RepositoryCopy();
+        Assert.False(File.Exists(copy.Combine(Split(DefaultRecord))), "the copy should hold no record at the default path");
+
+        var (exit, stdout, stderr) = RunInCopy(copy, CheckStaleCommand);
+
+        Assert.True(exit == 0, $"check-stale with no record exited {exit}, expected 0; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(NoRecordVerdict, stdout);
+
+        var (planExit, planStdout, planStderr) = RunInCopy(copy, GatePlanCommand);
+
+        Assert.True(planExit == 0, $"gate-plan with no record exited {planExit}, expected 0; stdout: {planStdout}; stderr: {planStderr}");
+        Assert.Equal(NoRecordPlan + "\n", planStdout);
+    }
+
+    /// <summary>
+    /// contracts/decision-record.md#staleness-check: "A record named with <c>--record</c> that does not exist, or any
+    /// record that fails to parse or validate, exits 2." Given a repository copy and the row's record (a named record
+    /// that does not exist, or one that is truncated, has no <c>fingerprint</c> or has <c>formatVersion</c> 2, at the
+    /// default path or named, a named row's copy also holding a current record at the default path), When
+    /// <c>check-stale</c> runs in the copy, Then it exits 2, prints no <c>decision record:</c> verdict and no
+    /// <c>stale:</c> line, and its output names the record's file.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(InvalidRecords))]
+    public void ANamedMissingOrAnInvalidRecordExitsTwo(string defect, bool named)
+    {
+        using var copy = RepositoryCopy();
+        string path;
+        if (named)
+        {
+            WriteRecord(copy, BitExactCase, copy.Combine(Split(DefaultRecord)));
+            path = copy.Combine(Split(string.Equals(defect, MissingRecord, StringComparison.Ordinal) ? MissingNamedRecord : NamedRecord));
+        }
+        else
+        {
+            path = copy.Combine(Split(DefaultRecord));
+        }
+
+        switch (defect)
+        {
+            case MissingRecord:
+                Assert.False(File.Exists(path), $"{path} should not exist");
+                break;
+            case NotJson:
+                var text = RecordText(copy, BitExactCase, edit: null);
+                WriteFile(path, text[..(text.Length / 2)]);
+                break;
+            case NoFingerprint:
+                WriteRecord(copy, BitExactCase, path, record => Assert.True(record.Remove("fingerprint"), "the record should have a fingerprint to remove"));
+                break;
+            case UnknownFormatVersion:
+                WriteRecord(copy, BitExactCase, path, record => record["formatVersion"] = 2);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(defect), defect, "not a defect of this test");
+        }
+
+        var (exit, stdout, stderr) = named ? RunInCopy(copy, [.. CheckStaleCommand, "--record", path]) : RunInCopy(copy, CheckStaleCommand);
+
+        Assert.True(exit == 2, $"check-stale on a record that is {defect} (named: {named}) exited {exit}, expected 2; stdout: {stdout}; stderr: {stderr}");
+        Assert.DoesNotContain("decision record:", stdout, StringComparison.Ordinal);
+        Assert.DoesNotContain("stale:", stdout, StringComparison.Ordinal);
+        Assert.Contains(Path.GetFileName(path), stdout + stderr, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Applies <paramref name="change"/> to the copy and returns the fingerprint the check recomputes:
+    /// <c>InputFingerprint.Compute</c> of the changed copy, or, for the rules revision, the unchanged copy's with the
+    /// next revision, as the seam gives it.
+    /// </summary>
+    private static InputFingerprint Change(TempDirectory copy, string change)
+    {
+        switch (change)
+        {
+            case PinFileChange:
+                RaiseNumber(copy.Combine(Split(BepuPinFile)), "adapterRevision");
+                break;
+            case IdentityInputChange:
+                File.AppendAllText(copy.Combine(Split(IdentityInputs(copy.Combine(Split(BepuPinFile)))[0])), "\n", Utf8);
+                break;
+            case RulesRevisionChange:
+                return WithRulesRevision(InputFingerprint.Compute(copy.Path), NextRulesRevision);
+            case VehicleConfigChange:
+                RaiseNumber(copy.Combine(Split(VehicleConfigFile)), "brakeDeceleration");
+                break;
+            case SelectionConfigChange:
+                RaiseNumber(copy.Combine(Split(SelectionConfigFile)), "maxTiltDeg");
+                break;
+            case StreamChangedChange:
+                File.Copy(copy.Combine(Split(ReplacementStream)), copy.Combine(Split(ChangedStream)), overwrite: true);
+                break;
+            case StreamAddedChange:
+                var added = copy.Combine(Split(AddedStream));
+                Assert.False(File.Exists(added), $"{AddedStream} should not be committed");
+                File.Copy(copy.Combine(Split(ChangedStream)), added);
+                break;
+            case StreamRemovedChange:
+                var removed = copy.Combine(Split(RemovedStream));
+                Assert.True(File.Exists(removed), $"{RemovedStream} should be committed");
+                File.Delete(removed);
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(change), change, "not a change of this test");
+        }
+
+        return InputFingerprint.Compute(copy.Path);
+    }
+
+    /// <summary>
+    /// The <c>stale:</c> lines the check prints for a record holding <paramref name="record"/> in a repository whose
+    /// fingerprint is <paramref name="repository"/>, in the fingerprint's order, one per changed input.
+    /// </summary>
+    private static List<StaleInput> StaleInputs(InputFingerprint record, InputFingerprint repository)
+    {
+        var stale = new List<StaleInput>();
+        var engines = record.Engines.Select(e => e.Engine).Concat(repository.Engines.Select(e => e.Engine)).Distinct(StringComparer.Ordinal);
+        foreach (var engine in engines)
+        {
+            AddIfChanged(stale, "engine " + engine, EngineValue(record, engine), EngineValue(repository, engine));
+        }
+
+        AddIfChanged(
+            stale,
+            "vehicleRulesRevision",
+            record.VehicleRulesRevision.ToString(CultureInfo.InvariantCulture),
+            repository.VehicleRulesRevision.ToString(CultureInfo.InvariantCulture));
+        AddIfChanged(stale, "vehicleConfig", record.VehicleConfig, repository.VehicleConfig);
+        AddIfChanged(stale, "selectionConfig", record.SelectionConfig, repository.SelectionConfig);
+        var paths = record.Streams.Select(s => s.Path).Concat(repository.Streams.Select(s => s.Path)).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal);
+        foreach (var path in paths)
+        {
+            AddIfChanged(stale, "stream " + path, StreamValue(record, path), StreamValue(repository, path));
+        }
+
+        return stale;
+    }
+
+    private static void AddIfChanged(List<StaleInput> stale, string input, string recorded, string recomputed)
+    {
+        if (!string.Equals(recorded, recomputed, StringComparison.Ordinal))
+        {
+            stale.Add(new StaleInput(input, $"stale: {input}: record {recorded}, repository {recomputed}"));
+        }
+    }
+
+    private static string EngineValue(InputFingerprint fingerprint, string engine) =>
+        fingerprint.Engines.FirstOrDefault(e => string.Equals(e.Engine, engine, StringComparison.Ordinal))?.Fingerprint ?? Absent;
+
+    private static string StreamValue(InputFingerprint fingerprint, string path) =>
+        fingerprint.Streams.FirstOrDefault(s => string.Equals(s.Path, path, StringComparison.Ordinal))?.Checksum ?? Absent;
+
+    private static InputFingerprint WithRulesRevision(InputFingerprint fingerprint, uint revision) =>
+        new(fingerprint.Engines, revision, fingerprint.VehicleConfig, fingerprint.SelectionConfig, fingerprint.Streams);
+
+    /// <summary>Raises the one numeric member named <paramref name="member"/> in <paramref name="file"/> by one, leaving every other byte as it is.</summary>
+    private static void RaiseNumber(string file, string member)
+    {
+        var text = File.ReadAllText(file, Utf8);
+        var matches = NumberMember().Matches(text).Where(m => string.Equals(m.Groups["member"].Value, member, StringComparison.Ordinal)).ToArray();
+        Assert.True(matches.Length == 1, $"{file} should hold exactly one numeric \"{member}\"; it holds {matches.Length}");
+        var value = matches[0].Groups["value"];
+        var raised = (decimal.Parse(value.Value, NumberStyles.Float, CultureInfo.InvariantCulture) + 1m).ToString(CultureInfo.InvariantCulture);
+        WriteFile(file, string.Concat(text.AsSpan(0, value.Index), raised, text.AsSpan(value.Index + value.Length)));
+    }
+
+    /// <summary>
+    /// A temporary repository copy: <c>simcore/vehicles/</c> and every committed pin file's <c>identityInputs</c>, each
+    /// source opened read-only, with no record at the default path.
+    /// </summary>
+    private static TempDirectory RepositoryCopy()
+    {
+        var copy = TempDirectories.Create("decision-staleness");
+        try
+        {
+            CopyFromRepository(copy, VehiclesFolder);
+            var pinFiles = Directory.GetFiles(copy.Combine(Split(EnginesFolder)), "*.json");
+            Array.Sort(pinFiles, StringComparer.Ordinal);
+            foreach (var pinFile in pinFiles)
+            {
+                foreach (var input in IdentityInputs(pinFile))
+                {
+                    CopyFromRepository(copy, input);
+                }
+            }
+
+            var committedRecord = copy.Combine(Split(DefaultRecord));
+            if (File.Exists(committedRecord))
+            {
+                File.Delete(committedRecord);
+            }
+        }
+        catch
+        {
+            copy.Dispose();
+            throw;
+        }
+
+        return copy;
+    }
+
+    /// <summary>Copies the repository file or folder at <paramref name="relative"/> to the same place under the copy.</summary>
+    private static void CopyFromRepository(TempDirectory copy, string relative)
+    {
+        var source = RepoPaths.Combine(Split(relative));
+        string[] files = Directory.Exists(source) ? Directory.GetFiles(source, "*", SearchOption.AllDirectories) : [source];
+        Array.Sort(files, StringComparer.Ordinal);
+        foreach (var file in files)
+        {
+            var target = Path.Combine(copy.Path, Path.GetRelativePath(RepoPaths.Root, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+            using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
+            using var output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
+            input.CopyTo(output);
+        }
+    }
+
+    /// <summary>The <c>identityInputs</c> of the pin file at <paramref name="pinFile"/>, repository-relative.</summary>
+    private static string[] IdentityInputs(string pinFile)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllText(pinFile, Utf8));
+        return [.. document.RootElement.GetProperty("identityInputs").EnumerateArray().Select(input => input.GetString()!)];
+    }
+
+    /// <summary>The committed fixture record <c>simcore/vehicles/fixtures/decision/&lt;case&gt;.expected.json</c>, read-only.</summary>
+    private static JsonObject FixtureRecord(string fixtureCase) =>
+        JsonNode.Parse(RepoPaths.ReadAllText(Split($"{FixtureRecords}/{fixtureCase}.expected.json")))!.AsObject();
+
+    /// <summary>
+    /// The fixture record's text with its <c>fingerprint</c> replaced, in place, by the copy's, then
+    /// <paramref name="edit"/> applied.
+    /// </summary>
+    private static string RecordText(TempDirectory copy, string fixtureCase, Action<JsonObject>? edit)
+    {
+        var record = FixtureRecord(fixtureCase);
+        record["fingerprint"] = JsonNode.Parse(InputFingerprint.Compute(copy.Path).ToJson());
+        edit?.Invoke(record);
+        return record.ToJsonString(Indented) + "\n";
+    }
+
+    /// <summary>Writes <see cref="RecordText"/> to <paramref name="path"/> and returns the path.</summary>
+    private static string WriteRecord(TempDirectory copy, string fixtureCase, string path, Action<JsonObject>? edit = null)
+    {
+        WriteFile(path, RecordText(copy, fixtureCase, edit));
+        return path;
+    }
+
+    private static void WriteFile(string path, string text)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text, Utf8);
+    }
+
+    /// <summary><c>simcore &lt;args&gt;</c> in a fresh child process whose working directory is the copy.</summary>
+    private static (int Exit, string Stdout, string Stderr) RunInCopy(TempDirectory copy, string[] args) =>
+        SimcoreCli.RunInFreshProcess(copy.Path, NoEnvironment, args);
+
+    /// <summary><c>check-stale</c> through <c>VehiclesCommand.CheckStale</c>, the recomputation seam, in process.</summary>
+    private static (int Exit, string Stdout, string Stderr) CheckStaleThroughSeam(string record, string repositoryRoot, Func<string, InputFingerprint> recompute)
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var exit = VehiclesCommand.CheckStale(record, repositoryRoot, recompute, stdout, stderr, Logger.None);
+        return (exit, stdout.ToString(), stderr.ToString());
+    }
+
+    private static string[] Split(string relative) => relative.Split('/');
+
+    /// <summary>A numeric JSON member: its name and its value's text.</summary>
+    [GeneratedRegex(@"""(?<member>[A-Za-z]+)""\s*:\s*(?<value>-?[0-9]+(?:\.[0-9]+)?)", RegexOptions.CultureInvariant)]
+    private static partial Regex NumberMember();
+
+    /// <summary>A changed input: its name and the <c>stale:</c> line the check prints for it.</summary>
+    private sealed record StaleInput(string Input, string Line);
+}

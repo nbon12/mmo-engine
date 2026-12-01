@@ -237,7 +237,8 @@ version 3 (tasks.md T082a).
   otherwise than 0 or runs past 30 minutes leaves the work directory's builds `NotRun` with its last message. The report is
   written atomically. When it fails validation, its `path: problem` lines follow the summary line on stdout and the
   run exits 1, the report left in place. `vehicles select validate-report` prints a `vehicles select
-  validate-report: <file>: ` line on stderr for a file it cannot read or one over 16 MiB.
+  validate-report: <file>: ` line on stderr for a file it cannot read or one over 16 MiB, and `vehicles decide`, which
+  reads its `--report` the same way, a `vehicles decide: <file>: ` line ([decision-record.md](decision-record.md#exit-codes-and-output)).
 
 ## Tests
 

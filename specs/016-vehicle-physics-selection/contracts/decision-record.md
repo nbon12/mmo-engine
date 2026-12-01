@@ -83,7 +83,7 @@ UTF-8, LF, two-space indentation, a final newline, no clock time. The same repor
   },
   "evidence": {
     "winnerLoadsExactlyOnServer": [ { "candidate": "jolt", "serverResetEquivalent": true } ],
-    "parallelPhases": [ { "candidate": "bepu", "documented": false, "made": true, "threads": [1, 4], "sameHashes": true, "note": "…" } ],
+    "parallelPhases": [ { "candidate": "bepu", "documented": false, "citation": null, "made": true, "threads": [1, 4], "sameHashes": true } ],
     "bepuVectorPin": "DOTNET_PreferredVectorBitWidth=128: …"
   },
   "provisional": null,
@@ -98,23 +98,28 @@ The values are placeholders that show the shape. Rules:
 | --- | --- |
 | `outcomes[]` | one per mode, in the report's mode order |
 | `conditional`, `conditionalOn` | when true, `conditionalOn` is `"gate 9's WebAssembly build-mode decision"` |
-| `reasoning[]` | one per mode: `branch` (`qualified`, `nonExactBepu` or `none`), every set the rule formed and the threshold it used, and `steps`, one sentence per comparison, in the rule's order |
+| `reasoning[]` | one per mode: `branch` (`qualified`, `nonExactBepu` or `none`), every set the rule formed and the threshold it used, and `steps`, one sentence per comparison, in the rule's order, never empty, one of them naming the winner when there is one. `lowestCost` is `{candidate, meanMicros}` and `lowestBrotli` `{candidate, brotliBytes}`, the values as the report writes them; `lowestBrotli` and `brotliTied` are null when `costTied` has one member; `tieBreak` is non-null exactly when rule step 1.4 decides, and names the comparison that decided (the lower cost, the fewer Brotli bytes, or the order Bepu, Jolt, Rapier). The `nonExactBepu` and `none` branches form no set: `qualified` is `[]`, and `lowestCost`, `costTied`, `lowestBrotli`, `brotliTied` and `tieBreak` are null |
 | `candidates[]` | every real candidate, every mode, every reason |
-| `decidingNumbers[]` | per mode, every candidate that had a cost, Brotli bytes or divergence maxima |
-| `provenance` | from the report |
+| `decidingNumbers[]` | per mode, every candidate that had a cost, Brotli bytes or divergence maxima, once: `{mode, candidate, meanMicros, brotliBytes, divergence}`, the report's values, null where it has none |
+| `provenance` | from the report: its `runnerClass`, `commit` and `ciRun`, and `engines`, each real candidate's `identity` in the report's order |
 | `fingerprint` | the report's `fingerprint`, copied member for member ([selection-report.md](selection-report.md#fields)): the inputs below, as the selection run computed them from the repository when it started. `decide` never recomputes it or reads the repository, so the same report gives the same record |
-| `evidence.winnerLoadsExactlyOnServer` | from each winner's US1 scenario 10 check in the report; empty when every mode is None; Phase 2's merge and split callbacks need it |
-| `evidence.parallelPhases` | per candidate, its report `parallelEvidence` (FR-027); a run not made carries its reason |
+| `evidence.winnerLoadsExactlyOnServer` | from each winner's US1 scenario 10 check in the report: each distinct winner once, as exactly `{candidate, serverResetEquivalent}`, true when that check's verdict is `Pass`; empty when every mode is None; Phase 2's merge and split callbacks need it |
+| `evidence.parallelPhases` | per real candidate, in the report's order, `candidate` and then every member of its report `parallelEvidence` with the same value, `citation` included (FR-027); a run not made carries its reason and never `threads` or `sameHashes` |
 | `evidence.bepuVectorPin` | Bepu's report `vectorPin`: the pin and its server-wide effect (research R8) |
 | `provisional` | null, or for any NonExact mode `{ "flag": true, "condition": "vehicle correction distances under the 014 network profiles (harness/profiles/*.json) are not measured against stated bounds", "givesUp": "bit-exact agreement for every world that contains vehicles, including after vehicle–character interaction lands" }` |
-| `gate9` | `vehicleExitCriterionMet` is true only when every mode's outcome is BitExact, whatever each mode's winner, because gate 9's build mode is open. The statement names the modes whose outcome is BitExact, each with its winner, in the report's mode order; when the criterion is not met and some mode is BitExact, it adds that the criterion would be met once gate 9 picks one of those modes. A NonExact mode never meets it by itself, and the statement says so (FR-027); when every mode is None, the statement says gate 9's vehicle exit criterion is not met (US3 scenario 5) |
-| `amendmentCandidates[]` | every `LicenseNotAllowed` component of any candidate, by component, whatever the candidate's status: a NotTested Rapier's come from criterion (c)'s scan, which is its `license` entry |
+| `gate9` | `vehicleExitCriterionMet` is true only when every mode's outcome is BitExact, whatever each mode's winner, because gate 9's build mode is open. The statement names the modes whose outcome is BitExact, each followed by its winner (before the next BitExact mode is named), in the report's mode order; when the criterion is not met and some mode is BitExact, it adds that the criterion "would be met once gate 9 picks" one of those modes. A NonExact mode never meets it by itself, and the statement says it "does not by itself meet gate 9's vehicle exit criterion" (FR-027); when every mode is None, the statement says "gate 9's vehicle exit criterion is not met" (US3 scenario 5) |
+| `amendmentCandidates[]` | every `LicenseNotAllowed` component of any candidate, in any mode, whatever the candidate's status, once per (component, version, expression, candidate) as `{component, version, expression, neededBy}`: a NotTested Rapier's come from criterion (c)'s scan, which is its `license` entry |
 
 ## Exit codes and output
 
 `simcore vehicles decide --report <file> --out <file>` exits 0 for every outcome, None included; 1 when the
 report fails validation (its `path: problem` lines are printed and nothing is written); 2 on a usage
-error or an unreadable input (FR-037). Output: one line per mode, `<mode>: <outcome> <winner|->`, then
+error or an unreadable input (FR-037). The report is read as `vehicles select validate-report` reads it, at most
+16 MiB through `BoundedRead.ReadAtMost` and validated by `SelectionReportValidator.ValidateUtf8`, so a file that is not
+JSON fails validation (exit 1, stdout exactly the validator's lines), while a file that is missing, a directory, or
+larger than the limit is an unreadable input: exit 2, a `vehicles decide: <path>: …` line on stderr, nothing on
+stdout. On exit 1 or 2 nothing is written: no record, no staged file, and a record already at `--out` keeps its bytes.
+`--report` and `--out` are required, and an empty path is 015's empty-path usage error. Output: one line per mode, `<mode>: <outcome> <winner|->`, then
 `decision: <conditional|unconditional>; provisional: <yes|no>`. With `--fixtures`, it decides over the
 report's fixture pair instead of the real candidates, which the selection's fixture self-check uses.
 
@@ -134,17 +139,40 @@ made for the report, and compares it with the record's:
 
 Output: `stale: <input>: record <old>, repository <new>` per changed input, then `decision record: stale`
 (exit 1), or `decision record: current` (exit 0); `provisional: <condition>` first when the record
-carries the flag (FR-028). With no `--record` and no file at the default path, it prints
+carries the flag (FR-028). `<input>` is `engine <engine>`, `vehicleRulesRevision` (a decimal integer),
+`vehicleConfig`, `selectionConfig` or `stream <path>`, each value as the fingerprint writes it, and `none` for a null
+engine fingerprint or a stream on one side only (added or removed). The lines come in the fingerprint's order: the
+engines in the record's order, the revision, the two configurations, then the streams in ordinal path order. With no `--record` and no file at the default path, it prints
 `decision record: none` and exits 0: nothing is committed to go stale, and the plan job then reaches
 `gate-plan`'s `NoRecord` (the slice-2 pull request runs the gate jobs before its record is committed). A
-record named with `--record` that does not exist, or any record that fails to parse or validate, exits 2.
+record named with `--record` that does not exist, or any record that fails to parse or validate (no `fingerprint`, a
+`formatVersion` other than 1), exits 2, prints no `decision record:` or `stale:` line, and names the record's file; a
+named record that is missing never falls back to the default path.
 
 ## Gate plan
 
 `simcore vehicles decision gate-plan [--record …]` prints one JSON line for CI's matrix:
 `{"gate":"BitExact"|"NonExact"|"None","legs":[{"mode":"interp-prebuilt","engine":"jolt","require":"node-interp,node-interp-nojit,chromium-worker"}],"provisional":false}`.
 With no committed record it prints `{"gate":"NoRecord","legs":[],"provisional":false}`. A conditional
-record yields each mode's own winner in its leg (FR-029).
+record yields each mode's own winner in its leg (FR-029). The line has no whitespace, its members in that order, and
+ends with a line feed; it exits 0. One leg per mode with a winner, in the record's mode order (none when every mode is
+None), each `require` that mode's required builds (FR-018): `interp-prebuilt`
+`node-interp,node-interp-nojit,chromium-worker`, `interp-relinked`
+`node-interp-relinked,node-interp-relinked-nojit,chromium-worker-relinked`, `aot` `node-aot,chromium-worker-aot`.
+`provisional` is the record's `provisional.flag`, false when it is null.
+
+## API
+
+In `MmoEngine.SimCore.Vehicles.Selection.Decision` (tasks.md T096 settles the names, T101 builds them):
+`DecisionRecord.ConditionalOn`, `DecisionRecord.ProvisionalCondition` and `DecisionRecord.ProvisionalGivesUp`, string
+constants holding the texts the record writes as `conditionalOn`, `provisional.condition` and `provisional.givesUp`.
+In `MmoEngine.SimCore.Cli.Commands` (tasks.md T098 settles it, T102 builds it): `internal static int
+VehiclesCommand.CheckStale(string? record, string repositoryRoot, Func<string, InputFingerprint> recompute, TextWriter
+stdout, TextWriter stderr, ILogger logger)`, the whole of `vehicles decision check-stale` after option parsing:
+`record` is `--record`, or null for the default path under `repositoryRoot`; `recompute(repositoryRoot)` gives the
+repository's fingerprint; it prints the command's output and returns the exit code. The command calls it with the
+working directory and `InputFingerprint.Compute`, and the tests reach `SimCoreVersion.VehicleRulesRevision`, which no
+file holds, through it.
 
 ## Fixture reports
 
