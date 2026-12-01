@@ -1,11 +1,14 @@
 using System.Collections;
 using System.Collections.Concurrent;
 using System.Text.Json;
+using MmoEngine.SimCore.Cli.Commands;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Fixture;
+using MmoEngine.SimCore.Vehicles.Selection.Locks;
 using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 using MmoEngine.SimCore.Vehicles.Server;
 using MmoEngine.SimCore.Vehicles.Server.Checks;
+using Serilog.Core;
 
 namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 
@@ -288,6 +291,73 @@ public sealed class SelectionRunServerPhaseTests
     }
 
     /// <summary>
+    /// US1 scenario 12's denial read by the run (FR-034, FR-037): Given a run of the lock test phase only over the
+    /// fixture, through a launcher whose <c>vehicles lockcount</c> child answers with exactly what
+    /// <c>VehiclesCommand.WriteLockCount</c> prints and returns for a window of 1,000 steps of <c>steady-8</c> after 300
+    /// warm-up steps that counted 1,000 <c>System.Threading.Monitor.Enter</c> calls in
+    /// <c>LockSiteFixture.Stepper.Step</c> (exit 1), When the run ends, Then it exits 0; the launcher was asked for that
+    /// one child; the fixture's US1.12 is Fail <c>TakesLock</c> on <c>steady-8</c> with <c>lockCalls</c> 1000, bound
+    /// <c>maxLockCalls</c> 0, naming that function; and the fixture is Failed in <c>interp-prebuilt</c>,
+    /// <c>interp-relinked</c> and <c>aot</c> with exactly one reason, <c>TakesLock</c> <c>{function}</c>.
+    /// </summary>
+    [Fact]
+    public void ALockTakenIsFailedTakesLockInEveryMode()
+    {
+        const string Function = "System.Threading.Monitor.Enter in LockSiteFixture.Stepper.Step";
+        var count = LockCountResult.FromCounts(
+            EngineCatalog.Fixture,
+            "steady-8",
+            300,
+            1000,
+            0,
+            [new LockSite("System.Threading.Monitor.Enter", "LockSiteFixture.Stepper.Step")],
+            [1000L]);
+        using var childStdout = new StringWriter();
+        using var childStderr = new StringWriter();
+        var childExit = VehiclesCommand.WriteLockCount(EngineCatalog.Fixture, new LockCountRun("steady-8", count, null, null), childStdout, childStderr, Logger.None);
+        Assert.Equal(1, childExit);
+
+        using var work = TempDirectories.Create("selection-takes-lock");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var launcher = new ScriptedLauncher(["vehicles", "lockcount"], new ChildProcessResult(childExit, childStdout.ToString(), childStderr.ToString(), TimedOut: false));
+        var options = new SelectionRunOptions
+        {
+            RepositoryRoot = RepoPaths.Root,
+            WorkDirectory = work.Path,
+            RunnerClass = "vehicles-tests",
+            Candidates = [new SelectionCandidate(Fixture, EngineCatalog.Fixture)],
+            Phases = SelectionPhases.LockTest,
+        };
+
+        var result = SelectionRun.Run(options, launcher, stdout, stderr);
+
+        var log = $"{Environment.NewLine}stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}";
+        Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
+        var request = Assert.Single(launcher.Requests);
+        Assert.Equal(["vehicles", "lockcount", "--engine", EngineCatalog.Fixture], request.Arguments);
+        var fixture = Assert.Single(result.Candidates);
+        Assert.Equal(Scenarios, fixture.Checks.Select(c => c.Scenario));
+        var lockCheck = fixture.Checks[^1];
+        Assert.Equal(CheckVerdict.Fail, lockCheck.Verdict);
+        Assert.Equal("steady-8", lockCheck.Stream);
+        Assert.Equal(1000.0, lockCheck.Measured["lockCalls"]);
+        Assert.Equal(0.0, lockCheck.Bounds["maxLockCalls"]);
+        var failure = Assert.IsType<CheckFailure>(lockCheck.Failure);
+        Assert.Equal("TakesLock", failure.Reason);
+        Assert.Equal(Function, failure.Function);
+        Assert.All(Modes, mode =>
+        {
+            var status = StatusTable.Decide(fixture, mode);
+            Assert.True(status.Status == CandidateStatus.Failed, $"the fixture is {status.Status} in {mode}, not Failed: {Describe(status.Reasons)}{log}");
+            var reason = Assert.Single(status.Reasons);
+            Assert.Equal("TakesLock", reason.Code);
+            Assert.Equal(["function"], Details(reason).EnumerateObject().Select(p => p.Name).ToArray());
+            Assert.Equal(Function, Details(reason).GetProperty("function").GetString());
+        });
+    }
+
+    /// <summary>
     /// FR-001, research R8 (contracts/selection-report.md, phase 4: "in a child process per candidate with the
     /// candidate's environment (Bepu's vector pin)"): Given a run of the server-side phases over <c>bepu</c>,
     /// <c>jolt</c>, <c>rapier</c> and <c>fixture</c>, in this test process, which carries
@@ -381,6 +451,23 @@ public sealed class SelectionRunServerPhaseTests
         public string? Fault { get; init; }
 
         public string? Condition { get; init; }
+    }
+
+    /// <summary>
+    /// A launcher that records every request and answers the child whose arguments start with <c>prefix</c> with
+    /// <c>answer</c>; any other child "exits" 2.
+    /// </summary>
+    private sealed class ScriptedLauncher(string[] prefix, ChildProcessResult answer) : IChildProcessLauncher
+    {
+        public ConcurrentQueue<ChildProcessRequest> Requests { get; } = new();
+
+        public ChildProcessResult Run(ChildProcessRequest request)
+        {
+            Requests.Enqueue(request);
+            return request.Arguments.Take(prefix.Length).SequenceEqual(prefix, StringComparer.Ordinal)
+                ? answer
+                : new ChildProcessResult(ExitCode: 2, Stdout: string.Empty, Stderr: "not started: ScriptedLauncher answers one child only", TimedOut: false);
+        }
     }
 
     /// <summary>A launcher that records every request and starts no process: each child "exits" 2.</summary>

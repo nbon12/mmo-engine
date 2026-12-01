@@ -5,6 +5,7 @@ using MmoEngine.SimCore.Server;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Selection.Config;
 using MmoEngine.SimCore.Vehicles.Server;
+using MmoEngine.SimCore.Vehicles.Server.Checks;
 using MmoEngine.SimCore.Vehicles.Tests.Support;
 
 namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
@@ -16,7 +17,7 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// line per check, then a total, and exits 0 when every check passed, 1 when any failed and 2 when it cannot run.
 /// Scenario 8 runs two child <c>simcore streams verify</c> processes; scenario 9 loads one engine instance twice. A
 /// model fault enters the fixture's identity, so a faulted run reads streams recorded with the same <c>--fault</c>;
-/// <c>--fault</c> with another engine, or with a code the fault table does not hold, is a usage error.
+/// <c>--fault</c> with another engine, or with a code that is not a model fault of the fault table, is a usage error.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -49,6 +50,9 @@ public sealed partial class VehiclesChecksCommandTests
     private const string StateSurvivesReload = "state-survives-reload";
     private const string UnknownFault = "no-such-fault";
 
+    /// <summary>The suffix an <see cref="ArgumentException"/> with a parameter name adds to its message, never printed.</summary>
+    private const string ParameterSuffix = "(Parameter";
+
     /// <summary>The stream a refused <c>streams record</c> would have recorded.</summary>
     private const string FlatAccel30 = "flat-accel-30hz";
 
@@ -61,6 +65,9 @@ public sealed partial class VehiclesChecksCommandTests
 
     /// <summary>The stream the <c>without-brake-to-stop</c> row of <see cref="MissingStreamsExitTwo"/> leaves out.</summary>
     private const string BrakeToStop = "brake-to-stop";
+
+    /// <summary>Input codes of the fault table (kind <c>"input"</c>): committed inputs, not faults the fixture runs.</summary>
+    private static readonly string[] InputFaults = ["stale-expected-hash", "fit-a"];
 
     /// <summary>The 14 named streams every engine's folder commits (data-model.md, Vehicle scenarios).</summary>
     private static readonly string[] NamedStreams =
@@ -113,8 +120,8 @@ public sealed partial class VehiclesChecksCommandTests
 
     /// <summary>
     /// Rows <c>(command, engine, fault, named)</c>: each command that takes <c>--fault</c>, given <c>weak-brake</c>
-    /// with <c>--engine bepu</c> (stderr names <c>--fault</c>) and <c>no-such-fault</c> with the fixture (stderr names
-    /// the code).
+    /// with <c>--engine bepu</c> (stderr names <c>--fault</c>), and with the fixture <c>no-such-fault</c> and two input
+    /// codes of the fault table, <c>stale-expected-hash</c> and <c>fit-a</c> (stderr names the code).
     /// </summary>
     public static TheoryData<string, string, string, string> RefusedFaults
     {
@@ -125,6 +132,10 @@ public sealed partial class VehiclesChecksCommandTests
             {
                 data.Add(command, Bepu, WeakBrake, "--fault");
                 data.Add(command, Fixture, UnknownFault, UnknownFault);
+                foreach (var input in InputFaults)
+                {
+                    data.Add(command, Fixture, input, input);
+                }
             }
 
             return data;
@@ -220,12 +231,14 @@ public sealed partial class VehiclesChecksCommandTests
     }
 
     /// <summary>
-    /// contracts/vehicles-cli.md, Faults: "<c>--fault</c> with another engine, or with a code the table does not hold,
-    /// is a usage error (exit 2)". Given a working directory laid out as the repository and an empty temporary output
-    /// directory, When the row's command runs with the row's <c>--engine</c> and <c>--fault</c> (<c>weak-brake</c> with
-    /// <c>bepu</c>, or <c>no-such-fault</c> with the fixture), Then it exits 2, prints nothing on stdout, names the
-    /// refused option or code on stderr with no exception and no parse error (the command declares both options), and
-    /// writes nothing: no file under the working directory or the output directory is added, changed or removed.
+    /// contracts/vehicles-cli.md, Faults: "<c>--fault</c> with another engine, or with a code that is not a model code of
+    /// the table (an input code or one the table does not hold), is a usage error (exit 2)". Given a working directory
+    /// laid out as the repository and an empty temporary output directory, When the row's command runs with the row's
+    /// <c>--engine</c> and <c>--fault</c> (<c>weak-brake</c> with <c>bepu</c>, or with the fixture <c>no-such-fault</c>
+    /// or the input code <c>stale-expected-hash</c> or <c>fit-a</c>), Then it exits 2, prints nothing on stdout, names
+    /// the refused option or code on stderr with no exception, no parse error (the command declares both options) and
+    /// no parameter suffix, a fixture row saying the code is not a model fault of the table, and writes nothing: no
+    /// file under the working directory or the output directory is added, changed or removed.
     /// </summary>
     [Theory]
     [MemberData(nameof(RefusedFaults))]
@@ -251,6 +264,11 @@ public sealed partial class VehiclesChecksCommandTests
         Assert.Equal(string.Empty, stdout);
         Assert.Contains(named, stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("Exception", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain(ParameterSuffix, stderr, StringComparison.Ordinal);
+        if (engine == Fixture)
+        {
+            Assert.Contains($"--fault {fault}: \"{fault}\" is not a model fault of the fixture engine's fault table", stderr, StringComparison.Ordinal);
+        }
 
         // The refusal is the command's own, of an option it declares: a parse error naming --engine or --fault as an
         // argument the command does not know also exits 2 and names both, so it must not pass for the refusal.
@@ -329,6 +347,62 @@ public sealed partial class VehiclesChecksCommandTests
         Assert.True(
             Assert.Contains("processes", scenarioEight.Measured) == 2.0,
             $"'{scenarioEight.Line}' reports {scenarioEight.Measured["processes"]} process runs, not the two child streams verify processes");
+    }
+
+    /// <summary>
+    /// contracts/selection-report.md, Check values ("A measured value a failed check could not reach is left out: ...
+    /// every value of a check whose step faulted (<c>StepFaulted</c>) or whose stream is not comparable
+    /// (<c>StreamNotComparable</c>)") and contracts/vehicles-cli.md, <c>vehicles checks</c> ("a check that measured
+    /// nothing (its stream not comparable) prints its reason code in place of the values"): Given the fixture's
+    /// committed streams, recorded with no fault, When <c>vehicles checks --engine fixture --fault weak-brake --json
+    /// &lt;tmp&gt;/checks.json</c> runs (<c>weak-brake</c> enters the fixture's identity, so no committed stream is
+    /// comparable), Then it exits 1; every line of US1 scenarios 1 to 11 is <c>&lt;scenario&gt; &lt;stream&gt;: fail
+    /// StreamNotComparable (bound &lt;bound&gt;)</c> naming a stream that backs its scenario, scenario 8's exactly
+    /// <c>US1.8 &lt;stream&gt;: fail StreamNotComparable (bound maxDifferingSteps=0)</c>, with no
+    /// <c>differingSteps</c> or <c>processes</c> value; the total counts every check failed; and the <c>--json</c>
+    /// file holds each of those checks as Fail <c>StreamNotComparable</c> with an empty <c>measured</c>, scenario 8's
+    /// naming one of the 14 committed streams.
+    /// </summary>
+    [Fact]
+    public void AStreamThatIsNotComparableLeavesEveryMeasuredValueOut()
+    {
+        using var layout = RepositoryLayout("vehicles-checks-not-comparable");
+        using var output = TempDirectories.Create("vehicles-checks-not-comparable-out");
+        var json = output.Combine("checks.json");
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
+            layout.Path, NoEnvironment, "vehicles", "checks", "--engine", Fixture, "--fault", WeakBrake, "--json", json);
+
+        var label = $"simcore vehicles checks --engine fixture --fault {WeakBrake} on the committed streams (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 1, $"{label}: exit {exit}, not 1");
+        var lines = Lines(stdout);
+        Assert.True(lines.Length > Scenarios.Length, $"{label}: fewer lines than the checks and their total");
+        var checkLines = lines[..^1];
+        Assert.Equal(Total(checkLines.Length, 0, checkLines.Length), lines[^1]);
+        Assert.Equal(Scenarios, checkLines.Take(Scenarios.Length).Select(line => line.Split(' ')[0]));
+        foreach (var line in checkLines.Take(Scenarios.Length))
+        {
+            var match = NotComparableCheckPattern().Match(line);
+            Assert.True(match.Success, $"{label}: '{line}' is not '<scenario> <stream>: fail StreamNotComparable (bound <bound>)'");
+            Assert.Contains(match.Groups["stream"].Value, BackingStreams(match.Groups["scenario"].Value));
+        }
+
+        var eight = Assert.Single(checkLines, line => line.StartsWith("US1.8 ", StringComparison.Ordinal));
+        var eightStream = NotComparableCheckPattern().Match(eight).Groups["stream"].Value;
+        Assert.Equal($"US1.8 {eightStream}: fail StreamNotComparable (bound maxDifferingSteps=0)", eight);
+
+        var results = CheckResultJson.Read(File.ReadAllText(json));
+        Assert.Equal(Scenarios, results.Take(Scenarios.Length).Select(r => r.Scenario));
+        Assert.All(results.Take(Scenarios.Length), result =>
+        {
+            Assert.True(result.Verdict == CheckVerdict.Fail, $"{result.Scenario}: {result.Verdict}, not Fail");
+            var failure = Assert.IsType<CheckFailure>(result.Failure);
+            Assert.Equal(CheckReasons.StreamNotComparable, failure.Reason);
+            Assert.True(result.Measured.Count == 0, $"{result.Scenario}: a check whose stream is not comparable records measured values {string.Join(", ", result.Measured.Keys)}");
+        });
+        var eightResult = results.Single(r => r.Scenario == "US1.8");
+        Assert.Equal(eightStream, eightResult.Stream);
+        Assert.Contains(eightResult.Stream, NamedStreams);
     }
 
     /// <summary>
@@ -676,6 +750,10 @@ public sealed partial class VehiclesChecksCommandTests
     /// <summary>The total line.</summary>
     [GeneratedRegex(@"^vehicles checks: [0-9]+ checks, [0-9]+ pass, [0-9]+ fail$", RegexOptions.CultureInvariant)]
     private static partial Regex TotalPattern();
+
+    /// <summary>A check line that measured nothing: its stream not comparable, the reason code in place of the values.</summary>
+    [GeneratedRegex(@"^(?<scenario>US1\.[0-9]+) (?<stream>[a-z0-9-]+): fail StreamNotComparable \(bound (?<bound>\S.*)\)$", RegexOptions.CultureInvariant)]
+    private static partial Regex NotComparableCheckPattern();
 
     /// <summary>A file's length, content hash and last-write time.</summary>
     private readonly record struct FileState(long Length, UInt128 Hash, DateTime LastWriteUtc);

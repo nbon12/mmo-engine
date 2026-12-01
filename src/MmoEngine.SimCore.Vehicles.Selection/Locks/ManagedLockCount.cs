@@ -79,10 +79,6 @@ public static class ManagedLockCount
             throw new ArgumentException($"{engine} is not a managed engine; its locks are counted by the native interposer.", nameof(engine));
         }
 
-        var atRate = config.Clone();
-        atRate.StepRateHz = StepRateHz;
-        var compiled = CompiledConfig.Create(atRate);
-        var compiledVehicles = CompiledVehicleConfig.Create(vehicleConfig.Clone(), StepRateHz);
         var identity = EngineCatalog.Identity(engine, repositoryRoot, fault);
 
         var work = Path.Combine(Path.GetTempPath(), "simcore-lockcount-" + Guid.NewGuid().ToString("N"));
@@ -95,7 +91,7 @@ public static class ManagedLockCount
             try
             {
                 var factory = CreateFactory(context, adapter, factoryType, engine, identity, repositoryRoot, fault);
-                return Step(engine, factory, vehicles, warmupSteps, steps, compiled, compiledVehicles, world, sites);
+                return Count(engine, factory, sites, vehicles, warmupSteps, steps, config, vehicleConfig, world);
             }
             finally
             {
@@ -108,20 +104,44 @@ public static class ManagedLockCount
         }
     }
 
-    /// <summary>Steps the source on an engine of <paramref name="factory"/> and counts the window.</summary>
-    private static LockCountRun Step(
+    /// <summary>
+    /// The counted window itself, <see cref="Run"/>'s once the copy is loaded: steps
+    /// <c>steady-&lt;<paramref name="vehicles"/>&gt;</c> at <see cref="StepRateHz"/> on an engine of
+    /// <paramref name="factory"/>, <paramref name="warmupSteps"/> warm-up steps and then exactly <paramref name="steps"/>
+    /// steps between <see cref="LockSiteCounter.Start"/> and <see cref="LockSiteCounter.Stop"/> on this thread, slot i
+    /// counting <paramref name="sites"/>[i]. Tests pass an engine whose instrumented step takes a lock (tasks.md T060,
+    /// plan.md's T060 decision), so the denial runs through the production window.
+    /// </summary>
+    /// <exception cref="ArgumentException">An argument is null or empty.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">A count is out of range.</exception>
+    /// <exception cref="InvalidOperationException">The engine or the world refuses to load.</exception>
+    internal static LockCountRun Count(
         string engine,
         IVehicleEngineFactory factory,
+        IReadOnlyList<LockSite> sites,
         int vehicles,
         int warmupSteps,
         int steps,
-        CompiledConfig config,
-        CompiledVehicleConfig vehicleConfig,
-        CollisionWorld world,
-        LockSite[] sites)
+        SimConfig config,
+        VehicleConfig vehicleConfig,
+        CollisionWorld world)
     {
+        ArgumentException.ThrowIfNullOrEmpty(engine);
+        ArgumentNullException.ThrowIfNull(factory);
+        ArgumentNullException.ThrowIfNull(sites);
+        ArgumentOutOfRangeException.ThrowIfNegative(warmupSteps);
+        ArgumentOutOfRangeException.ThrowIfNegative(steps);
+        ArgumentNullException.ThrowIfNull(config);
+        ArgumentNullException.ThrowIfNull(vehicleConfig);
+        ArgumentNullException.ThrowIfNull(world);
+
+        var atRate = config.Clone();
+        atRate.StepRateHz = StepRateHz;
+        var compiled = CompiledConfig.Create(atRate);
+        var compiledVehicles = CompiledVehicleConfig.Create(vehicleConfig.Clone(), StepRateHz);
+
         using var instance = factory.Create();
-        var source = new SteadyStateSource(vehicles, config, world, vehicleConfig, instance);
+        var source = new SteadyStateSource(vehicles, compiled, world, compiledVehicles, instance);
         for (var k = 0; k < warmupSteps; k++)
         {
             var report = source.Step();
@@ -133,7 +153,7 @@ public static class ManagedLockCount
 
         var rejections = 0;
         long[] counts;
-        LockSiteCounter.Start(sites.Length);
+        LockSiteCounter.Start(sites.Count);
         try
         {
             for (var k = 0; k < steps; k++)
@@ -211,7 +231,7 @@ public static class ManagedLockCount
             var inEffect = EngineIdentityFingerprint.FaultInEffect(pin, fault);
             if (!FaultCodes.TryParse(inEffect, out var code))
             {
-                throw new ArgumentException($"\"{inEffect}\" is not a fault of the {EngineCatalog.Fixture} engine's fault table.", nameof(fault));
+                throw new ArgumentException($"\"{inEffect}\" is not a model fault of the {EngineCatalog.Fixture} engine's fault table; the {EngineCatalog.Fixture} engine runs only the table's model faults (kind \"model\")");
             }
 
             var faultType = assembly.GetType(typeof(FaultCode).FullName!, throwOnError: true)!;

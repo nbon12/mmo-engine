@@ -754,10 +754,13 @@ internal static class StreamsCommand
         return VehicleStreamsRoot + "/" + engine;
     }
 
-    /// <summary>The <c>--fault</c> option of <c>record</c>, <c>verify</c> and <c>vehicles checks</c>: any code, checked when the command runs.</summary>
+    /// <summary>
+    /// The <c>--fault</c> option of <c>record</c>, <c>verify</c>, <c>vehicles checks</c> and <c>vehicles lockcount</c>:
+    /// any text, checked when the command runs against the fault table's model faults (contracts/vehicles-cli.md, Faults).
+    /// </summary>
     internal static Option<string> FaultOption() => new("--fault")
     {
-        Description = $"A fault of the {EngineCatalog.Fixture} engine's fault table, with --engine {EngineCatalog.Fixture} only.",
+        Description = $"A model fault of the {EngineCatalog.Fixture} engine's fault table (kind \"model\"), with --engine {EngineCatalog.Fixture} only.",
     };
 
     /// <summary>Why <paramref name="fault"/> is refused before any engine is built, or null: it takes <c>--engine fixture</c> only.</summary>

@@ -270,7 +270,7 @@ public static partial class SelectionRun
             if (candidate.Fault is { } fault
                 && (!string.Equals(candidate.Engine, EngineCatalog.Fixture, StringComparison.Ordinal) || !FaultCodes.TryParse(fault, out _)))
             {
-                return $"{candidate.Name}: --fault {fault}: a fault of the {EngineCatalog.Fixture} engine's fault table, with the {EngineCatalog.Fixture} engine only";
+                return $"{candidate.Name}: --fault {fault}: a model fault of the {EngineCatalog.Fixture} engine's fault table (kind \"model\"), with the {EngineCatalog.Fixture} engine only";
             }
         }
 

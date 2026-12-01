@@ -22,12 +22,13 @@ namespace MmoEngine.SimCore.Vehicles.Server.Checks;
 /// </para>
 /// <para>
 /// <c>processes</c> is the child runs, 2; <c>differingSteps</c> counts the distinct divergences (stream and first
-/// divergent step) the children report, at most <c>maxDifferingSteps</c>, 0. A <c>DIVERGED stream</c> report fails the
-/// check with <c>ServerNotReproducible</c> <c>{stream, step}</c>, the first child's first report (else the second's); a
-/// <c>REFUSED stream &lt;name&gt;: step &lt;n&gt; faulted: …</c> line with <c>StepFaulted</c>; a <c>NOT COMPARABLE
-/// stream</c> line with <c>StreamNotComparable</c>. Any other exit, or a child still running after
-/// <see cref="ChildTimeout"/>, means the check cannot run (<see cref="VehicleChecksException"/>). A passing result names
-/// the folder's first stream in ordinal order.
+/// divergent step) the children report, at most <c>maxDifferingSteps</c>, 0; both are measured on a pass and on
+/// <c>ServerNotReproducible</c> only, a step fault or a stream not comparable leaving every value out. A <c>DIVERGED
+/// stream</c> report fails the check with <c>ServerNotReproducible</c> <c>{stream, step}</c>, the first child's first
+/// report (else the second's); a <c>REFUSED stream &lt;name&gt;: step &lt;n&gt; faulted: …</c> line with
+/// <c>StepFaulted</c>; a <c>NOT COMPARABLE stream</c> line with <c>StreamNotComparable</c>. Any other exit, or a child
+/// still running after <see cref="ChildTimeout"/>, means the check cannot run (<see cref="VehicleChecksException"/>). A
+/// passing result names the folder's first stream in ordinal order.
 /// </para>
 /// </remarks>
 public static partial class ReproducibilityCheck
@@ -149,11 +150,13 @@ public static partial class ReproducibilityCheck
                 stream);
         }
 
+        // A step fault or a stream that is not comparable measured nothing: its values are left out
+        // (contracts/selection-report.md, Check values), and vehicles checks prints the step or the reason in their place.
         if (stepFault is { } fault)
         {
             return CheckResults.Of(
                 Scenario,
-                measured,
+                CheckValues.Empty,
                 Bounds,
                 new CheckFailure { Reason = CheckReasons.StepFaulted, Stream = fault.Stream, Step = fault.Step, Fault = fault.Fault },
                 fault.Stream);
@@ -163,7 +166,7 @@ public static partial class ReproducibilityCheck
         {
             return CheckResults.Of(
                 Scenario,
-                measured,
+                CheckValues.Empty,
                 Bounds,
                 new CheckFailure { Reason = CheckReasons.StreamNotComparable, Stream = refused.Stream, Condition = refused.Detail },
                 refused.Stream);

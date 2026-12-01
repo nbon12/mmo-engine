@@ -3,9 +3,16 @@ using System.Runtime.Loader;
 using System.Text.RegularExpressions;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using MmoEngine.SimCore.Cli.Commands;
+using MmoEngine.SimCore.Config;
+using MmoEngine.SimCore.Formats;
+using MmoEngine.SimCore.Server;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Selection.Locks;
+using MmoEngine.SimCore.Vehicles.Server;
 using MmoEngine.SimCore.Vehicles.Server.Checks;
+using MmoEngine.SimCore.Vehicles.Tests.Support;
+using Serilog.Core;
 
 namespace MmoEngine.SimCore.Vehicles.Tests.Locks;
 
@@ -17,7 +24,10 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Locks;
 /// <c>BepuPhysics.dll</c> and <c>BepuUtilities.dll</c> to a member on MMO1006's blocking list is found with
 /// Mono.Cecil, an instrumented copy counts each site, and the counted window runs on the copy. A counted lock is
 /// <c>TakesLock</c>, naming the member and the method. The instrumentation is itself tested on an assembly that takes
-/// one <c>lock</c> per step, and the static site list is evidence.
+/// one <c>lock</c> per step, and the static site list is evidence. The denial runs through the production window: an
+/// engine whose step calls that assembly's instrumented copy is counted by <c>ManagedLockCount.Count</c>, the window
+/// <c>vehicles lockcount</c> counts, and printed by <c>VehiclesCommand.WriteLockCount</c>, its output and exit code
+/// (plan.md, the T060 review decision).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -65,6 +75,11 @@ public sealed partial class ManagedLockCheckTests
     private const string MonitorEnter = "System.Threading.Monitor.Enter";
     private const string SpinLockEnter = "System.Threading.SpinLock.Enter";
     private const string TakesLock = "TakesLock";
+    private const int SteadyVehicles = 8;
+    private const string SteadySource = "steady-8";
+
+    /// <summary>The label of the test engine whose step takes the lock, as the count and its output name it.</summary>
+    private const string LockingEngine = "lockfixture";
 
     /// <summary>The in-memory test assembly: its name, its stepping type and the method whose <c>lock</c> is the one site.</summary>
     private const string FixtureAssembly = "LockSiteFixture";
@@ -173,6 +188,87 @@ public sealed partial class ManagedLockCheckTests
         Assert.Equal(WarmupSteps, result.WarmupSteps);
         Assert.Equal(CountedSteps, result.Steps);
         Assert.Equal(0, result.Rejections);
+    }
+
+    /// <summary>
+    /// US1 scenario 12's denial through the production lock count: Given an engine whose every <c>Step</c> call steps
+    /// the fixture engine and calls, once, the instrumented copy of the Roslyn-compiled <c>LockSiteFixture.Stepper.Step</c>
+    /// (one <c>lock</c> per call), When <c>ManagedLockCount.Count</c>, the window <c>vehicles lockcount</c> counts, steps
+    /// <c>steady-8</c> at 30 Hz on the committed vehicle configuration and world, 300 warm-up steps and then 1,000 counted
+    /// steps, Then the engine's <c>Step</c> ran (300 + 1,000) × <c>substeps</c> times and took a lock in each; exactly
+    /// 1,000 × <c>substeps</c> lock calls are counted, so the warm-up's are not; the one counted site is
+    /// <c>System.Threading.Monitor.Enter</c> in <c>LockSiteFixture.Stepper.Step</c>; the check is Failed
+    /// <c>TakesLock</c> over a window of 1,000 steps of <c>steady-8</c> after 300 warm-up steps with no rejection; and
+    /// <c>VehiclesCommand.WriteLockCount</c>, the command's output, prints the summary line and the site line
+    /// <c>System.Threading.Monitor.Enter in LockSiteFixture.Stepper.Step: &lt;n&gt;</c>, nothing on stderr, and exits 1.
+    /// </summary>
+    [Fact]
+    public void AnEngineWhoseStepTakesALockIsFailedTakesLockByTheLockCount()
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        using var work = TempDirectories.Create("lock-site-engine");
+        var original = Compile(work.Combine("original"), cancellationToken);
+        var instrumentedDirectory = work.Combine("instrumented");
+        Directory.CreateDirectory(instrumentedDirectory);
+        var instrumented = LockSiteInstrumenter.Instrument(original, instrumentedDirectory);
+        var (config, vehicleConfig) = CommittedConfig();
+        var world = CollisionFile.Decode(VehicleRuns.ReadVehicleWorld());
+        long substeps = CompiledVehicleConfig.Create(vehicleConfig.Clone(), ManagedLockCount.StepRateHz).Substeps;
+
+        LockCountRun run;
+        long engineSteps;
+        long locksTaken;
+        var context = new AssemblyLoadContext($"{FixtureAssembly}-{Guid.NewGuid():N}", isCollectible: true);
+        try
+        {
+            var assembly = context.LoadFromAssemblyPath(instrumented.Path);
+            var type = assembly.GetType(StepperType, throwOnError: true)!;
+            var stepper = Activator.CreateInstance(type)!;
+            var takeLock = type.GetMethod("Step")!.CreateDelegate<Action>(stepper);
+            var factory = new LockingEngineFactory(EngineCatalog.Create(EngineCatalog.Fixture, RepoPaths.Root), takeLock);
+
+            run = ManagedLockCount.Count(LockingEngine, factory, instrumented.Sites, SteadyVehicles, WarmupSteps, CountedSteps, config, vehicleConfig, world);
+
+            engineSteps = factory.StepCalls;
+            locksTaken = (long)type.GetProperty("Steps")!.GetValue(stepper)!;
+        }
+        finally
+        {
+            context.Unload();
+        }
+
+        Assert.True(run.Result is not null, $"the count stopped at {run.Source} step {run.FaultedStep}: {run.Fault}");
+        Assert.Equal((WarmupSteps + CountedSteps) * substeps, engineSteps);
+        Assert.Equal(engineSteps, locksTaken);
+
+        var result = run.Result;
+        var counted = CountedSteps * substeps;
+        Assert.Equal(SteadySource, run.Source);
+        Assert.Equal(counted, result.LockCalls);
+        var site = Assert.Single(result.Counted);
+        Assert.Equal(MonitorEnter, site.Member);
+        Assert.Equal(StepMethod, site.Method);
+        Assert.Equal(counted, site.Count);
+        Assert.Equal(CheckVerdict.Fail, result.Verdict);
+        Assert.Equal(TakesLock, result.Reason);
+        Assert.Equal(LockingEngine, result.Engine);
+        Assert.Equal(SteadySource, result.Source);
+        Assert.Equal(WarmupSteps, result.WarmupSteps);
+        Assert.Equal(CountedSteps, result.Steps);
+        Assert.Equal(0, result.Rejections);
+
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var exit = VehiclesCommand.WriteLockCount(LockingEngine, run, stdout, stderr, Logger.None);
+
+        Assert.Equal(1, exit);
+        Assert.Equal(
+            [
+                string.Create(CultureInfo.InvariantCulture, $"{LockingEngine}: {counted} lock calls over 1000 steps of steady-8 after 300 warm-up steps, 0 rejections"),
+                string.Create(CultureInfo.InvariantCulture, $"{MonitorEnter} in {StepMethod}: {counted}"),
+            ],
+            Lines(stdout.ToString()));
+        Assert.Equal(string.Empty, stderr.ToString());
     }
 
     /// <summary>
@@ -304,6 +400,14 @@ public sealed partial class ManagedLockCheckTests
         return path;
     }
 
+    /// <summary>The committed <c>simcore/vehicles/config/default.json</c> and its <c>vehicles</c> section, as read.</summary>
+    private static (SimConfig Config, VehicleConfig Vehicles) CommittedConfig()
+    {
+        var load = SimConfigJson.Parse(RepoPaths.ReadAllText("simcore", "vehicles", "config", "default.json"));
+        Assert.Empty(load.Errors);
+        return (Assert.IsType<SimConfig>(load.Config), Assert.IsType<VehicleConfig>(load.VehicleConfig));
+    }
+
     /// <summary>The non-empty lines of <paramref name="text"/>, without line ends.</summary>
     private static string[] Lines(string text) =>
         [.. text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0)];
@@ -315,4 +419,43 @@ public sealed partial class ManagedLockCheckTests
     /// <summary>A counted site line: <c>&lt;member&gt; in &lt;method&gt;: &lt;count&gt;</c>.</summary>
     [GeneratedRegex(@"^(?<member>[^\s:]+) in (?<method>[^\s:]+): (?<count>[0-9]+)$")]
     private static partial Regex SiteLine();
+
+    /// <summary>
+    /// Engines of <paramref name="inner"/> whose every <c>Step</c> call first calls <paramref name="takeLock"/>, the
+    /// instrumented <c>LockSiteFixture.Stepper.Step</c>, which takes one <c>lock</c>; <see cref="StepCalls"/> counts the
+    /// calls over every engine it made.
+    /// </summary>
+    private sealed class LockingEngineFactory(IVehicleEngineFactory inner, Action takeLock) : IVehicleEngineFactory
+    {
+        private long _stepCalls;
+
+        public EngineIdentity Identity => inner.Identity;
+
+        public long StepCalls => Interlocked.Read(ref _stepCalls);
+
+        public IVehicleEngine Create() => new LockingEngine(inner.Create(), this);
+
+        private void Stepped()
+        {
+            takeLock();
+            Interlocked.Increment(ref _stepCalls);
+        }
+
+        private sealed class LockingEngine(IVehicleEngine inner, LockingEngineFactory factory) : IVehicleEngine
+        {
+            public EngineIdentity Identity => inner.Identity;
+
+            public EngineResult Load(ReadOnlySpan<StaticTriangle> triangles, CompiledVehicleConfig config) => inner.Load(triangles, config);
+
+            public EngineResult Begin(ReadOnlySpan<uint> vehicleIds) => inner.Begin(vehicleIds);
+
+            public EngineResult Step(ReadOnlySpan<VehicleBody> bodiesIn, Span<VehicleBody> bodiesOut, float substepLength)
+            {
+                factory.Stepped();
+                return inner.Step(bodiesIn, bodiesOut, substepLength);
+            }
+
+            public void Dispose() => inner.Dispose();
+        }
+    }
 }

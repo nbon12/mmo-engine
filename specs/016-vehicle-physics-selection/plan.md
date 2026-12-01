@@ -1384,8 +1384,9 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `non-finite-velocity`, `drives-out-of-bounds` and `coverage-parked` act in worlds of more than four vehicles, so
   in the generated streams and also in the steady-state source's `steady-8`: SelectionRunServerPhaseTests lets the
   lock check fail with that `StepFaulted` for the first two, and a parked `steady-8` takes no lock, so T077's
-  `vehicles lockcount` reports a step fault as the lock check's `StepFaulted` failure. Their rows still pass only
-  once T092 wires the coverage check in; a scratch probe stepping the engine directly showed each acting with eight
+  `vehicles lockcount` reports a step fault as the lock check's `StepFaulted` failure. Their `FaultTableTests` rows
+  still pass only once T092 wires the coverage check in (the `SelectionRunServerPhaseTests` rows of the first two
+  pass at T078, the T078 decision); a scratch probe stepping the engine directly showed each acting with eight
   bodies and not with four. The no-fault model is bit for bit T047's, so `fixture.json` and `adapterRevision` are unchanged.
 - T074: the three checks the fixture failed on its first run (the T072 decision) were the placeholders' and the
   defaults', not the fixture's, so T074 changed those and not the model. US1.4: with 0.25 m of travel, 0.109 m of
@@ -1465,3 +1466,32 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   two at a time on 4 cores, so the class's 13 rows take about 12 minutes rather than 17. Its `non-finite-velocity`
   and `drives-out-of-bounds` rows already pass, through the lock check's `steady-8` (the T073 decision); only
   `coverage-parked` waits for T092. selection-report.md and vehicles-cli.md say so.
+- T060, T077 (Phase 3 review): US1.12's denial runs through the production window. `ManagedLockCount.Count`
+  (internal) is the counted window, which `Run` calls once the instrumented copy is loaded, and
+  `VehiclesCommand.WriteLockCount` (internal) is the command's output and exit code, split out of `Lockcount`.
+  `AnEngineWhoseStepTakesALockIsFailedTakesLockByTheLockCount` hands `Count` a test engine that wraps the fixture and
+  calls the Roslyn-compiled assembly's instrumented `Stepper.Step` once per `Step`, so the count is 1,000 ×
+  `substeps` (the core calls the engine once per substep), which shows the 300 warm-up steps' locks left out;
+  `SelectionRunServerPhaseTests.ALockTakenIsFailedTakesLockInEveryMode` feeds `WriteLockCount`'s output to the run
+  through a scripted launcher. A whole `IVehicleEngine` compiled with Roslyn was not needed: the test project is
+  not analyzed, so a test engine may take the lock through the already instrumented assembly, and `Count` is the
+  code `Run` runs.
+- T067 (Phase 3 review): a Bepu `Fail` row is checked as far as the contract fixes it. A failed check may leave
+  out values it could not reach (selection-report.md, Check values), so the test does not require every name: it
+  requires the recorded values to be the scenario's, finite, with at least one outside its configured bound, and the
+  failure's own value outside a configured bound of the scenario under that bound's relation. The expectations gain
+  the contract's count values (`wheelsInContact`, `airbornePhases`, `landings`, `contactPairs`) and US1.5's
+  `landingPastLipMetres` (above 0, a bound the contract fixes and the check does not list), so every failing clause
+  has a bound to break. On this machine that covers US1.5's 0.0372 m and US1.6's 0.0497 m penetrations.
+- T070, T073 (Phase 3 review): `--fault` and the fixture pin file's `fault` take only the fault table's model
+  codes, the identity-preserving ones included, which narrows the pre-implementation bullet's "any fault-table
+  code". An input code (`stale-expected-hash`, `other-identity-stream`, the build, license and fit inputs) names
+  committed data or a stream mutation that the tests and the selection run build, not anything the fixture runs,
+  so it is refused like an unknown code: exit 2 with `"<code>" is not a model fault of the fixture engine's fault
+  table; …`. The fault refusals throw `ArgumentException` without a parameter name, so the printed line carries no
+  `(Parameter 'fault')` suffix.
+- T072 (Phase 3 review): US1.8 leaves `differingSteps` and `processes` out when a child reports a step fault or a
+  stream that is not comparable, as selection-report.md's Check values already required and as the other checks'
+  `CheckResults.StepFaulted` and `NotComparable` do; its line then reads `fail StreamNotComparable (bound
+  maxDifferingSteps=0)` or `fail step=<n> (bound …)`. vehicles-cli.md's "scenario 8's adds `processes=2`" now reads
+  "when it measured".

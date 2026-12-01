@@ -81,12 +81,12 @@ public static class EngineIdentityFingerprint
 
         if (!string.Equals(pin.Engine, EngineCatalog.Fixture, StringComparison.Ordinal))
         {
-            throw new ArgumentException($"--fault is for the {EngineCatalog.Fixture} engine only, not {pin.Engine}.", nameof(fault));
+            throw new ArgumentException($"--fault is for the {EngineCatalog.Fixture} engine only, not {pin.Engine}.");
         }
 
         if (!IsFaultCode(fault))
         {
-            throw new ArgumentException($"\"{fault}\" is not a fault code (lowercase letters, digits and single hyphens).", nameof(fault));
+            throw new ArgumentException($"\"{fault}\" is not a fault code (lowercase letters, digits and single hyphens).");
         }
 
         return fault;

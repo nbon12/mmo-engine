@@ -309,7 +309,7 @@ side), kept out of every stream (FR-036). Shape and rules: [contracts/selection-
 ## Fixture engine and fault table
 
 `FixtureEngine` (`src/MmoEngine.SimCore.Vehicles.Fixture/`) implements `IVehicleEngine` with the model in
-research R22. Its configuration is the vehicle configuration plus `fault` (a fault code or `none`), read
+research R22. Its configuration is the vehicle configuration plus `fault` (a model fault code or `none`), read
 from `simcore/vehicles/engines/fixture.json`, or from `--fault` on the commands that take it
 ([contracts/vehicles-cli.md](contracts/vehicles-cli.md), Faults). The fault table, `simcore/vehicles/fixtures/fault-table.json`:
 

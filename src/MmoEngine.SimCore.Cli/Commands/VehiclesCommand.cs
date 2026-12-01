@@ -385,17 +385,33 @@ internal static class VehiclesCommand
             return CliExitCodes.Usage;
         }
 
+        return WriteLockCount(options.Engine, run, stdout, stderr, logger);
+    }
+
+    /// <summary>
+    /// Writes <paramref name="run"/>, <paramref name="engine"/>'s counted window, as <c>vehicles lockcount</c> prints it
+    /// (contracts/vehicles-cli.md, <c>vehicles</c> commands) and returns its exit code: a faulted step's line and 1; else the
+    /// summary line and one <c>&lt;member&gt; in &lt;method&gt;: &lt;count&gt;</c> line per counted site, then 2 when a
+    /// counted step had a rejection, 1 when a lock was counted and 0 when none was.
+    /// </summary>
+    internal static int WriteLockCount(string engine, LockCountRun run, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(engine);
+        ArgumentNullException.ThrowIfNull(run);
+        ArgumentNullException.ThrowIfNull(stdout);
+        ArgumentNullException.ThrowIfNull(stderr);
+        ArgumentNullException.ThrowIfNull(logger);
         if (run.Result is not { } result)
         {
-            stdout.Write(string.Create(CultureInfo.InvariantCulture, $"{options.Engine}: {run.Source} step {run.FaultedStep} faulted: {run.Fault}\n"));
-            logger.Information("Lock count of {Engine} on {Source}: step {Step} faulted with {Fault}", options.Engine, run.Source, run.FaultedStep, run.Fault);
+            stdout.Write(string.Create(CultureInfo.InvariantCulture, $"{engine}: {run.Source} step {run.FaultedStep} faulted: {run.Fault}\n"));
+            logger.Information("Lock count of {Engine} on {Source}: step {Step} faulted with {Fault}", engine, run.Source, run.FaultedStep, run.Fault);
             return CliExitCodes.Failed;
         }
 
         var text = new StringBuilder();
         text.Append(string.Create(
             CultureInfo.InvariantCulture,
-            $"{options.Engine}: {result.LockCalls} lock calls over {result.Steps} steps of {result.Source} after {result.WarmupSteps} warm-up steps, {result.Rejections} rejections\n"));
+            $"{engine}: {result.LockCalls} lock calls over {result.Steps} steps of {result.Source} after {result.WarmupSteps} warm-up steps, {result.Rejections} rejections\n"));
         foreach (var site in result.Counted)
         {
             text.Append(string.Create(CultureInfo.InvariantCulture, $"{site.Function}: {site.Count}\n"));
@@ -404,7 +420,7 @@ internal static class VehiclesCommand
         stdout.Write(text.ToString());
         logger.Information(
             "Lock count of {Engine} on {Source}: {LockCalls} lock calls at {Sites} sites over {Steps} steps after {Warmup} warm-up steps, {Rejections} rejections",
-            options.Engine,
+            engine,
             result.Source,
             result.LockCalls,
             result.Counted.Count,

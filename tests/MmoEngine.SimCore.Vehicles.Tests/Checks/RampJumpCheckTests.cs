@@ -57,18 +57,20 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Checks;
 /// </para>
 /// <para>
 /// Every trajectory drives along +X at z = 90, the ramp's centre line, at 15 m/s (the stream's approach speed),
-/// heading +X and level throughout. Its chassis centre crosses the lip half a step's travel after the step before
-/// the crossing, so frame c (c = 1.5 s × rate) is the first past it. It rests at the static-equilibrium height on
-/// the flat ground before the ramp; while over the ramp or in flight it is held 0.5 m above the ramp's top, so no
-/// ray reaches the ramp and the chassis clears it, its wheels' contact flags saying what the row says: all four
-/// before the crossing, the rear two from the crossing to the airborne run, none in the run of 0.5 s, the rear two
-/// from landing until it settles, and all four from then on, at rest height on the flat landing ground. A row
-/// changes one of these: the run's offset from the crossing, the configured bound (0 in place of the committed 4),
-/// the run's flags (the rear wheels kept in contact), the landing's position (the flight reversed so it lands
-/// before the lip, over the ramp), the landing's height (one wheel ray's penetration 0.001 m past the tolerance on
-/// the flat ground), or the settle time. The configurations are the committed
-/// <c>simcore/vehicles/config/default.json</c> and <c>simcore/vehicles/selection.json</c>, read-only, and the
-/// world is the committed <c>simcore/vehicles/content/vehicle-world.mmcd</c>. The rows run at 20, 30 and 60 Hz.
+/// heading +X and level throughout unless the row tilts it. Its chassis centre crosses the lip half a step's travel
+/// after the step before the crossing, so frame c (c = 1.5 s × rate) is the first past it. It rests at the
+/// static-equilibrium height on the flat ground before the ramp; while over the ramp or in flight it is held 0.5 m
+/// above the ramp's top, so no ray reaches the ramp and the chassis clears it, its wheels' contact flags saying
+/// what the row says: all four before the crossing, the rear two from the crossing to the airborne run, none in the
+/// run of 0.5 s, the rear two from landing until it settles, and all four from then on, at rest height on the flat
+/// landing ground. A row changes one of these: the run's offset from the crossing, the configured bound (0 in place
+/// of the committed 4), the run's flags (the rear wheels kept in contact), the landing's position (the flight
+/// reversed so it lands before the lip, over the ramp), the landing's height (one wheel ray's penetration 0.001 m
+/// past the tolerance on the flat ground), the settle time, or the chassis's tilt after landing (all four wheels in
+/// contact from the landing step on, the chassis rolled about +X and held 0.5 m above rest height while tilted).
+/// The configurations are the committed <c>simcore/vehicles/config/default.json</c> and
+/// <c>simcore/vehicles/selection.json</c>, read-only, and the world is the committed
+/// <c>simcore/vehicles/content/vehicle-world.mmcd</c>. The rows run at 20, 30 and 60 Hz.
 /// </para>
 /// </remarks>
 public sealed class RampJumpCheckTests
@@ -132,7 +134,22 @@ public sealed class RampJumpCheckTests
         new("lands with a wheel 0.001 m past the contact tolerance", Offset: 2) { LandingOver = true, Fails = Penetration },
         new("settles exactly ⌈2 s × rate⌉ steps after landing", Offset: 2) { Settle = SettleTime.AtBound, Passes = true },
         new("settles one step after ⌈2 s × rate⌉", Offset: 2) { Settle = SettleTime.PastBound, Fails = NotSettled },
+        new("four wheels down from landing, tilted 10.01° until one step after ⌈2 s × rate⌉", Offset: 2) { Tilt = TiltTime.PastBound, TiltDeg = 10.01, Fails = NotSettled },
+        new("four wheels down from landing, tilted 10.0° throughout", Offset: 2) { Tilt = TiltTime.Throughout, TiltDeg = 10.0, Passes = true },
     ];
+
+    /// <summary>When a tilted row's chassis is tilted, from the landing step on (it is upright otherwise).</summary>
+    private enum TiltTime
+    {
+        /// <summary>Never: the chassis is upright at every step.</summary>
+        None,
+
+        /// <summary>From landing to landing + ⌈settleSeconds × rate⌉ inclusive, upright from the step after.</summary>
+        PastBound,
+
+        /// <summary>From landing to the last step.</summary>
+        Throughout,
+    }
 
     private enum SettleTime
     {
@@ -161,7 +178,11 @@ public sealed class RampJumpCheckTests
     /// distance past the lip (negative), bound 0, naming the landing step; a landing penetration 0.001 m above the
     /// tolerance fails, measured that penetration, bound the tolerance, naming the landing step; and settled (four
     /// contacts, upright) exactly ⌈2 s × rate⌉ steps after landing passes while one step later fails, measured
-    /// ⌈2 s × rate⌉ + 1, bound ⌈2 s × rate⌉, naming the landing step.
+    /// ⌈2 s × rate⌉ + 1, bound ⌈2 s × rate⌉, naming the landing step. The upright half is decided alone: with all four
+    /// wheels in contact from the landing step on, a chassis tilted 10.01° about the travel axis (past
+    /// <c>acceleration.maxTiltDeg</c> 10) until ⌈2 s × rate⌉ steps after landing and upright from the next step fails
+    /// the same way, while one tilted 10.0° throughout passes with <c>settleSteps</c> 0. A late airborne run's failure
+    /// names the run's first step.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -208,6 +229,7 @@ public sealed class RampJumpCheckTests
             case LateAirborne:
                 Assert.Equal((double)definition.Offset, failure.Measured);
                 Assert.Equal(lipWithin, failure.Bound);
+                Assert.Equal(built.AirborneStep, failure.Step);
                 break;
             case LandedShort:
                 Assert.True(built.LandingX < RampLipX, $"{label}: the arranged landing is at x = {built.LandingX}, not before the lip");
@@ -246,14 +268,17 @@ public sealed class RampJumpCheckTests
         var airborneStart = crossing + row.Offset;
         var airborneSteps = hz / 2;
         var landing = airborneStart + airborneSteps;
-        var settle = row.Settle switch
-        {
-            SettleTime.AtBound => maxSettleSteps,
-            SettleTime.PastBound => maxSettleSteps + 1,
-            _ => hz / 2,
-        };
+        var settle = row.Tilt != TiltTime.None
+            ? 0
+            : row.Settle switch
+            {
+                SettleTime.AtBound => maxSettleSteps,
+                SettleTime.PastBound => maxSettleSteps + 1,
+                _ => hz / 2,
+            };
         var settled = landing + settle;
-        var last = settled + (hz / 2);
+        var uprightFrom = row.Tilt == TiltTime.PastBound ? landing + maxSettleSteps + 1 : settled;
+        var last = System.Math.Max(settled, uprightFrom) + (hz / 2);
 
         var attach = vehicles.WheelAttach[0];
         var restHeight = (double)-attach.Y + vehicles.SuspensionRestLength + vehicles.WheelRadius - vehicles.SpawnCompression;
@@ -262,6 +287,20 @@ public sealed class RampJumpCheckTests
         var reach = ((double)vehicles.SuspensionRestLength - vehicles.SuspensionTravel) + vehicles.WheelRadius;
         var heading = SyntheticTrajectories.Heading(90.0);
         var compression = vehicles.SpawnCompression;
+
+        // A tilted row rolls the chassis about the travel axis, world +X, so its heading stays +X and only its tilt
+        // changes; tilted, it is held HeldClearance above rest height, so no wheel ray or chassis corner reaches the
+        // flat landing ground and the penetration clause cannot decide the row.
+        var tilted = SyntheticTrajectories.Multiply(SyntheticTrajectories.AxisAngle(1.0, 0.0, 0.0, row.TiltDeg), heading);
+        var maxTilt = (double)Thresholds.Value.Acceleration.MaxTiltDeg;
+        if (row.Tilt == TiltTime.PastBound)
+        {
+            Assert.True(SyntheticTrajectories.TiltDegrees(tilted) > maxTilt, $"{row.Name}: the tilt {SyntheticTrajectories.TiltDegrees(tilted):R}° must be past maxTiltDeg {maxTilt}");
+        }
+        else if (row.Tilt == TiltTime.Throughout)
+        {
+            Assert.True(SyntheticTrajectories.TiltDegrees(tilted) <= maxTilt, $"{row.Name}: the tilt {SyntheticTrajectories.TiltDegrees(tilted):R}° must be within maxTiltDeg {maxTilt}");
+        }
 
         var frames = new VehicleFrame[last + 1];
         var landingX = 0f;
@@ -274,7 +313,8 @@ public sealed class RampJumpCheckTests
             var x = (float)(RampLipX + (along * stepTravel));
             var onLandingGround = k >= landing && !row.LandsShort;
             var held = !onLandingGround && x >= RampFootX - FootClearance;
-            var y = held ? heldHeight : rest;
+            var isTilted = row.Tilt != TiltTime.None && k >= landing && k < (row.Tilt == TiltTime.PastBound ? uprightFrom : last + 1);
+            var y = held ? heldHeight : isTilted ? (float)(restHeight + HeldClearance) : rest;
             if (k == landing && row.LandingOver)
             {
                 // One wheel ray's distance to the flat ground is reach − (tolerance + 0.001); on flat ground all four are.
@@ -292,7 +332,7 @@ public sealed class RampJumpCheckTests
                 {
                     Id = 1,
                     Position = (x, y, LaneZ),
-                    Orientation = heading,
+                    Orientation = isTilted ? tilted : heading,
                     LinearVelocity = (row.LandsShort && k >= airborneStart && k < landing ? -(float)Speed : (float)Speed, 0f, 0f),
                     Wheels = WheelsAt(k, crossing, airborneStart, landing, settled, row.RearWheelsStayDown, compression),
                 },
@@ -301,7 +341,7 @@ public sealed class RampJumpCheckTests
 
         // The crossing: frame c − 1 before the lip, frame c past it.
         Assert.True(frames[crossing - 1].Vehicles[0].Position.X < RampLipX && frames[crossing].Vehicles[0].Position.X > RampLipX, $"{row.Name} at {hz} Hz: frame {crossing} is not the first past the lip");
-        return new BuiltRamp(SyntheticTrajectories.Build(hz, 0, frames), (uint)landing, landingX, settle);
+        return new BuiltRamp(SyntheticTrajectories.Build(hz, 0, frames), (uint)airborneStart, (uint)landing, landingX, settle);
     }
 
     /// <summary>The contact flags of frame <paramref name="k"/>: all four, then the rear two, then none in the run, the rear two, and all four once settled.</summary>
@@ -354,8 +394,8 @@ public sealed class RampJumpCheckTests
 
     /// <summary>
     /// One row: its name, the airborne run's offset from the crossing step, and what it changes (the configured
-    /// bound, the run's flags, the landing's position or height, the settle time), then whether it passes or the
-    /// condition it fails.
+    /// bound, the run's flags, the landing's position or height, the settle time, or the tilt after landing and how
+    /// long it lasts), then whether it passes or the condition it fails.
     /// </summary>
     private sealed record RampRow(string Name, int Offset)
     {
@@ -369,11 +409,18 @@ public sealed class RampJumpCheckTests
 
         public SettleTime Settle { get; init; } = SettleTime.Quick;
 
+        public TiltTime Tilt { get; init; } = TiltTime.None;
+
+        public double TiltDeg { get; init; }
+
         public bool Passes { get; init; }
 
         public string? Fails { get; init; }
     }
 
-    /// <summary>A row's trajectory, its landing step and the landing's chassis x, and its settle time in steps.</summary>
-    private sealed record BuiltRamp(SyntheticTrajectory Trajectory, uint LandingStep, float LandingX, int SettleSteps);
+    /// <summary>
+    /// A row's trajectory, the airborne run's first step, its landing step and the landing's chassis x, and its settle
+    /// time in steps.
+    /// </summary>
+    private sealed record BuiltRamp(SyntheticTrajectory Trajectory, uint AirborneStep, uint LandingStep, float LandingX, int SettleSteps);
 }

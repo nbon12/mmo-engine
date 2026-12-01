@@ -147,6 +147,9 @@ public sealed class BepuServerChecksTests
 
         /// <summary>The measured value equals the bound.</summary>
         EqualTo,
+
+        /// <summary>The measured value is strictly above the bound.</summary>
+        Above,
     }
 
     /// <summary>One row per US1 scenario 1 to 11.</summary>
@@ -159,10 +162,16 @@ public sealed class BepuServerChecksTests
     /// row's result records a verdict that is <c>Pass</c> or <c>Fail</c> (never <c>NotRun</c>), names one of the
     /// streams that back the scenario, and holds every bound of the scenario with the value the selection
     /// configuration (or, for the contact tolerance, the vehicle configuration) gives it. A <c>Pass</c> carries no
-    /// failure and every measured value of the scenario, finite and inside its bound; a <c>Fail</c> carries its
+    /// failure and every measured value of the scenario, finite and inside its bound. A <c>Fail</c> carries its
     /// failure, whose reason is the scenario's own FR-037 reason (<c>BehaviorCheckFailed</c> for scenarios 1 to 7,
     /// <c>ServerNotReproducible</c> for 8 and 9, <c>ResetNotEquivalent</c> for 10, <c>RejectionNotNeutral</c> for 11)
-    /// or <c>StepFaulted</c>. Which verdict Bepu earns is not asserted.
+    /// or <c>StepFaulted</c>. With its own reason it records measured values, each one of the scenario's
+    /// (contracts/selection-report.md, Check values) and finite, at least one of them outside its configured bound;
+    /// the failure's own measured value and bound, the selection report's details, are finite, the bound is one of
+    /// the scenario's configured bounds and the value lies outside it; a <c>BehaviorCheckFailed</c> names its
+    /// condition, and the other reasons name a stream that backs the scenario and a step. With <c>StepFaulted</c> it
+    /// names its stream, step and fault and records no measured value (contracts/selection-report.md, Check values).
+    /// Which verdict Bepu earns is not asserted.
     /// </summary>
     [Theory]
     [MemberData(nameof(ScenarioRows))]
@@ -184,10 +193,15 @@ public sealed class BepuServerChecksTests
 
         foreach (var bounded in Expectations(scenario))
         {
-            var bound = Assert.Contains(bounded.Bound, result.Bounds);
+            if (bounded.Bound is not { } key)
+            {
+                continue;
+            }
+
+            var bound = Assert.Contains(key, result.Bounds);
             Assert.True(
                 bound == bounded.Expected,
-                $"{scenario} on {stream}: bound {bounded.Bound} is {Format(bound)}, not the configured {Format(bounded.Expected)}");
+                $"{scenario} on {stream}: bound {key} is {Format(bound)}, not the configured {Format(bounded.Expected)}");
         }
 
         if (result.Verdict == CheckVerdict.Pass)
@@ -197,10 +211,10 @@ public sealed class BepuServerChecksTests
             {
                 var measured = Assert.Contains(bounded.Measured, result.Measured);
                 Assert.True(double.IsFinite(measured), $"{scenario} on {stream}: Pass records {bounded.Measured} as {Format(measured)}, not a finite value");
-                var bound = result.Bounds[bounded.Bound];
+                var bound = bounded.Bound is { } key ? result.Bounds[key] : bounded.Expected;
                 Assert.True(
                     Holds(measured, bounded.Relation, bound),
-                    $"{scenario} on {stream}: a Pass records {bounded.Measured} {Format(measured)}, which is not {bounded.Relation} {bounded.Bound} {Format(bound)}");
+                    $"{scenario} on {stream}: a Pass records {bounded.Measured} {Format(measured)}, which is not {bounded.Relation} {bounded.Bound ?? "the contract's"} {Format(bound)}");
             }
 
             return;
@@ -211,6 +225,44 @@ public sealed class BepuServerChecksTests
         Assert.True(
             allowed.Contains(failure.Reason, StringComparer.Ordinal),
             $"{scenario} on {stream}: a Fail records the reason {failure.Reason}, not one of {string.Join(", ", allowed)}");
+        if (failure.Reason == StepFaulted)
+        {
+            // A step fault measured nothing: it names its stream, step and fault, and records no value.
+            Assert.Equal(stream, failure.Stream);
+            Assert.True(failure.Step is not null, $"{scenario} on {stream}: a StepFaulted failure names no step");
+            Assert.False(string.IsNullOrEmpty(failure.Fault), $"{scenario} on {stream}: a StepFaulted failure names no fault");
+            Assert.True(result.Measured.Count == 0, $"{scenario} on {stream}: a StepFaulted check records measured values {string.Join(", ", result.Measured.Keys)}");
+            return;
+        }
+
+        // The check's own failure: its recorded values are the scenario's, finite, and show the bound they break.
+        Assert.True(result.Measured.Count > 0, $"{scenario} on {stream}: a Fail with {failure.Reason} records no measured value");
+        var names = MeasuredNames(scenario);
+        foreach (var (name, value) in result.Measured)
+        {
+            Assert.True(names.Contains(name, StringComparer.Ordinal), $"{scenario} on {stream}: a Fail records {name}, which is not one of the scenario's measured values {string.Join(", ", names)}");
+            Assert.True(double.IsFinite(value), $"{scenario} on {stream}: a Fail records {name} as {Format(value)}, not a finite value");
+        }
+
+        Assert.True(
+            Expectations(scenario).Any(e => result.Measured.TryGetValue(e.Measured, out var m) && !Holds(m, e.Relation, e.Expected)),
+            $"{scenario} on {stream}: a Fail with {failure.Reason} records no measured value outside its bound: {Describe([result])}");
+
+        // The failure's details, which the selection report's reason carries: a finite value outside a configured bound.
+        Assert.True(double.IsFinite(failure.Measured), $"{scenario} on {stream}: the failure's measured value is {Format(failure.Measured)}, not finite");
+        Assert.True(double.IsFinite(failure.Bound), $"{scenario} on {stream}: the failure's bound is {Format(failure.Bound)}, not finite");
+        Assert.True(
+            Expectations(scenario).Any(e => e.Expected == failure.Bound && !Holds(failure.Measured, e.Relation, failure.Bound)),
+            $"{scenario} on {stream}: the failure's measured value {Format(failure.Measured)} is not outside a configured bound of {Format(failure.Bound)}");
+        if (failure.Reason == BehaviorCheckFailed)
+        {
+            Assert.False(string.IsNullOrEmpty(failure.Condition), $"{scenario} on {stream}: a BehaviorCheckFailed failure names no condition");
+        }
+        else
+        {
+            Assert.Contains(failure.Stream, BackingStreams(scenario));
+            Assert.True(failure.Step is not null, $"{scenario} on {stream}: a {failure.Reason} failure names no step");
+        }
     }
 
     /// <summary>
@@ -417,6 +469,7 @@ public sealed class BepuServerChecksTests
                 new("fractionOfTopSpeed", "minFractionOfTopSpeed", Relation.AtLeast, (double)selection.Acceleration.MinFractionOfTopSpeed),
                 new("overshootFraction", "maxOvershootFraction", Relation.AtMost, (double)selection.Acceleration.MaxOvershootFraction),
                 new("maxTiltDeg", "maxTiltDeg", Relation.AtMost, maxTilt),
+                new("wheelsInContact", "minWheelsInContact", Relation.AtLeast, 4.0),
             ],
             "US1.2" =>
             [
@@ -443,12 +496,18 @@ public sealed class BepuServerChecksTests
 
                 // ⌈settleSeconds × rate⌉ at ramp-jump's 30 Hz.
                 new("settleSteps", "maxSettleSteps", Relation.AtMost, System.Math.Ceiling((double)selection.Landing.SettleSeconds * Hz)),
+
+                // Above 0, a bound of the contract, not of the configuration, so not among the check's bounds.
+                new("landingPastLipMetres", null, Relation.Above, 0.0),
+                new("airbornePhases", "minAirbornePhases", Relation.AtLeast, 1.0),
+                new("landings", "minLandings", Relation.AtLeast, 1.0),
             ],
             "US1.6" =>
             [
                 new("contactEventOffsetSteps", "contactEventOffsetSteps", Relation.EqualTo, 0.0),
                 new("maxPenetration", "contactTolerance", Relation.AtMost, tolerance),
                 new("closingSpeedFraction", "maxClosingSpeedFraction", Relation.AtMost, (double)selection.Collision.MaxClosingSpeedFraction),
+                new("contactPairs", "minContactPairs", Relation.AtLeast, 1.0),
             ],
             "US1.7" => [new("maxPastFarFace", "maxPastFarFace", Relation.AtMost, 0.0)],
             "US1.8" or "US1.9" or "US1.10" or "US1.11" => [new("differingSteps", "maxDifferingSteps", Relation.AtMost, 0.0)],
@@ -456,12 +515,20 @@ public sealed class BepuServerChecksTests
         };
     }
 
+    /// <summary>
+    /// Every measured value <paramref name="scenario"/> may record (contracts/selection-report.md, Check values): those
+    /// of <see cref="Expectations"/>, and for US1.8 also <c>processes</c>, which has no bound.
+    /// </summary>
+    private static string[] MeasuredNames(string scenario) =>
+        [.. Expectations(scenario).Select(e => e.Measured), .. scenario == "US1.8" ? ["processes"] : Array.Empty<string>()];
+
     private static bool Holds(double measured, Relation relation, double bound) => relation switch
     {
         Relation.AtLeast => measured >= bound,
         Relation.AtMost => measured <= bound,
         Relation.Below => measured < bound,
         Relation.EqualTo => measured == bound,
+        Relation.Above => measured > bound,
         _ => throw new ArgumentOutOfRangeException(nameof(relation), relation, "Not a relation."),
     };
 
@@ -524,8 +591,11 @@ public sealed class BepuServerChecksTests
         return Assert.IsType<SelectionConfig>(load.Config);
     }
 
-    /// <summary>A measured value of a check, the key of the bound it lies inside, the relation and the bound's configured value.</summary>
-    private sealed record Bounded(string Measured, string Bound, Relation Relation, double Expected);
+    /// <summary>
+    /// A measured value of a check, the key of the bound it lies inside (null for a bound the contract fixes, which the
+    /// check's bounds do not list), the relation and the bound's configured value.
+    /// </summary>
+    private sealed record Bounded(string Measured, string? Bound, Relation Relation, double Expected);
 
     /// <summary>A vertex's three coordinates as their <see cref="float"/> bits, ordered x, then y, then z.</summary>
     private readonly record struct VertexBits(uint X, uint Y, uint Z) : IComparable<VertexBits>
