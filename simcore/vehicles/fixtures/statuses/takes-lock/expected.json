@@ -1,0 +1,40 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "TakesLock",
+          "details": {
+            "function": "System.Threading.Monitor.Enter in LockSiteFixture.Stepper.Step"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "TakesLock",
+          "details": {
+            "function": "System.Threading.Monitor.Enter in LockSiteFixture.Stepper.Step"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "aot",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "TakesLock",
+          "details": {
+            "function": "System.Threading.Monitor.Enter in LockSiteFixture.Stepper.Step"
+          }
+        }
+      ]
+    }
+  ]
+}

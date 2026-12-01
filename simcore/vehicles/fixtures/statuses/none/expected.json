@@ -1,0 +1,19 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "Qualified",
+      "reasons": []
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "Qualified",
+      "reasons": []
+    },
+    {
+      "mode": "aot",
+      "status": "Qualified",
+      "reasons": []
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "mutation": "unpublished",
+  "modes": [
+    "interp-prebuilt",
+    "interp-relinked",
+    "aot"
+  ]
+}

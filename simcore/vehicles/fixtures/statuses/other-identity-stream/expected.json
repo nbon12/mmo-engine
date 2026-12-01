@@ -1,0 +1,46 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "StreamNotComparable",
+          "details": {
+            "stream": "flat-accel-30hz",
+            "found": "fixture fixture-1 0000000000000000",
+            "expected": "@fixture-identity"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "StreamNotComparable",
+          "details": {
+            "stream": "flat-accel-30hz",
+            "found": "fixture fixture-1 0000000000000000",
+            "expected": "@fixture-identity"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "aot",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "StreamNotComparable",
+          "details": {
+            "stream": "flat-accel-30hz",
+            "found": "fixture fixture-1 0000000000000000",
+            "expected": "@fixture-identity"
+          }
+        }
+      ]
+    }
+  ]
+}

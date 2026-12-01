@@ -1,0 +1,1164 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
+using MmoEngine.SimCore.Vehicles.Server;
+
+namespace MmoEngine.SimCore.Vehicles.Selection.Report;
+
+/// <summary>
+/// The checks of <c>simcore vehicles select validate-report</c>
+/// (specs/016-vehicle-physics-selection/contracts/selection-report.md, What <c>validate-report</c> checks; FR-018,
+/// SC-001), with 015's <c>measure validate-report</c> conventions: one <c>path: problem</c> line per problem, paths of
+/// dot-separated member names and <c>[i]</c> indexes from the root, strict UTF-8, repeated members refused, and malformed
+/// JSON the one problem <c>$: is not valid JSON (…)</c>.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The walk goes in the report's member order: the top-level members, <c>fingerprint</c>, each <c>candidates[]</c> entry,
+/// each <c>fixtures[]</c> entry and each <c>fixtureInputs[]</c> entry, then the strings (no absolute path, no clock time).
+/// It checks exactly the three candidates and the two fixtures in order, each with one status per mode; each status's
+/// required builds exactly the mode's, each with one result and its <c>streams</c>; each status consistent with its
+/// reasons under FR-037's order; every reason's details for its code; Rapier's fit check with six criteria and every
+/// other entry's null; one <c>checks[]</c> entry per US1 scenario 1 to 12 in order, a <c>NotRun</c> one with its reason;
+/// each <c>license</c> target's four members; each <c>builds[]</c> entry's <c>seconds</c>; <c>parallelEvidence</c> and
+/// <c>vectorPin</c>; the <c>fingerprint</c> against the top-level fingerprints and each candidate's identity, its streams
+/// in path order; <c>fixtureInputs[]</c> in name order; and every enumerated value. No number is judged against a
+/// threshold (Principle VI). The members tasks.md T106 and T113 add (<c>server</c>, <c>browser</c>, <c>divergence</c>)
+/// are not read until those tasks add their rules.
+/// </para>
+/// <para>
+/// A candidate's <c>identity.release</c> and <c>identity.fingerprint</c> are null when its pin file is not committed
+/// (Jolt in slice 1), as its <c>fingerprint.engines[]</c> entry is.
+/// </para>
+/// </remarks>
+public static partial class SelectionReportValidator
+{
+    /// <summary>The largest report <c>validate-report</c> reads: 16 MiB.</summary>
+    public const int MaxFileLength = 16 * 1024 * 1024;
+
+    private static readonly string[] Candidates = [EngineCatalog.Bepu, EngineCatalog.Jolt, EngineCatalog.Rapier];
+
+    private static readonly string[] Fixtures = [EngineCatalog.Fixture, SelectionRunOptions.FixturePerturbed];
+
+    private static readonly string[] Statuses = ["Qualified", "Diverged", "Failed", "NotBuilt", "NotTested", "LicenseBlocked"];
+
+    private static readonly string[] PerBuildResults = ["Match", "Diverged", "NotRun"];
+
+    private static readonly string[] CheckVerdicts = ["Pass", "Fail", "NotRun"];
+
+    private static readonly string[] BuildOutcomes = ["Built", "BuildFailed", "BuildTimedOut", "BuildNotRun"];
+
+    private static readonly string[] BuildTargets = ["server", "browser-module", "evidence-threaded", "browser-host"];
+
+    private static readonly string[] LicenseVerdicts = ["Pass", "Blocked"];
+
+    private static readonly string[] LicenseTargets = ["server", "browser"];
+
+    private static readonly string[] LicenseMembers = ["verdict", "blocked", "boundary", "componentCount"];
+
+    private static readonly string[] FitCheckOrder = ["c", "b", "d", "f", "a", "e"];
+
+    private static readonly string[] FitCheckVerdicts = ["pass", "fail"];
+
+    private static readonly string[] Scenarios = [.. Enumerable.Range(1, 12).Select(n => string.Create(CultureInfo.InvariantCulture, $"US1.{n}"))];
+
+    private static readonly JsonDocumentOptions DocumentOptions = new() { AllowDuplicateProperties = false };
+
+    private static readonly UTF8Encoding StrictUtf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+
+    private static readonly JsonSerializerOptions CompactOptions = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>
+    /// Every problem of the report file <paramref name="utf8"/>, as read from disk: a leading UTF-8 byte-order mark is
+    /// skipped and the rest decoded strictly; bytes that are not UTF-8 are the one problem <c>$: is not valid JSON (…)</c>.
+    /// </summary>
+    public static IReadOnlyList<string> ValidateUtf8(ReadOnlySpan<byte> utf8)
+    {
+        if (utf8.StartsWith("﻿"u8))
+        {
+            utf8 = utf8[3..];
+        }
+
+        string json;
+        try
+        {
+            json = StrictUtf8.GetString(utf8);
+        }
+        catch (DecoderFallbackException ex)
+        {
+            return [NotValidJson(ex.Message)];
+        }
+
+        return Validate(json);
+    }
+
+    /// <summary>Every problem of the report <paramref name="json"/>; empty when it is valid.</summary>
+    /// <exception cref="ArgumentNullException">The text is null.</exception>
+    public static IReadOnlyList<string> Validate(string json)
+    {
+        ArgumentNullException.ThrowIfNull(json);
+        JsonDocument document;
+        try
+        {
+            document = JsonDocument.Parse(json, DocumentOptions);
+        }
+        catch (Exception ex) when (ex is JsonException or ArgumentException or InvalidOperationException)
+        {
+            return [NotValidJson(ex.Message)];
+        }
+
+        using (document)
+        {
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object)
+            {
+                return ["$: must be an object"];
+            }
+
+            var walk = new Walk();
+            try
+            {
+                walk.Report(root);
+            }
+            catch (InvalidOperationException ex)
+            {
+                // A string whose escapes leave an unpaired surrogate cannot be read.
+                return [NotValidJson(ex.Message)];
+            }
+
+            return walk.Problems;
+        }
+    }
+
+    private static string NotValidJson(string reason) => $"$: is not valid JSON ({reason})";
+
+    /// <summary><paramref name="names"/> as <c>a, b or c</c>.</summary>
+    private static string OneOf(IReadOnlyList<string> names) =>
+        names.Count == 1 ? names[0] : string.Join(", ", names.Take(names.Count - 1)) + " or " + names[^1];
+
+    /// <summary>A value as the problem shows it: its compact JSON text.</summary>
+    private static string Shown(JsonElement value) => JsonSerializer.Serialize(value, CompactOptions);
+
+    /// <summary>A Unix path from the root, or a drive-letter path, inside a string.</summary>
+    [GeneratedRegex(@"(?:^|[\s""'(\[=,;])/[^\s/]|(?<![A-Za-z0-9])[A-Za-z]:\\", RegexOptions.CultureInvariant)]
+    private static partial Regex AbsolutePath();
+
+    /// <summary>An ISO 8601 date and time, or a time of day with seconds, inside a string.</summary>
+    [GeneratedRegex(@"[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}|(?<![0-9])[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?![0-9])", RegexOptions.CultureInvariant)]
+    private static partial Regex ClockTime();
+
+    [GeneratedRegex("^[0-9a-f]{16}\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Hex16();
+
+    [GeneratedRegex("^[0-9a-f]{40}\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex Commit();
+
+    [GeneratedRegex("^[0-9]+\\z", RegexOptions.CultureInvariant)]
+    private static partial Regex CiRun();
+
+    /// <summary>One validation pass, collecting its problems in order.</summary>
+    private sealed class Walk
+    {
+        private readonly Dictionary<string, string?> _identities = new(StringComparer.Ordinal);
+
+        public List<string> Problems { get; } = [];
+
+        public void Report(JsonElement root)
+        {
+            Number(root, "formatVersion", "formatVersion", v => v == SelectionReport.FormatVersion, "must be 1");
+            Text(root, "runnerClass", "runnerClass", v => v.Trim().Length > 0, "must not be empty");
+            Text(root, "commit", "commit", v => v == SelectionReport.Local || Commit().IsMatch(v), "must be 40 lowercase hex digits or local");
+            Text(root, "ciRun", "ciRun", v => v == SelectionReport.Local || CiRun().IsMatch(v), "must be a run number or local");
+            Number(root, "vehicleRulesRevision", "vehicleRulesRevision", v => v >= 1, "must be a positive whole number");
+            Text(root, "selectionConfigFingerprint", "selectionConfigFingerprint", Hex16().IsMatch, "must be 16 lowercase hex digits");
+            Text(root, "vehicleConfigFingerprint", "vehicleConfigFingerprint", Hex16().IsMatch, "must be 16 lowercase hex digits");
+            if (Member(root, "modes", "modes") is { } modes
+                && (modes.ValueKind != JsonValueKind.Array || !modes.EnumerateArray().Select(m => m.ValueKind == JsonValueKind.String ? m.GetString() : null).SequenceEqual(StatusTable.Modes)))
+            {
+                Problems.Add($"modes: is {Shown(modes)}; must be [\"interp-prebuilt\",\"interp-relinked\",\"aot\"]");
+            }
+
+            Entries(root, "candidates", Candidates, "candidate");
+            Entries(root, "fixtures", Fixtures, "fixture");
+            Fingerprint(root);
+            FixtureInputs(root);
+            Strings(root, string.Empty);
+        }
+
+        /// <summary><c>candidates</c> or <c>fixtures</c>: exactly <paramref name="expected"/>, in order, each entry checked.</summary>
+        private void Entries(JsonElement root, string member, string[] expected, string kind)
+        {
+            if (ArrayOf(root, member, member) is not { } entries)
+            {
+                return;
+            }
+
+            var names = new List<string?>();
+            var index = 0;
+            foreach (var entry in entries.EnumerateArray())
+            {
+                var path = Index(member, index);
+                string? name = null;
+                if (entry.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{path}: must be an object");
+                }
+                else if (Text(entry, "candidate", path + ".candidate", _ => true, string.Empty) is { } found)
+                {
+                    name = found;
+                    if (index >= expected.Length)
+                    {
+                        Problems.Add($"{path}.candidate: is {Quoted(found)}; {member} holds exactly {OneOf(expected).Replace(" or ", " and ", StringComparison.Ordinal)}");
+                    }
+                    else if (!string.Equals(found, expected[index], StringComparison.Ordinal))
+                    {
+                        Problems.Add($"{path}.candidate: is {Quoted(found)}; must be {Quoted(expected[index])}");
+                    }
+
+                    Entry(entry, path, found);
+                }
+
+                names.Add(name);
+                index++;
+            }
+
+            foreach (var name in expected.Where(name => !names.Contains(name)))
+            {
+                Problems.Add($"{member}: has no {name} {kind}");
+            }
+        }
+
+        /// <summary>One candidate's or fixture's entry.</summary>
+        private void Entry(JsonElement entry, string path, string name)
+        {
+            var engine = name == SelectionRunOptions.FixturePerturbed ? EngineCatalog.Fixture : name;
+            Identity(entry, path, name, engine);
+            FitCheck(entry, path, name);
+            Builds(entry, path);
+            License(entry, path);
+            Checks(entry, path);
+            Nullable(entry, "lock", path + ".lock", value => LockEvidence(value, path + ".lock"));
+            Nullable(entry, "allocation", path + ".allocation", value => Allocation(value, path + ".allocation"));
+            Nullable(entry, "coverage", path + ".coverage", value => Coverage(value, path + ".coverage"));
+            if (ArrayOf(entry, "statuses", path + ".statuses") is { } statuses)
+            {
+                ModeStatuses(statuses, path + ".statuses");
+            }
+
+            ParallelEvidence(entry, path);
+            VectorPin(entry, path, name);
+        }
+
+        private void Identity(JsonElement entry, string path, string name, string engine)
+        {
+            if (Object(entry, "identity", path + ".identity") is not { } identity)
+            {
+                return;
+            }
+
+            var at = path + ".identity";
+            Text(identity, "engine", at + ".engine", v => v == engine, $"must be {Quoted(engine)}");
+            NullableText(identity, "release", at + ".release", v => v.Length > 0, "must not be empty");
+            var fingerprint = NullableText(identity, "fingerprint", at + ".fingerprint", Hex16().IsMatch, "must be 16 lowercase hex digits or null");
+            _identities[name] = fingerprint;
+        }
+
+        private void FitCheck(JsonElement entry, string path, string name)
+        {
+            var at = path + ".fitCheck";
+            var present = entry.TryGetProperty("fitCheck", out var fitCheck);
+            if (name != EngineCatalog.Rapier)
+            {
+                if (!present)
+                {
+                    Problems.Add($"{at}: is required");
+                }
+                else if (fitCheck.ValueKind != JsonValueKind.Null)
+                {
+                    Problems.Add($"{at}: must be null for {name}");
+                }
+
+                return;
+            }
+
+            if (!present || fitCheck.ValueKind == JsonValueKind.Null)
+            {
+                Problems.Add($"{at}: is required for {EngineCatalog.Rapier}");
+                return;
+            }
+
+            if (fitCheck.ValueKind != JsonValueKind.Object)
+            {
+                Problems.Add($"{at}: must be an object");
+                return;
+            }
+
+            if (Member(fitCheck, "order", at + ".order") is { } order
+                && (order.ValueKind != JsonValueKind.Array || !order.EnumerateArray().Select(c => c.ValueKind == JsonValueKind.String ? c.GetString() : null).SequenceEqual(FitCheckOrder)))
+            {
+                Problems.Add($"{at}.order: is {Shown(order)}; must be [\"c\",\"b\",\"d\",\"f\",\"a\",\"e\"]");
+            }
+
+            if (Object(fitCheck, "criteria", at + ".criteria") is not { } criteria)
+            {
+                return;
+            }
+
+            foreach (var criterion in FitCheckOrder.Order(StringComparer.Ordinal))
+            {
+                if (!criteria.TryGetProperty(criterion, out var value))
+                {
+                    Problems.Add($"{at}.criteria: has no criterion {criterion}");
+                    continue;
+                }
+
+                var c = $"{at}.criteria.{criterion}";
+                if (value.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{c}: must be an object");
+                    continue;
+                }
+
+                Enum(value, "verdict", c + ".verdict", FitCheckVerdicts);
+                Boolean(value, "notEvaluated", c + ".notEvaluated");
+                Text(value, "evidence", c + ".evidence", v => v.Length > 0, "must not be empty");
+            }
+        }
+
+        private void Builds(JsonElement entry, string path)
+        {
+            if (ArrayOf(entry, "builds", path + ".builds") is not { } builds)
+            {
+                return;
+            }
+
+            var index = 0;
+            foreach (var build in builds.EnumerateArray())
+            {
+                var at = Index(path + ".builds", index++);
+                if (build.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{at}: must be an object");
+                    continue;
+                }
+
+                Enum(build, "target", at + ".target", BuildTargets);
+                if (Member(build, "mode", at + ".mode") is { } mode && mode.ValueKind != JsonValueKind.Null
+                    && (mode.ValueKind != JsonValueKind.String || !StatusTable.Modes.Contains(mode.GetString()!, StringComparer.Ordinal)))
+                {
+                    Problems.Add($"{at}.mode: is {Shown(mode)}; must be {OneOf(StatusTable.Modes)} or null");
+                }
+
+                var outcome = Enum(build, "outcome", at + ".outcome", BuildOutcomes);
+                if (outcome is null)
+                {
+                    continue;
+                }
+
+                var ran = outcome != nameof(BuildOutcomeKind.BuildNotRun);
+                var hasSeconds = build.TryGetProperty("seconds", out var seconds);
+                if (ran)
+                {
+                    if (!hasSeconds || seconds.ValueKind == JsonValueKind.Null)
+                    {
+                        Problems.Add($"{at}.seconds: is required for a build that ran");
+                    }
+                    else if (seconds.ValueKind != JsonValueKind.Number)
+                    {
+                        Problems.Add($"{at}.seconds: is {Shown(seconds)}; must be a number");
+                    }
+                    else if (seconds.GetDouble() < 0)
+                    {
+                        Problems.Add($"{at}.seconds: is {seconds.GetRawText()}; must be at least 0");
+                    }
+                }
+                else
+                {
+                    if (hasSeconds && seconds.ValueKind != JsonValueKind.Null)
+                    {
+                        Problems.Add($"{at}.seconds: is {Shown(seconds)}; must be null for a build that did not run");
+                    }
+                    else if (!hasSeconds)
+                    {
+                        Problems.Add($"{at}.seconds: is required");
+                    }
+
+                    Text(build, "reason", at + ".reason", v => v.Length > 0, "must not be empty");
+                }
+            }
+        }
+
+        private void License(JsonElement entry, string path)
+        {
+            var at = path + ".license";
+            if (Object(entry, "license", at) is not { } license)
+            {
+                return;
+            }
+
+            foreach (var target in LicenseTargets)
+            {
+                if (!license.TryGetProperty(target, out var result))
+                {
+                    Problems.Add($"{at}: missing {target}");
+                    continue;
+                }
+
+                var t = $"{at}.{target}";
+                if (result.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{t}: must be an object");
+                    continue;
+                }
+
+                foreach (var member in LicenseMembers.Where(member => !result.TryGetProperty(member, out _)))
+                {
+                    Problems.Add($"{t}: missing {member}");
+                }
+
+                if (result.TryGetProperty("verdict", out _))
+                {
+                    Enum(result, "verdict", t + ".verdict", LicenseVerdicts);
+                }
+
+                if (result.TryGetProperty("blocked", out var blocked))
+                {
+                    Items(blocked, t + ".blocked", ["component", "version", "expression", "reason"]);
+                }
+
+                if (result.TryGetProperty("boundary", out var boundary))
+                {
+                    Items(boundary, t + ".boundary", ["component", "expression", "evidence"]);
+                }
+
+                if (result.TryGetProperty("componentCount", out var count)
+                    && (count.ValueKind != JsonValueKind.Number || !count.TryGetInt32(out var n) || n < 0))
+                {
+                    Problems.Add($"{t}.componentCount: is {Shown(count)}; must be a whole number of at least 0");
+                }
+            }
+        }
+
+        /// <summary>An array of objects each with <paramref name="members"/>.</summary>
+        private void Items(JsonElement array, string path, string[] members)
+        {
+            if (array.ValueKind != JsonValueKind.Array)
+            {
+                Problems.Add($"{path}: must be an array");
+                return;
+            }
+
+            var index = 0;
+            foreach (var item in array.EnumerateArray())
+            {
+                var at = Index(path, index++);
+                if (item.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{at}: must be an object");
+                    continue;
+                }
+
+                foreach (var member in members.Where(member => !item.TryGetProperty(member, out _)))
+                {
+                    Problems.Add($"{at}.{member}: is required");
+                }
+            }
+        }
+
+        private void Checks(JsonElement entry, string path)
+        {
+            var at = path + ".checks";
+            if (ArrayOf(entry, "checks", at) is not { } checks)
+            {
+                return;
+            }
+
+            var found = new List<string>();
+            var index = 0;
+            foreach (var check in checks.EnumerateArray())
+            {
+                var c = Index(at, index++);
+                if (check.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{c}: must be an object");
+                    continue;
+                }
+
+                if (Text(check, "scenario", c + ".scenario", v => Scenarios.Contains(v, StringComparer.Ordinal), "must be US1.1 to US1.12") is { } scenario
+                    && Scenarios.Contains(scenario, StringComparer.Ordinal))
+                {
+                    found.Add(scenario);
+                }
+
+                var verdict = Enum(check, "verdict", c + ".verdict", CheckVerdicts);
+                Values(check, "measured", c + ".measured");
+                Values(check, "bounds", c + ".bounds");
+                if (verdict == "NotRun"
+                    && (!check.TryGetProperty("reason", out var reason) || reason.ValueKind != JsonValueKind.String || reason.GetString()!.Trim().Length == 0))
+                {
+                    Problems.Add($"{c}.reason: is required when the verdict is NotRun");
+                }
+            }
+
+            foreach (var scenario in Scenarios.Where(scenario => found.Count(f => f == scenario) > 1))
+            {
+                Problems.Add($"{at}: holds {scenario} twice");
+            }
+
+            foreach (var scenario in Scenarios.Where(scenario => !found.Contains(scenario)))
+            {
+                Problems.Add($"{at}: missing {scenario}");
+            }
+
+            for (var i = 1; i < found.Count; i++)
+            {
+                if (Array.IndexOf(Scenarios, found[i - 1]) > Array.IndexOf(Scenarios, found[i]))
+                {
+                    Problems.Add($"{at}: {found[i - 1]} comes before {found[i]}");
+                    break;
+                }
+            }
+        }
+
+        /// <summary>A <c>measured</c> or <c>bounds</c> object: every member a number.</summary>
+        private void Values(JsonElement check, string name, string path)
+        {
+            if (Object(check, name, path) is not { } values)
+            {
+                return;
+            }
+
+            foreach (var value in values.EnumerateObject().Where(value => value.Value.ValueKind != JsonValueKind.Number))
+            {
+                Problems.Add($"{path}.{value.Name}: is {Shown(value.Value)}; must be a number");
+            }
+        }
+
+        private void LockEvidence(JsonElement value, string path)
+        {
+            Enum(value, "verdict", path + ".verdict", CheckVerdicts[..2]);
+            ArrayOf(value, "counted", path + ".counted");
+            ArrayOf(value, "linkedLockSymbols", path + ".linkedLockSymbols");
+            Number(value, "nativeAllocations", path + ".nativeAllocations", v => v >= 0, "must be at least 0");
+        }
+
+        private void Allocation(JsonElement value, string path)
+        {
+            if (Member(value, "bytesPer1000Steps", path + ".bytesPer1000Steps") is not { } bytes)
+            {
+                return;
+            }
+
+            if (bytes.ValueKind == JsonValueKind.Null)
+            {
+                Text(value, "reason", path + ".reason", v => v.Length > 0, "must not be empty");
+            }
+            else if (bytes.ValueKind != JsonValueKind.Number || bytes.GetDouble() < 0)
+            {
+                Problems.Add($"{path}.bytesPer1000Steps: is {Shown(bytes)}; must be at least 0, or null with a reason");
+            }
+        }
+
+        private void Coverage(JsonElement value, string path)
+        {
+            Enum(value, "verdict", path + ".verdict", CheckVerdicts[..2]);
+            if (ArrayOf(value, "misses", path + ".misses") is { } misses)
+            {
+                Items(misses, path + ".misses", ["seed", "condition"]);
+            }
+        }
+
+        /// <summary>One status per mode, in mode order; each status, its reasons, its build results and its reset results.</summary>
+        private void ModeStatuses(JsonElement statuses, string path)
+        {
+            var modes = new List<string>();
+            var index = 0;
+            foreach (var status in statuses.EnumerateArray())
+            {
+                var at = Index(path, index++);
+                if (status.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{at}: must be an object");
+                    continue;
+                }
+
+                var mode = Enum(status, "mode", at + ".mode", StatusTable.Modes);
+                if (mode is not null)
+                {
+                    modes.Add(mode);
+                }
+
+                var value = Enum(status, "status", at + ".status", Statuses);
+                var firstCode = Reasons(status, at);
+                if (value is not null && status.TryGetProperty("reasons", out var reasons) && reasons.ValueKind == JsonValueKind.Array)
+                {
+                    if (value == "Qualified" && reasons.GetArrayLength() > 0)
+                    {
+                        Problems.Add($"{at}.reasons: must be empty when the status is Qualified");
+                    }
+                    else if (value != "Qualified" && reasons.GetArrayLength() == 0)
+                    {
+                        Problems.Add($"{at}.reasons: must not be empty when the status is {value}");
+                    }
+                    else if (firstCode is not null && StatusTable.StatusOf(firstCode).ToString() != value)
+                    {
+                        Problems.Add($"{at}.status: is {Quoted(value)}; its first reason {firstCode} gives {StatusTable.StatusOf(firstCode)}");
+                    }
+                }
+
+                BuildResults(status, "builds", at, mode, requireStreams: true);
+                BuildResults(status, "reset", at, mode, requireStreams: false);
+            }
+
+            foreach (var mode in StatusTable.Modes)
+            {
+                var count = modes.Count(m => m == mode);
+                if (count == 0)
+                {
+                    Problems.Add($"{path}: has no {mode} status");
+                }
+                else if (count > 1)
+                {
+                    Problems.Add($"{path}: holds {mode} twice");
+                }
+            }
+
+            for (var i = 1; i < modes.Count; i++)
+            {
+                if (StatusTable.Modes.IndexOf(modes[i - 1]) > StatusTable.Modes.IndexOf(modes[i]))
+                {
+                    Problems.Add($"{path}: {modes[i - 1]} comes before {modes[i]}");
+                    break;
+                }
+            }
+        }
+
+        /// <summary>A status's reasons: each code one of FR-037's, with its details' members. Returns the first reason's known code.</summary>
+        private string? Reasons(JsonElement status, string path)
+        {
+            if (ArrayOf(status, "reasons", path + ".reasons") is not { } reasons)
+            {
+                return null;
+            }
+
+            string? first = null;
+            var index = 0;
+            foreach (var reason in reasons.EnumerateArray())
+            {
+                var at = Index(path + ".reasons", index);
+                if (reason.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{at}: must be an object");
+                    index++;
+                    continue;
+                }
+
+                string? code = null;
+                if (Member(reason, "code", at + ".code") is { } codeValue)
+                {
+                    if (codeValue.ValueKind == JsonValueKind.String && StatusTable.IsReasonCode(codeValue.GetString()))
+                    {
+                        code = codeValue.GetString();
+                    }
+                    else
+                    {
+                        Problems.Add($"{at}.code: is {Shown(codeValue)}; must be a reason code of FR-037");
+                    }
+                }
+
+                if (index == 0)
+                {
+                    first = code;
+                }
+
+                if (Object(reason, "details", at + ".details") is { } details && code is not null)
+                {
+                    foreach (var member in StatusTable.DetailMembers(code).Where(member => !details.TryGetProperty(member, out _)))
+                    {
+                        Problems.Add($"{at}.details.{member}: is required for {code}");
+                    }
+                }
+
+                index++;
+            }
+
+            return first;
+        }
+
+        /// <summary>A status's <c>builds</c> or <c>reset</c>: one result per required build of its mode.</summary>
+        private void BuildResults(JsonElement status, string member, string path, string? mode, bool requireStreams)
+        {
+            var at = $"{path}.{member}";
+            if (ArrayOf(status, member, at) is not { } results)
+            {
+                return;
+            }
+
+            var required = mode is null ? (IReadOnlyList<string>?)null : StatusTable.RequiredBuilds(mode);
+            var builds = new List<string>();
+            var index = 0;
+            foreach (var result in results.EnumerateArray())
+            {
+                var r = Index(at, index++);
+                if (result.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{r}: must be an object");
+                    continue;
+                }
+
+                if (Text(result, "build", r + ".build", _ => true, string.Empty) is { } build)
+                {
+                    if (required is not null && !required.Contains(build, StringComparer.Ordinal))
+                    {
+                        Problems.Add($"{r}.build: is {Quoted(build)}; must be {OneOf(required)}");
+                    }
+
+                    builds.Add(build);
+                }
+
+                if (Enum(result, "result", r + ".result", PerBuildResults) == "NotRun")
+                {
+                    Text(result, "reason", r + ".reason", v => v.Trim().Length > 0, "must not be empty");
+                }
+
+                if (requireStreams && Object(result, "streams", r + ".streams") is { } streams)
+                {
+                    Number(streams, "named", r + ".streams.named", v => v >= 0, "must be at least 0");
+                    Number(streams, "generated", r + ".streams.generated", v => v >= 0, "must be at least 0");
+                }
+            }
+
+            if (required is null)
+            {
+                return;
+            }
+
+            foreach (var build in required)
+            {
+                var count = builds.Count(b => b == build);
+                if (count == 0)
+                {
+                    Problems.Add($"{at}: has no {build} result");
+                }
+                else if (count > 1)
+                {
+                    Problems.Add($"{at}: holds {build} twice");
+                }
+            }
+        }
+
+        private void ParallelEvidence(JsonElement entry, string path)
+        {
+            var at = path + ".parallelEvidence";
+            if (!entry.TryGetProperty("parallelEvidence", out var evidence) || evidence.ValueKind == JsonValueKind.Null)
+            {
+                Problems.Add($"{at}: is required");
+                return;
+            }
+
+            if (evidence.ValueKind != JsonValueKind.Object)
+            {
+                Problems.Add($"{at}: must be an object");
+                return;
+            }
+
+            if (Boolean(evidence, "documented", at + ".documented") == true
+                && (!evidence.TryGetProperty("citation", out var citation) || citation.ValueKind != JsonValueKind.String || citation.GetString()!.Trim().Length == 0))
+            {
+                Problems.Add($"{at}.citation: is required when documented is true");
+            }
+
+            switch (Boolean(evidence, "made", at + ".made"))
+            {
+                case true:
+                    if (!evidence.TryGetProperty("threads", out var threads) || threads.ValueKind == JsonValueKind.Null)
+                    {
+                        Problems.Add($"{at}.threads: is required when made is true");
+                    }
+                    else if (Shown(threads) != "[1,4]")
+                    {
+                        Problems.Add($"{at}.threads: is {Shown(threads)}; must be [1,4]");
+                    }
+
+                    if (!evidence.TryGetProperty("sameHashes", out var same) || same.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+                    {
+                        Problems.Add($"{at}.sameHashes: is required when made is true");
+                    }
+
+                    break;
+                case false:
+                    if (!evidence.TryGetProperty("reason", out var reason) || reason.ValueKind != JsonValueKind.String || reason.GetString()!.Trim().Length == 0)
+                    {
+                        Problems.Add($"{at}.reason: is required when made is false");
+                    }
+
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        private void VectorPin(JsonElement entry, string path, string name)
+        {
+            var at = path + ".vectorPin";
+            var present = entry.TryGetProperty("vectorPin", out var pin);
+            if (name == EngineCatalog.Bepu)
+            {
+                if (!present || pin.ValueKind == JsonValueKind.Null)
+                {
+                    Problems.Add($"{at}: is required for {EngineCatalog.Bepu}");
+                }
+                else if (pin.ValueKind != JsonValueKind.String || pin.GetString()!.Trim().Length == 0)
+                {
+                    Problems.Add($"{at}: is {Shown(pin)}; must be the pin and its server-wide effect");
+                }
+
+                return;
+            }
+
+            if (!present)
+            {
+                Problems.Add($"{at}: is required");
+            }
+            else if (pin.ValueKind != JsonValueKind.Null)
+            {
+                Problems.Add($"{at}: is {Shown(pin)}; must be null for {name}");
+            }
+        }
+
+        /// <summary><c>fingerprint</c>: present, agreeing with the top-level fingerprints and each candidate's identity, its streams in path order.</summary>
+        private void Fingerprint(JsonElement root)
+        {
+            if (Object(root, "fingerprint", "fingerprint") is not { } fingerprint)
+            {
+                return;
+            }
+
+            if (ArrayOf(fingerprint, "engines", "fingerprint.engines") is { } engines)
+            {
+                var names = new List<string>();
+                var index = 0;
+                foreach (var engine in engines.EnumerateArray())
+                {
+                    var at = Index("fingerprint.engines", index);
+                    if (engine.ValueKind != JsonValueKind.Object)
+                    {
+                        Problems.Add($"{at}: must be an object");
+                        index++;
+                        continue;
+                    }
+
+                    var name = Text(engine, "engine", at + ".engine", v => Candidates.Contains(v, StringComparer.Ordinal), $"must be {OneOf(Candidates)}");
+                    var value = NullableText(engine, "fingerprint", at + ".fingerprint", Hex16().IsMatch, "must be 16 lowercase hex digits or null");
+                    if (name is not null)
+                    {
+                        names.Add(name);
+                        var candidateIndex = Array.IndexOf(Candidates, name);
+                        if (_identities.TryGetValue(name, out var identity) && !string.Equals(identity, value, StringComparison.Ordinal)
+                            && engine.TryGetProperty("fingerprint", out var raw))
+                        {
+                            Problems.Add($"{at}.fingerprint: is {Shown(raw)}; must equal candidates[{candidateIndex}].identity.fingerprint {(identity is null ? "null" : Quoted(identity))}");
+                        }
+                    }
+
+                    index++;
+                }
+
+                if (!names.SequenceEqual(Candidates))
+                {
+                    Problems.Add($"fingerprint.engines: must be bepu, jolt and rapier, in that order");
+                }
+            }
+
+            Same(root, fingerprint, "vehicleRulesRevision", "vehicleRulesRevision");
+            Same(root, fingerprint, "vehicleConfig", "vehicleConfigFingerprint");
+            Same(root, fingerprint, "selectionConfig", "selectionConfigFingerprint");
+            if (ArrayOf(fingerprint, "streams", "fingerprint.streams") is not { } streams)
+            {
+                return;
+            }
+
+            var paths = new List<string>();
+            var i = 0;
+            foreach (var stream in streams.EnumerateArray())
+            {
+                var at = Index("fingerprint.streams", i++);
+                if (stream.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{at}: must be an object");
+                    continue;
+                }
+
+                if (Text(stream, "path", at + ".path", v => v.StartsWith(InputFingerprint.StreamsFolder + "/", StringComparison.Ordinal) && v.EndsWith(".mmrs", StringComparison.Ordinal), "must be a stream under simcore/vehicles/streams/") is { } p)
+                {
+                    paths.Add(p);
+                }
+
+                Text(stream, "checksum", at + ".checksum", Hex16().IsMatch, "must be 16 lowercase hex digits");
+            }
+
+            for (var j = 1; j < paths.Count; j++)
+            {
+                if (string.CompareOrdinal(paths[j - 1], paths[j]) >= 0)
+                {
+                    Problems.Add($"fingerprint.streams: {paths[j - 1]} comes before {paths[j]}");
+                    break;
+                }
+            }
+        }
+
+        /// <summary><c>fingerprint.&lt;member&gt;</c> equals the top-level <paramref name="topLevel"/>.</summary>
+        private void Same(JsonElement root, JsonElement fingerprint, string member, string topLevel)
+        {
+            if (Member(fingerprint, member, "fingerprint." + member) is not { } value || !root.TryGetProperty(topLevel, out var top))
+            {
+                return;
+            }
+
+            if (Shown(value) != Shown(top))
+            {
+                Problems.Add($"fingerprint.{member}: is {Shown(value)}; must equal {topLevel} {Shown(top)}");
+            }
+        }
+
+        /// <summary><c>fixtureInputs[]</c>: <c>{input, statuses}</c> entries in name order, each with one status per mode.</summary>
+        private void FixtureInputs(JsonElement root)
+        {
+            if (ArrayOf(root, "fixtureInputs", "fixtureInputs") is not { } inputs)
+            {
+                return;
+            }
+
+            var names = new List<string>();
+            var index = 0;
+            foreach (var input in inputs.EnumerateArray())
+            {
+                var at = Index("fixtureInputs", index++);
+                if (input.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{at}: must be an object");
+                    continue;
+                }
+
+                if (Text(input, "input", at + ".input", v => v.Length > 0, "must not be empty") is { } name)
+                {
+                    names.Add(name);
+                }
+
+                if (ArrayOf(input, "statuses", at + ".statuses") is { } statuses)
+                {
+                    ModeStatuses(statuses, at + ".statuses");
+                }
+            }
+
+            for (var i = 1; i < names.Count; i++)
+            {
+                if (string.CompareOrdinal(names[i - 1], names[i]) >= 0)
+                {
+                    Problems.Add($"fixtureInputs: {names[i - 1]} comes before {names[i]}");
+                    break;
+                }
+            }
+        }
+
+        /// <summary>Every string under <paramref name="element"/>: no absolute path and no clock time.</summary>
+        private void Strings(JsonElement element, string path)
+        {
+            switch (element.ValueKind)
+            {
+                case JsonValueKind.Object:
+                    foreach (var member in element.EnumerateObject())
+                    {
+                        Strings(member.Value, path.Length == 0 ? member.Name : $"{path}.{member.Name}");
+                    }
+
+                    break;
+                case JsonValueKind.Array:
+                    var index = 0;
+                    foreach (var item in element.EnumerateArray())
+                    {
+                        Strings(item, Index(path, index++));
+                    }
+
+                    break;
+                case JsonValueKind.String:
+                    var text = element.GetString()!;
+                    if (AbsolutePath().IsMatch(text))
+                    {
+                        Problems.Add($"{path}: holds an absolute path");
+                    }
+
+                    if (ClockTime().IsMatch(text))
+                    {
+                        Problems.Add($"{path}: holds a clock time");
+                    }
+
+                    break;
+                default:
+                    break;
+            }
+        }
+
+        // ------------------------------------------------------------------ member helpers
+
+        /// <summary>The member, or null with <c>is required</c> when it is missing.</summary>
+        private JsonElement? Member(JsonElement parent, string name, string path)
+        {
+            if (parent.TryGetProperty(name, out var value))
+            {
+                return value;
+            }
+
+            Problems.Add($"{path}: is required");
+            return null;
+        }
+
+        private JsonElement? Object(JsonElement parent, string name, string path)
+        {
+            if (Member(parent, name, path) is not { } value)
+            {
+                return null;
+            }
+
+            if (value.ValueKind == JsonValueKind.Null)
+            {
+                Problems.Add($"{path}: is required");
+                return null;
+            }
+
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Problems.Add($"{path}: must be an object");
+                return null;
+            }
+
+            return value;
+        }
+
+        private JsonElement? ArrayOf(JsonElement parent, string name, string path)
+        {
+            if (Member(parent, name, path) is not { } value)
+            {
+                return null;
+            }
+
+            if (value.ValueKind != JsonValueKind.Array)
+            {
+                Problems.Add($"{path}: must be an array");
+                return null;
+            }
+
+            return value;
+        }
+
+        /// <summary>A member that is null or an object, the object checked by <paramref name="check"/>.</summary>
+        private void Nullable(JsonElement parent, string name, string path, Action<JsonElement> check)
+        {
+            if (Member(parent, name, path) is not { } value || value.ValueKind == JsonValueKind.Null)
+            {
+                return;
+            }
+
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Problems.Add($"{path}: must be an object or null");
+                return;
+            }
+
+            check(value);
+        }
+
+        /// <summary>A string member that satisfies <paramref name="rule"/>; returns it, or null.</summary>
+        private string? Text(JsonElement parent, string name, string path, Func<string, bool> rule, string problem)
+        {
+            if (Member(parent, name, path) is not { } value)
+            {
+                return null;
+            }
+
+            if (value.ValueKind != JsonValueKind.String)
+            {
+                Problems.Add($"{path}: is {Shown(value)}; must be a string");
+                return null;
+            }
+
+            var text = value.GetString()!;
+            if (!rule(text))
+            {
+                Problems.Add($"{path}: is {Shown(value)}; {problem}");
+            }
+
+            return text;
+        }
+
+        /// <summary>A member that is null or a string satisfying <paramref name="rule"/>; returns the string, or null.</summary>
+        private string? NullableText(JsonElement parent, string name, string path, Func<string, bool> rule, string problem)
+        {
+            if (Member(parent, name, path) is not { } value || value.ValueKind == JsonValueKind.Null)
+            {
+                return null;
+            }
+
+            if (value.ValueKind != JsonValueKind.String || !rule(value.GetString()!))
+            {
+                Problems.Add($"{path}: is {Shown(value)}; {problem}");
+                return value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+            }
+
+            return value.GetString();
+        }
+
+        /// <summary>A string member that is one of <paramref name="values"/>; returns it, or null.</summary>
+        private string? Enum(JsonElement parent, string name, string path, IReadOnlyList<string> values)
+        {
+            if (Member(parent, name, path) is not { } value)
+            {
+                return null;
+            }
+
+            if (value.ValueKind == JsonValueKind.String && values.Contains(value.GetString()!, StringComparer.Ordinal))
+            {
+                return value.GetString();
+            }
+
+            Problems.Add($"{path}: is {Shown(value)}; must be {OneOf(values)}");
+            return null;
+        }
+
+        private bool? Boolean(JsonElement parent, string name, string path)
+        {
+            if (Member(parent, name, path) is not { } value)
+            {
+                return null;
+            }
+
+            if (value.ValueKind is JsonValueKind.True or JsonValueKind.False)
+            {
+                return value.GetBoolean();
+            }
+
+            Problems.Add($"{path}: is {Shown(value)}; must be true or false");
+            return null;
+        }
+
+        private void Number(JsonElement parent, string name, string path, Func<double, bool> rule, string problem)
+        {
+            if (Member(parent, name, path) is not { } value)
+            {
+                return;
+            }
+
+            if (value.ValueKind != JsonValueKind.Number || !rule(value.GetDouble()))
+            {
+                Problems.Add($"{path}: is {Shown(value)}; {problem}");
+            }
+        }
+
+        private static string Index(string path, int index) => string.Create(CultureInfo.InvariantCulture, $"{path}[{index}]");
+
+        private static string Quoted(string text) => JsonSerializer.Serialize(text, CompactOptions);
+    }
+}

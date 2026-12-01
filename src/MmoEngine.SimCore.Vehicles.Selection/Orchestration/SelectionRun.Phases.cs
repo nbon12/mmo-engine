@@ -1,0 +1,500 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using MmoEngine.SimCore.Vehicles.Selection.License;
+using MmoEngine.SimCore.Vehicles.Server;
+
+namespace MmoEngine.SimCore.Vehicles.Selection.Orchestration;
+
+/// <summary>
+/// The selection run's build-outcome, license and agreement phases (tasks.md T095; contracts/selection-report.md, phases 2,
+/// 3 and 7, and #build-outcome-files).
+/// </summary>
+/// <remarks>
+/// <para>
+/// <b>Build outcomes</b> (phase 2): <c>&lt;engines&gt;/&lt;engine&gt;/outcomes.json</c>, one entry per native build, read for
+/// any engine whose file exists (a native engine without one has its <c>server</c> build <c>BuildNotRun</c>), and
+/// <c>&lt;publish&gt;/&lt;Host&gt;/&lt;mode&gt;/outcome.json</c> per mode, the host being the engine's name capitalised
+/// (<c>Fixture</c>, <c>Bepu</c>, <c>Jolt</c>). A mode with no host outcome file was not published: <c>ModeNotProduced</c>
+/// <c>{build: "browser-host &lt;mode&gt;", reason}</c>. Every <c>Built</c> entry's <c>fingerprint</c> is compared with the
+/// engine's pin-file fingerprint with no fault (the fixture's for every fixture build); a different or missing one is
+/// <c>BuildFailed</c> at step <c>fingerprint</c> with the one line <c>recorded &lt;fingerprint or none&gt;; the pin file's is
+/// &lt;fingerprint&gt;</c>. A status input's <c>engines/</c> and <c>publish/</c> files replace the run's.
+/// </para>
+/// <para>
+/// <b>License</b> (phase 3): per target, the slice-1 collectors on the build's outputs (<c>server</c>:
+/// <c>&lt;engines&gt;/&lt;engine&gt;/server/</c> when it holds a deps file; <c>browser</c>:
+/// <c>&lt;publish&gt;/&lt;Host&gt;/interp-prebuilt/</c> when it holds the assets file and the boot manifest), classified with
+/// the committed boundary; a target with no outputs adds no component, so its result is Pass with 0 components. A status
+/// input's <c>license/&lt;target&gt;.inventory.json</c> replaces the target's scanned inventory. A scan that cannot run is
+/// the phase's <c>BuildNotRun</c> naming the target.
+/// </para>
+/// <para>
+/// <b>Agreement</b> (phase 7): <c>simcore agreement prepare --engine &lt;engine&gt;</c> into
+/// <c>&lt;work&gt;/&lt;candidate&gt;/agreement</c> (with the candidate's browser fault as <c>--fault</c>; a status input with
+/// <c>--streams</c> holding only the fixture's <c>flat-accel-30hz</c> and <c>--seeds none</c>), then each required build of
+/// each mode through the <see cref="IAgreementRunner"/>, except a mode whose host publish did not build (each of its builds
+/// <c>NotRun</c>, naming why), then <c>simcore agreement compare --require</c> the builds that ran, read back from
+/// <c>report/agreement.json</c>: a build whose records diverged is <c>Diverged</c> with its first divergence and the fields
+/// its divergence report lists, and one whose windows diverged after a restart has a <c>Diverged</c> reset result. A build
+/// whose comparison names no stream (its cross-build tables differed) is <c>Diverged</c> on the stream <c>tables</c>, step
+/// 0, with the tables' first mismatch as its one field. A prepare or compare child that fails makes the builds it would
+/// have covered <c>NotRun</c> with its reason.
+/// </para>
+/// </remarks>
+public static partial class SelectionRun
+{
+    /// <summary>The stream a status input's agreement phase runs.</summary>
+    private const string StatusInputStream = "flat-accel-30hz";
+
+    /// <summary>The license scan phase's name, in a <c>BuildNotRun</c> reason.</summary>
+    private const string LicensePhaseName = "license scan";
+
+    /// <summary>The engines whose builds are native, with <c>outcomes.json</c> files.</summary>
+    private static readonly string[] NativeEngines = [EngineCatalog.Jolt, EngineCatalog.Rapier];
+
+    /// <summary>The host publish of <paramref name="engine"/>: its name capitalised, as <c>publish-host.sh</c> takes it.</summary>
+    public static string HostOf(string engine)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(engine);
+        return char.ToUpperInvariant(engine[0]) + engine[1..];
+    }
+
+    // ------------------------------------------------------------------------- phase 2: build outcomes
+
+    /// <summary>Phase 2: the native and host build outcomes, each <c>Built</c> one checked against the pin file's fingerprint.</summary>
+    private static CandidateResult BuildOutcomes(RunUnit unit, RunContext context, CandidateResult result)
+    {
+        var engine = unit.Candidate.Engine;
+        var expected = context.Fingerprints.GetValueOrDefault(engine);
+        var builds = new List<BuildOutcome>();
+        var unproduced = new List<UnproducedMode>();
+        var nativeRelative = $"{engine}/outcomes.json";
+        if (ResolveFile(unit, context.Engines, "engines", nativeRelative) is { } nativeFile)
+        {
+            builds.AddRange(NativeOutcomes(nativeFile, nativeRelative, expected));
+        }
+        else if (NativeEngines.Contains(engine, StringComparer.Ordinal))
+        {
+            builds.Add(new BuildOutcome
+            {
+                Build = ServerBuild,
+                Target = ServerBuild,
+                Outcome = BuildOutcomeKind.BuildNotRun,
+                Reason = $"--engines holds no {nativeRelative}",
+            });
+        }
+
+        var host = HostOf(engine);
+        foreach (var mode in StatusTable.Modes)
+        {
+            var relative = $"{host}/{mode}/outcome.json";
+            var withheld = unit.Input?.BuildMutation is { Mutation: BuildMutation.Unpublished } mutation && mutation.Modes.Contains(mode, StringComparer.Ordinal);
+            if (withheld || ResolveFile(unit, context.Publish, "publish", relative) is not { } file)
+            {
+                unproduced.Add(new UnproducedMode(mode, $"{BrowserHostTarget} {mode}", $"--publish holds no {relative}, so the mode was not published"));
+                continue;
+            }
+
+            builds.Add(HostOutcome(file, relative, mode, expected));
+        }
+
+        return result with { Builds = builds, UnproducedModes = unproduced };
+    }
+
+    /// <summary>An <c>outcomes.json</c>'s entries, or the server build <c>BuildNotRun</c> when the file cannot be read.</summary>
+    private static List<BuildOutcome> NativeOutcomes(string file, string relative, string? expected)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllBytes(file));
+            return [.. document.RootElement.EnumerateArray().Select(entry =>
+            {
+                var build = entry.GetProperty("build").GetString()!;
+                return Outcome(entry, build, build, null, expected);
+            })];
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
+        {
+            return [new BuildOutcome { Build = ServerBuild, Target = ServerBuild, Outcome = BuildOutcomeKind.BuildNotRun, Reason = $"--engines {relative} cannot be read: {ex.Message}" }];
+        }
+    }
+
+    /// <summary>A host's <c>outcome.json</c>, or the host build <c>BuildNotRun</c> when the file cannot be read.</summary>
+    private static BuildOutcome HostOutcome(string file, string relative, string mode, string? expected)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllBytes(file));
+            var entry = document.RootElement;
+            return Outcome(entry, entry.GetProperty("build").GetString()!, BrowserHostTarget, mode, expected);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
+        {
+            return new BuildOutcome
+            {
+                Build = $"{BrowserHostTarget} {mode}",
+                Target = BrowserHostTarget,
+                Mode = mode,
+                Outcome = BuildOutcomeKind.BuildNotRun,
+                Reason = $"--publish {relative} cannot be read: {ex.Message}",
+            };
+        }
+    }
+
+    /// <summary>One outcome entry, a <c>Built</c> one whose fingerprint is not <paramref name="expected"/> read as <c>BuildFailed</c> at step <c>fingerprint</c>.</summary>
+    /// <exception cref="InvalidOperationException">A member is of the wrong type.</exception>
+    /// <exception cref="ArgumentException">The outcome is not <c>Built</c>, <c>BuildFailed</c> or <c>BuildTimedOut</c>.</exception>
+    private static BuildOutcome Outcome(JsonElement entry, string build, string target, string? mode, string? expected)
+    {
+        var outcomeText = entry.GetProperty("outcome").GetString();
+        var kind = outcomeText switch
+        {
+            nameof(BuildOutcomeKind.Built) => BuildOutcomeKind.Built,
+            nameof(BuildOutcomeKind.BuildFailed) => BuildOutcomeKind.BuildFailed,
+            nameof(BuildOutcomeKind.BuildTimedOut) => BuildOutcomeKind.BuildTimedOut,
+            _ => throw new ArgumentException($"outcome \"{outcomeText}\" is not Built, BuildFailed or BuildTimedOut"),
+        };
+        var step = entry.TryGetProperty("step", out var s) && s.ValueKind == JsonValueKind.String ? s.GetString() : null;
+        IReadOnlyList<string> lastLines = entry.TryGetProperty("lastLines", out var lines) && lines.ValueKind == JsonValueKind.Array
+            ? [.. lines.EnumerateArray().Select(line => line.GetString()!)]
+            : [];
+        double? seconds = entry.TryGetProperty("seconds", out var t) && t.ValueKind == JsonValueKind.Number ? t.GetDouble() : null;
+        if (kind == BuildOutcomeKind.Built)
+        {
+            var recorded = entry.TryGetProperty("fingerprint", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;
+            if (expected is null || !string.Equals(recorded, expected, StringComparison.Ordinal))
+            {
+                (kind, step, lastLines) = (BuildOutcomeKind.BuildFailed, FingerprintStep, [$"recorded {recorded ?? "none"}; the pin file's is {expected ?? "none"}"]);
+            }
+        }
+
+        return new BuildOutcome { Build = build, Target = target, Mode = mode, Outcome = kind, Step = step, LastLines = lastLines, Seconds = seconds };
+    }
+
+    /// <summary>The failing step of a build whose artifact has another identity than its pin file's.</summary>
+    private const string FingerprintStep = "fingerprint";
+
+    /// <summary>The status input's file at <paramref name="relative"/> under its <paramref name="overlay"/> folder, else the run's; null when neither exists.</summary>
+    private static string? ResolveFile(RunUnit unit, string? runFolder, string overlay, string relative)
+    {
+        if (unit.Input is { } input && Path.Combine([input.Folder, overlay, .. relative.Split('/')]) is var own && File.Exists(own))
+        {
+            return own;
+        }
+
+        return runFolder is not null && Path.Combine([runFolder, .. relative.Split('/')]) is var path && File.Exists(path) ? path : null;
+    }
+
+    /// <summary>The status input's folder at <paramref name="relative"/> under its <paramref name="overlay"/> folder, else the run's, which may not exist.</summary>
+    private static string? ResolveFolder(RunUnit unit, string? runFolder, string overlay, string relative)
+    {
+        if (unit.Input is { } input && Path.Combine([input.Folder, overlay, .. relative.Split('/')]) is var own && Directory.Exists(own))
+        {
+            return own;
+        }
+
+        return runFolder is null ? null : Path.Combine([runFolder, .. relative.Split('/')]);
+    }
+
+    // ------------------------------------------------------------------------- phase 3: license
+
+    /// <summary>Phase 3: each target's inventory, from its build outputs or a status input's file, classified with the boundary.</summary>
+    private static CandidateResult LicensePhase(RunUnit unit, RunContext context, CandidateResult result)
+    {
+        var inputs = context.License!;
+        var engine = unit.Candidate.Engine;
+        var license = new Dictionary<string, LicenseResult>(StringComparer.Ordinal);
+        var failures = new List<PhaseFailure>(result.PhaseFailures);
+        foreach (var target in Inventory.Targets)
+        {
+            try
+            {
+                var replaced = unit.Input is { } input ? Path.Combine(input.Folder, "license", target + ".inventory.json") : null;
+                Inventory inventory;
+                if (replaced is not null && File.Exists(replaced))
+                {
+                    inventory = Inventory.Parse(File.ReadAllText(replaced));
+                }
+                else if (target == BuildScan.ServerTarget)
+                {
+                    var folder = ResolveFolder(unit, context.Engines, "engines", $"{engine}/server");
+                    inventory = folder is not null && BuildScan.HasServerInputs(folder)
+                        ? BuildScan.Server(engine, folder, inputs.Packages, context.Root, inputs.Overrides)
+                        : new Inventory(engine, target, []);
+                }
+                else
+                {
+                    var folder = ResolveFolder(unit, context.Publish, "publish", $"{HostOf(engine)}/{StatusTable.Modes[0]}");
+                    inventory = folder is not null && BuildScan.HasBrowserInputs(folder)
+                        ? BuildScan.Browser(engine, folder, inputs.Packages, context.Root, inputs.Overrides)
+                        : new Inventory(engine, target, []);
+                }
+
+                license[target] = LicenseClassifier.Classify(inventory, inputs.Boundary);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+            {
+                failures.Add(new PhaseFailure(LicensePhaseName, target, Sanitize(context, ex.Message)));
+            }
+        }
+
+        return result with { License = license, PhaseFailures = failures };
+    }
+
+    // ------------------------------------------------------------------------- phase 7: agreement
+
+    /// <summary>Phase 7: prepare, each required build's runner, and compare.</summary>
+    private static CandidateResult AgreementPhase(RunUnit unit, RunContext context, CandidateResult result)
+    {
+        var candidate = unit.Candidate;
+        var agreement = new List<BuildResult>();
+        var resets = new List<ResetResult>();
+        void NotRunAll(IEnumerable<(string Mode, string Build)> builds, string reason)
+        {
+            foreach (var (mode, build) in builds)
+            {
+                agreement.Add(new BuildResult { Mode = mode, Build = build, Result = PerBuildResult.NotRun, Reason = reason });
+            }
+        }
+
+        var allBuilds = StatusTable.Modes.SelectMany(mode => StatusTable.RequiredBuilds(mode).Select(build => (Mode: mode, Build: build))).ToArray();
+        if (candidate.Fault is { } fault && !EngineIdentityFingerprint.PreservesIdentity(fault))
+        {
+            NotRunAll(allBuilds, $"{AgreementPhaseName}: agreement prepare takes only the browser faults; --fault {fault} changes the fixture's identity");
+            return result with { Agreement = agreement };
+        }
+
+        var work = Path.Combine(unit.Work, "agreement");
+        List<string> prepare = ["agreement", "prepare", "--engine", candidate.Engine, "--work", work];
+        if (candidate.Fault is { } browserFault)
+        {
+            prepare.AddRange(["--fault", browserFault]);
+        }
+
+        if (unit.Input is not null)
+        {
+            var streams = Path.Combine(unit.Work, "agreement-streams");
+            Directory.CreateDirectory(streams);
+            File.Copy(StatusInputs.BaseStreamPath(context.Root, StatusInputStream), Path.Combine(streams, StatusInputStream + ".mmrs"), overwrite: true);
+            prepare.AddRange(["--streams", streams, "--seeds", "none"]);
+        }
+
+        var environment = CandidateEnvironment(candidate, context.Environment);
+        var prepared = Launch(context, candidate, AgreementPhaseName, prepare, environment, AgreementTimeout);
+        if (prepared.TimedOut || prepared.ExitCode != 0)
+        {
+            var failure = Failure(context, AgreementPhaseName, prepare, prepared, AgreementTimeout);
+            NotRunAll(allBuilds, $"{failure.Phase}: {failure.Reason}");
+            return result with { Agreement = agreement };
+        }
+
+        StreamCounts counts;
+        try
+        {
+            counts = ManifestCounts(work);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            NotRunAll(allBuilds, Sanitize(context, $"{AgreementPhaseName}: the prepared manifest cannot be read: {ex.Message}"));
+            return result with { Agreement = agreement };
+        }
+
+        var ran = new List<(string Mode, string Build)>();
+        foreach (var mode in StatusTable.Modes)
+        {
+            if (HostNotBuilt(result, context, mode) is { } why)
+            {
+                NotRunAll(StatusTable.RequiredBuilds(mode).Select(build => (mode, build)), why);
+                continue;
+            }
+
+            foreach (var build in StatusTable.RequiredBuilds(mode))
+            {
+                if (unit.Input?.BuildMutation is { Mutation: BuildMutation.RunnerNotRun } withheld && withheld.Build == build)
+                {
+                    NotRunAll([(mode, build)], $"its runner was not started: the status input {unit.Input.Name} withholds it");
+                    continue;
+                }
+
+                var run = context.Runner.Run(new AgreementRunRequest
+                {
+                    Candidate = candidate.Name,
+                    Engine = candidate.Engine,
+                    Mode = mode,
+                    Build = build,
+                    WorkDirectory = work,
+                    RepositoryRoot = context.Root,
+                    PublishDirectory = ResolveFolder(unit, context.Publish, "publish", $"{HostOf(candidate.Engine)}/{mode}"),
+                });
+                if (run.Ran)
+                {
+                    ran.Add((mode, build));
+                }
+                else
+                {
+                    NotRunAll([(mode, build)], Sanitize(context, run.Reason ?? "the runner did not run it"));
+                }
+            }
+        }
+
+        if (ran.Count == 0)
+        {
+            return result with { Agreement = agreement };
+        }
+
+        List<string> compare = ["agreement", "compare", "--work", work, "--require", string.Join(',', ran.Select(r => r.Build))];
+        var compared = Launch(context, candidate, AgreementPhaseName, compare, environment, AgreementTimeout);
+        IReadOnlyDictionary<string, CompareOutcome> outcomes;
+        try
+        {
+            outcomes = compared.TimedOut || compared.ExitCode is not (0 or 1)
+                ? throw new InvalidDataException(Failure(context, AgreementPhaseName, compare, compared, AgreementTimeout).Reason)
+                : CompareOutcomes(work);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException)
+        {
+            NotRunAll(ran, Sanitize(context, $"{AgreementPhaseName}: {ex.Message}"));
+            return result with { Agreement = agreement };
+        }
+
+        foreach (var (mode, build) in ran)
+        {
+            if (!outcomes.TryGetValue(build, out var outcome) || outcome.Status == "NotRun")
+            {
+                NotRunAll([(mode, build)], $"{AgreementPhaseName}: agreement compare found no files of the build");
+                continue;
+            }
+
+            agreement.Add(new BuildResult
+            {
+                Mode = mode,
+                Build = build,
+                Result = outcome.Record is null ? PerBuildResult.Match : PerBuildResult.Diverged,
+                Streams = counts,
+                Divergence = outcome.Record,
+            });
+            resets.Add(new ResetResult
+            {
+                Mode = mode,
+                Build = build,
+                Result = outcome.Reset is null ? PerBuildResult.Match : PerBuildResult.Diverged,
+                Divergence = outcome.Reset,
+            });
+        }
+
+        return result with { Agreement = agreement, Reset = resets };
+    }
+
+    /// <summary>Why <paramref name="mode"/>'s required builds cannot run because its host publish did not build, or null.</summary>
+    private static string? HostNotBuilt(CandidateResult result, RunContext context, string mode)
+    {
+        if ((context.Phases & SelectionPhases.BuildOutcomes) == 0)
+        {
+            return null;
+        }
+
+        if (result.UnproducedModes.Any(u => u.Mode == mode))
+        {
+            return $"its {BrowserHostTarget} {mode} build was not produced";
+        }
+
+        var host = result.Builds.FirstOrDefault(b => b.Target == BrowserHostTarget && b.Mode == mode);
+        return host is null || host.Outcome == BuildOutcomeKind.Built ? null : $"its {BrowserHostTarget} {mode} build is {host.Outcome}";
+    }
+
+    /// <summary>The prepared manifest's named (<c>committed</c>) and generated stream counts.</summary>
+    private static StreamCounts ManifestCounts(string work)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, "manifest.json")));
+        var origins = document.RootElement.GetProperty("streams").EnumerateArray().Select(stream => stream.GetProperty("origin").GetString()).ToArray();
+        return new StreamCounts(origins.Count(o => o == "committed"), origins.Count(o => o == "generated"));
+    }
+
+    /// <summary>A build's comparison read from <c>report/agreement.json</c>: its status, its first record divergence and its first reset divergence.</summary>
+    private sealed record CompareOutcome(string Status, RecordDivergence? Record, ResetDivergence? Reset);
+
+    /// <summary>Each build's comparison in <c>&lt;work&gt;/report/agreement.json</c>, the fields of its first divergence from its report file.</summary>
+    private static Dictionary<string, CompareOutcome> CompareOutcomes(string work)
+    {
+        using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(work, "report", "agreement.json")));
+        var outcomes = new Dictionary<string, CompareOutcome>(StringComparer.Ordinal);
+        foreach (var build in document.RootElement.GetProperty("builds").EnumerateArray())
+        {
+            var name = build.GetProperty("build").GetString()!;
+            var status = build.GetProperty("status").GetString()!;
+            if (status == "NotRun")
+            {
+                outcomes[name] = new CompareOutcome(status, null, null);
+                continue;
+            }
+
+            RecordDivergence? record = null;
+            if (build.GetProperty("diverged").EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Object } diverged)
+            {
+                var report = diverged.GetProperty("report").GetString()!;
+                record = new RecordDivergence(
+                    diverged.GetProperty("stream").GetString()!,
+                    diverged.GetProperty("step").GetUInt32(),
+                    FieldsOf(Path.Combine([work, .. report.Split('/')])));
+            }
+
+            ResetDivergence? reset = null;
+            if (build.TryGetProperty("resetDiverged", out var resets) && resets.EnumerateArray().FirstOrDefault() is { ValueKind: JsonValueKind.Object } first)
+            {
+                reset = new ResetDivergence(first.GetProperty("stream").GetString()!, first.GetProperty("restartStep").GetUInt32(), first.GetProperty("firstDifferingStep").GetUInt32());
+            }
+
+            if (status == "Diverged" && record is null && reset is null)
+            {
+                // The cross-build tables differed: no stream names the divergence.
+                var mismatch = build.GetProperty("tables").GetProperty("firstMismatch").GetString() ?? "the tables differ";
+                record = new RecordDivergence("tables", 0, [mismatch]);
+            }
+
+            outcomes[name] = new CompareOutcome(status, record, reset);
+        }
+
+        return outcomes;
+    }
+
+    /// <summary>
+    /// The field paths a divergence report lists: each <c>  &lt;path&gt;  server …</c> line after its <c>  &lt;n&gt; field(s)
+    /// differ(s)</c> line, in its order (the hash lines before it name no field).
+    /// </summary>
+    private static string[] FieldsOf(string reportFile)
+    {
+        if (!File.Exists(reportFile))
+        {
+            return [];
+        }
+
+        var lines = File.ReadAllLines(reportFile);
+        var counted = Array.FindIndex(lines, line => FieldCountLine().IsMatch(line));
+        return counted < 0
+            ? []
+            : [.. lines.Skip(counted + 1).Select(line => FieldLine().Match(line)).Where(match => match.Success).Select(match => match.Groups["path"].Value)];
+    }
+
+    [GeneratedRegex(@"^  [0-9]+ (?:field differs|fields differ)$", RegexOptions.CultureInvariant)]
+    private static partial Regex FieldCountLine();
+
+    [GeneratedRegex(@"^  (?<path>[A-Za-z][A-Za-z0-9_.\[\]]*)  server ", RegexOptions.CultureInvariant)]
+    private static partial Regex FieldLine();
+
+    /// <summary>A stream-fault status input's streams: a copy of the fixture's committed streams with the mutation applied.</summary>
+    private static string MutatedStreams(RunUnit unit, RunContext context, StreamMutation mutation)
+    {
+        var source = Path.Combine(context.Root, "simcore", "vehicles", "streams", EngineCatalog.Fixture);
+        var target = Path.Combine(unit.Work, "streams");
+        Directory.CreateDirectory(target);
+        foreach (var file in Directory.GetFiles(source, "*.mmrs"))
+        {
+            var bytes = File.ReadAllBytes(file);
+            var name = Path.GetFileNameWithoutExtension(file);
+            File.WriteAllBytes(Path.Combine(target, Path.GetFileName(file)), name == mutation.Base ? mutation.Apply(bytes) : bytes);
+        }
+
+        return target;
+    }
+}

@@ -1,0 +1,40 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "NotTested",
+      "reasons": [
+        {
+          "code": "FitCheckFailed",
+          "details": {
+            "criterion": "b"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "NotTested",
+      "reasons": [
+        {
+          "code": "FitCheckFailed",
+          "details": {
+            "criterion": "b"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "aot",
+      "status": "NotTested",
+      "reasons": [
+        {
+          "code": "FitCheckFailed",
+          "details": {
+            "criterion": "b"
+          }
+        }
+      ]
+    }
+  ]
+}

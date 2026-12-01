@@ -1,0 +1,46 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "LicenseBlocked",
+      "reasons": [
+        {
+          "code": "LicenseNotAllowed",
+          "details": {
+            "component": "Fixture.Copyleft.Transitive",
+            "version": "2.1.0",
+            "expression": "GPL-3.0-only"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "LicenseBlocked",
+      "reasons": [
+        {
+          "code": "LicenseNotAllowed",
+          "details": {
+            "component": "Fixture.Copyleft.Transitive",
+            "version": "2.1.0",
+            "expression": "GPL-3.0-only"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "aot",
+      "status": "LicenseBlocked",
+      "reasons": [
+        {
+          "code": "LicenseNotAllowed",
+          "details": {
+            "component": "Fixture.Copyleft.Transitive",
+            "version": "2.1.0",
+            "expression": "GPL-3.0-only"
+          }
+        }
+      ]
+    }
+  ]
+}

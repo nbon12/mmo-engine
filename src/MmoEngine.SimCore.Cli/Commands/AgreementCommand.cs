@@ -43,6 +43,13 @@ internal static class AgreementCommand
     /// <summary>The largest seed <c>--seeds</c> accepts.</summary>
     public const int MaxSeed = 999;
 
+    /// <summary>
+    /// <c>--seeds none</c> with <c>--engine</c> (016): no generated stream, so the work directory holds the committed
+    /// streams only and its manifest's <c>seeds</c> is the empty range <c>{ first: 1, last: 0 }</c>. The selection's status
+    /// inputs prepare with it, since their agreement phase runs <c>flat-accel-30hz</c> only.
+    /// </summary>
+    public const string NoSeeds = "none";
+
     /// <summary>The perturbation's stream, whose copies are also the refusal fixtures.</summary>
     public const string PerturbationStream = "flat-run-30hz";
 
@@ -98,7 +105,7 @@ internal static class AgreementCommand
         ArgumentNullException.ThrowIfNull(logger);
 
         var prepareWork = PathOptions.RequireNonEmpty(new Option<string>("--work") { Description = "The work directory to write: it must not exist or must be empty.", Required = true });
-        var seeds = new Option<string>("--seeds") { Description = "The generated seeds: <first>-<last> or one number, 1 to 999.", DefaultValueFactory = _ => DefaultSeeds };
+        var seeds = new Option<string>("--seeds") { Description = "The generated seeds: <first>-<last> or one number, 1 to 999; with --engine also none.", DefaultValueFactory = _ => DefaultSeeds };
         var streams = PathOptions.RequireNonEmpty(new Option<string>("--streams") { Description = $"The committed streams folder; {StreamsCommand.DefaultStreams}, or {StreamsCommand.VehicleStreamsRoot}/<engine> with --engine." });
         var content = PathOptions.RequireNonEmpty(new Option<string>("--content") { Description = $"The folder of collision files; {StreamsCommand.DefaultContent}, or {StreamsCommand.DefaultVehicleContent} with --engine." });
         var config = PathOptions.RequireNonEmpty(new Option<string>("--config") { Description = $"The configuration of the generated streams and the tables; {StreamsCommand.DefaultConfig}, or {StreamsCommand.DefaultVehicleConfig} with --engine." });
@@ -597,9 +604,11 @@ internal static class AgreementCommand
             return CliExitCodes.Usage;
         }
 
-        if (!TryParseSeeds(options.Seeds, out var firstSeed, out var lastSeed))
+        // --seeds none (016, the selection's status inputs) generates no stream: the empty range 1 to 0.
+        var (firstSeed, lastSeed) = (1, 0);
+        if (!string.Equals(options.Seeds, NoSeeds, StringComparison.Ordinal) && !TryParseSeeds(options.Seeds, out firstSeed, out lastSeed))
         {
-            stderr.Write($"{PrepareName}: --seeds {options.Seeds}: give <first>-<last> or one number, with 1 <= first <= last <= {MaxSeed}\n");
+            stderr.Write($"{PrepareName}: --seeds {options.Seeds}: give <first>-<last>, one number or {NoSeeds}, with 1 <= first <= last <= {MaxSeed}\n");
             return CliExitCodes.Usage;
         }
 

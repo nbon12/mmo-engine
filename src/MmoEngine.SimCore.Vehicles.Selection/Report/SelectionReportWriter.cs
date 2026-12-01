@@ -1,0 +1,391 @@
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using MmoEngine.SimCore.Vehicles.Selection.License;
+using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
+using MmoEngine.SimCore.Vehicles.Server.Checks;
+
+namespace MmoEngine.SimCore.Vehicles.Selection.Report;
+
+/// <summary>
+/// Writes a <see cref="SelectionReport"/> in the shape of specs/016-vehicle-physics-selection/contracts/selection-report.md
+/// (Example and Fields): the top-level members in the example's order, each candidate's and fixture's entry
+/// (<c>candidate</c>, <c>identity</c>, <c>fitCheck</c>, <c>builds</c>, <c>license</c>, <c>checks</c>, <c>lock</c>,
+/// <c>allocation</c>, <c>coverage</c>, <c>statuses</c>, <c>parallelEvidence</c>, <c>vectorPin</c>), and each status input as
+/// <c>{input, statuses}</c>. Each status is <see cref="StatusTable.Decide"/>'s for the mode. UTF-8, two-space indentation,
+/// LF, a final line feed, strings with only the escapes JSON requires.
+/// </summary>
+/// <remarks>
+/// The members tasks.md T106 (<c>server</c>, <c>browser</c>) and T113 (<c>divergence</c>) add are not written yet; neither
+/// is Rapier's <c>fitCheck</c>, which tasks.md T119 fills, so a report with a Rapier entry validates from T119 on.
+/// </remarks>
+public static class SelectionReportWriter
+{
+    /// <summary>The coverage check's scenario name among a candidate's additional checks.</summary>
+    private const string CoverageScenario = "coverage";
+
+    private static readonly JsonWriterOptions WriterOptions = new()
+    {
+        Indented = true,
+        IndentSize = 2,
+        NewLine = "\n",
+        Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
+    };
+
+    /// <summary>The report's text.</summary>
+    /// <exception cref="ArgumentNullException">The report is null.</exception>
+    public static string Write(SelectionReport report)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        using var buffer = new MemoryStream();
+        using (var writer = new Utf8JsonWriter(buffer, WriterOptions))
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("formatVersion", SelectionReport.FormatVersion);
+            writer.WriteString("runnerClass", report.RunnerClass);
+            writer.WriteString("commit", report.Commit);
+            writer.WriteString("ciRun", report.CiRun);
+            writer.WriteNumber("vehicleRulesRevision", report.Fingerprint.VehicleRulesRevision);
+            writer.WriteString("selectionConfigFingerprint", report.Fingerprint.SelectionConfig);
+            writer.WriteString("vehicleConfigFingerprint", report.Fingerprint.VehicleConfig);
+            writer.WriteStartArray("modes");
+            foreach (var mode in StatusTable.Modes)
+            {
+                writer.WriteStringValue(mode);
+            }
+
+            writer.WriteEndArray();
+            writer.WritePropertyName("fingerprint");
+            report.Fingerprint.Write(writer);
+            writer.WriteStartArray("candidates");
+            foreach (var candidate in report.Candidates)
+            {
+                WriteEntry(writer, candidate);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteStartArray("fixtures");
+            foreach (var fixture in report.Fixtures)
+            {
+                WriteEntry(writer, fixture);
+            }
+
+            writer.WriteEndArray();
+            writer.WriteStartArray("fixtureInputs");
+            foreach (var input in report.FixtureInputs)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("input", input.Input);
+                WriteStatuses(writer, input.Result);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        return Encoding.UTF8.GetString(buffer.ToArray()) + "\n";
+    }
+
+    /// <summary>One <c>candidates[]</c> or <c>fixtures[]</c> entry.</summary>
+    private static void WriteEntry(Utf8JsonWriter writer, CandidateResult result)
+    {
+        writer.WriteStartObject();
+        writer.WriteString("candidate", result.Candidate);
+        writer.WriteStartObject("identity");
+        writer.WriteString("engine", result.Identity?.Engine ?? result.Engine);
+        writer.WriteString("release", result.Identity?.Release);
+        writer.WriteString("fingerprint", result.Identity?.Fingerprint);
+        writer.WriteEndObject();
+        writer.WriteNull("fitCheck");
+        WriteBuilds(writer, result);
+        WriteLicense(writer, result);
+        WriteChecks(writer, result);
+        WriteLock(writer, result);
+        WriteAllocation(writer, result);
+        WriteCoverage(writer, result);
+        WriteStatuses(writer, result);
+        WriteParallelEvidence(writer, result.ParallelEvidence);
+        writer.WriteString("vectorPin", result.VectorPin);
+        writer.WriteEndObject();
+    }
+
+    /// <summary><c>builds[]</c>: each outcome, then each unproduced mode's host build as a build that did not run.</summary>
+    private static void WriteBuilds(Utf8JsonWriter writer, CandidateResult result)
+    {
+        writer.WriteStartArray("builds");
+        foreach (var build in result.Builds)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("target", build.Target);
+            writer.WriteString("mode", build.Mode);
+            writer.WriteString("outcome", build.Outcome.ToString());
+            if (build.Outcome == BuildOutcomeKind.BuildNotRun || build.Seconds is not { } seconds)
+            {
+                writer.WriteNull("seconds");
+            }
+            else
+            {
+                writer.WriteNumber("seconds", seconds);
+            }
+
+            if (build.Outcome == BuildOutcomeKind.BuildNotRun)
+            {
+                writer.WriteString("reason", build.Reason);
+            }
+
+            writer.WriteEndObject();
+        }
+
+        foreach (var unproduced in result.UnproducedModes)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("target", SelectionRun.BrowserHostTarget);
+            writer.WriteString("mode", unproduced.Mode);
+            writer.WriteString("outcome", nameof(BuildOutcomeKind.BuildNotRun));
+            writer.WriteNull("seconds");
+            writer.WriteString("reason", unproduced.Reason);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    /// <summary><c>license</c>: <c>server</c> then <c>browser</c>, each the classifier's result, null for a target the run did not scan.</summary>
+    private static void WriteLicense(Utf8JsonWriter writer, CandidateResult result)
+    {
+        writer.WriteStartObject("license");
+        foreach (var target in Inventory.Targets)
+        {
+            writer.WritePropertyName(target);
+            if (result.License.TryGetValue(target, out var license))
+            {
+                using var document = JsonDocument.Parse(license.ToJson());
+                document.RootElement.WriteTo(writer);
+            }
+            else
+            {
+                writer.WriteNullValue();
+            }
+        }
+
+        writer.WriteEndObject();
+    }
+
+    /// <summary><c>checks[]</c>: one per US1 scenario 1 to 12, a check that did not run with its reason.</summary>
+    private static void WriteChecks(Utf8JsonWriter writer, CandidateResult result)
+    {
+        writer.WriteStartArray("checks");
+        foreach (var check in result.Checks)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("scenario", check.Scenario);
+            writer.WriteString("stream", check.Stream);
+            writer.WriteString("verdict", check.Verdict.ToString());
+            WriteValues(writer, "measured", check.Measured);
+            WriteValues(writer, "bounds", check.Bounds);
+            if (check.Verdict == CheckVerdict.NotRun)
+            {
+                writer.WriteString("reason", check.NotRunReason ?? "the check did not run");
+            }
+
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    private static void WriteValues(Utf8JsonWriter writer, string name, IReadOnlyDictionary<string, double> values)
+    {
+        writer.WriteStartObject(name);
+        foreach (var (key, value) in values)
+        {
+            writer.WriteNumber(key, value);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    /// <summary><c>lock</c>: the lock test's verdict and counted sites, or null when it did not run to its count.</summary>
+    private static void WriteLock(Utf8JsonWriter writer, CandidateResult result)
+    {
+        if (result.Lock is not { } counted)
+        {
+            writer.WriteNull("lock");
+            return;
+        }
+
+        writer.WriteStartObject("lock");
+        writer.WriteString("verdict", counted.Verdict.ToString());
+        writer.WriteStartArray("counted");
+        foreach (var site in counted.Counted)
+        {
+            writer.WriteStartObject();
+            writer.WriteString("function", site.Function);
+            writer.WriteNumber("count", site.Count);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        writer.WriteStartArray("linkedLockSymbols");
+        writer.WriteEndArray();
+        writer.WriteNumber("nativeAllocations", 0);
+        writer.WriteEndObject();
+    }
+
+    /// <summary><c>allocation</c>: the bytes per 1,000 warmed steps, or null with the reason; null when the phase did not run.</summary>
+    private static void WriteAllocation(Utf8JsonWriter writer, CandidateResult result)
+    {
+        if (result.Allocation is not { } allocation)
+        {
+            writer.WriteNull("allocation");
+            return;
+        }
+
+        writer.WriteStartObject("allocation");
+        if (allocation.BytesPer1000Steps is { } bytes)
+        {
+            writer.WriteNumber("bytesPer1000Steps", bytes);
+        }
+        else
+        {
+            writer.WriteNull("bytesPer1000Steps");
+            writer.WriteString("reason", allocation.Reason);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    /// <summary><c>coverage</c>: the generated streams' coverage check, its verdict and misses; null when it did not run.</summary>
+    private static void WriteCoverage(Utf8JsonWriter writer, CandidateResult result)
+    {
+        var coverage = result.AdditionalChecks.FirstOrDefault(check => string.Equals(check.Scenario, CoverageScenario, StringComparison.Ordinal));
+        if (coverage is null || coverage.Verdict == CheckVerdict.NotRun)
+        {
+            writer.WriteNull("coverage");
+            return;
+        }
+
+        writer.WriteStartObject("coverage");
+        writer.WriteString("verdict", coverage.Verdict.ToString());
+        writer.WriteStartArray("misses");
+        foreach (var miss in coverage.Misses)
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("seed", miss.Seed);
+            writer.WriteString("condition", miss.Condition);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+    }
+
+    /// <summary><c>statuses[]</c>: per mode, <see cref="StatusTable.Decide"/>'s status, reasons, build results and reset results.</summary>
+    private static void WriteStatuses(Utf8JsonWriter writer, CandidateResult result)
+    {
+        writer.WriteStartArray("statuses");
+        foreach (var mode in StatusTable.Modes)
+        {
+            var status = StatusTable.Decide(result, mode);
+            writer.WriteStartObject();
+            writer.WriteString("mode", status.Mode);
+            writer.WriteString("status", status.Status.ToString());
+            writer.WriteStartArray("reasons");
+            foreach (var reason in status.Reasons)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("code", reason.Code);
+                writer.WritePropertyName("details");
+                WriteNode(writer, reason.Details);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteStartArray("builds");
+            foreach (var build in status.Builds)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("build", build.Build);
+                writer.WriteString("result", build.Result.ToString());
+                if (build.Result == PerBuildResult.NotRun)
+                {
+                    writer.WriteString("reason", build.Reason);
+                }
+
+                writer.WriteStartObject("streams");
+                writer.WriteNumber("named", build.Streams.Named);
+                writer.WriteNumber("generated", build.Streams.Generated);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteStartArray("reset");
+            foreach (var reset in status.Reset)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("build", reset.Build);
+                writer.WriteString("result", reset.Result.ToString());
+                if (reset.Result == PerBuildResult.NotRun)
+                {
+                    writer.WriteString("reason", reset.Reason);
+                }
+
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    /// <summary><c>parallelEvidence</c>: FR-027's evidence, or null when the run recorded none.</summary>
+    private static void WriteParallelEvidence(Utf8JsonWriter writer, ParallelEvidence? evidence)
+    {
+        if (evidence is null)
+        {
+            writer.WriteNull("parallelEvidence");
+            return;
+        }
+
+        writer.WriteStartObject("parallelEvidence");
+        writer.WriteBoolean("documented", evidence.Documented);
+        writer.WriteString("citation", evidence.Citation);
+        writer.WriteBoolean("made", evidence.Made);
+        if (evidence.Made)
+        {
+            writer.WriteStartArray("threads");
+            foreach (var threads in evidence.Threads ?? [])
+            {
+                writer.WriteNumberValue(threads);
+            }
+
+            writer.WriteEndArray();
+            if (evidence.SameHashes is { } same)
+            {
+                writer.WriteBoolean("sameHashes", same);
+            }
+            else
+            {
+                writer.WriteNull("sameHashes");
+            }
+        }
+        else
+        {
+            writer.WriteString("reason", evidence.Reason);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    /// <summary>Writes a reason's details through a JSON document, so numbers keep the text the details hold.</summary>
+    private static void WriteNode(Utf8JsonWriter writer, JsonNode node)
+    {
+        using var document = JsonDocument.Parse(node.ToJsonString());
+        document.RootElement.WriteTo(writer);
+    }
+}

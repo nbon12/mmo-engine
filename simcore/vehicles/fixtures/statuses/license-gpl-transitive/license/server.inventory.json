@@ -1,0 +1,23 @@
+{
+  "candidate": "fixture",
+  "components": [
+    {
+      "basis": "nuspec-expression",
+      "ecosystem": "nuget",
+      "expression": "GPL-3.0-only",
+      "name": "Fixture.Copyleft.Transitive",
+      "origin": "<nuget>/fixture.copyleft.transitive/2.1.0/fixture.copyleft.transitive.nuspec",
+      "version": "2.1.0"
+    },
+    {
+      "basis": "nuspec-expression",
+      "ecosystem": "nuget",
+      "expression": "MIT",
+      "name": "Fixture.Direct.Dependency",
+      "origin": "<nuget>/fixture.direct.dependency/1.4.0/fixture.direct.dependency.nuspec",
+      "version": "1.4.0"
+    }
+  ],
+  "formatVersion": 1,
+  "target": "server"
+}

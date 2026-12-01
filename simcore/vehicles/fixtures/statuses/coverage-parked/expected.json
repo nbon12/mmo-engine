@@ -1,0 +1,43 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "CoverageNotMet",
+          "details": {
+            "seed": 1,
+            "condition": "every vehicle travels at least 50 m"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "CoverageNotMet",
+          "details": {
+            "seed": 1,
+            "condition": "every vehicle travels at least 50 m"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "aot",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "CoverageNotMet",
+          "details": {
+            "seed": 1,
+            "condition": "every vehicle travels at least 50 m"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,70 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "StepFaulted",
+          "details": {
+            "stream": "steady-8",
+            "step": 1,
+            "fault": "NonFinite at vehicles[0].linearVelocity.y"
+          }
+        },
+        {
+          "code": "StepFaulted",
+          "details": {
+            "stream": "vseed-001",
+            "step": 1,
+            "fault": "NonFinite at vehicles[0].linearVelocity.y"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "StepFaulted",
+          "details": {
+            "stream": "steady-8",
+            "step": 1,
+            "fault": "NonFinite at vehicles[0].linearVelocity.y"
+          }
+        },
+        {
+          "code": "StepFaulted",
+          "details": {
+            "stream": "vseed-001",
+            "step": 1,
+            "fault": "NonFinite at vehicles[0].linearVelocity.y"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "aot",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "StepFaulted",
+          "details": {
+            "stream": "steady-8",
+            "step": 1,
+            "fault": "NonFinite at vehicles[0].linearVelocity.y"
+          }
+        },
+        {
+          "code": "StepFaulted",
+          "details": {
+            "stream": "vseed-001",
+            "step": 1,
+            "fault": "NonFinite at vehicles[0].linearVelocity.y"
+          }
+        }
+      ]
+    }
+  ]
+}

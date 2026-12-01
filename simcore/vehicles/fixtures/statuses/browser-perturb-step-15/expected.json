@@ -1,0 +1,110 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "Diverged",
+      "reasons": [
+        {
+          "code": "RecordDiverged",
+          "details": {
+            "build": "node-interp",
+            "stream": "flat-accel-30hz",
+            "step": 15,
+            "fields": [
+              "vehicles[0].position.x"
+            ]
+          }
+        },
+        {
+          "code": "RecordDiverged",
+          "details": {
+            "build": "node-interp-nojit",
+            "stream": "flat-accel-30hz",
+            "step": 15,
+            "fields": [
+              "vehicles[0].position.x"
+            ]
+          }
+        },
+        {
+          "code": "RecordDiverged",
+          "details": {
+            "build": "chromium-worker",
+            "stream": "flat-accel-30hz",
+            "step": 15,
+            "fields": [
+              "vehicles[0].position.x"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "Diverged",
+      "reasons": [
+        {
+          "code": "RecordDiverged",
+          "details": {
+            "build": "node-interp-relinked",
+            "stream": "flat-accel-30hz",
+            "step": 15,
+            "fields": [
+              "vehicles[0].position.x"
+            ]
+          }
+        },
+        {
+          "code": "RecordDiverged",
+          "details": {
+            "build": "node-interp-relinked-nojit",
+            "stream": "flat-accel-30hz",
+            "step": 15,
+            "fields": [
+              "vehicles[0].position.x"
+            ]
+          }
+        },
+        {
+          "code": "RecordDiverged",
+          "details": {
+            "build": "chromium-worker-relinked",
+            "stream": "flat-accel-30hz",
+            "step": 15,
+            "fields": [
+              "vehicles[0].position.x"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "mode": "aot",
+      "status": "Diverged",
+      "reasons": [
+        {
+          "code": "RecordDiverged",
+          "details": {
+            "build": "node-aot",
+            "stream": "flat-accel-30hz",
+            "step": 15,
+            "fields": [
+              "vehicles[0].position.x"
+            ]
+          }
+        },
+        {
+          "code": "RecordDiverged",
+          "details": {
+            "build": "chromium-worker-aot",
+            "stream": "flat-accel-30hz",
+            "step": 15,
+            "fields": [
+              "vehicles[0].position.x"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

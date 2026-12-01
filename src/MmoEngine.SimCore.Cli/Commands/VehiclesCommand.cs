@@ -10,6 +10,8 @@ using MmoEngine.SimCore.Vehicles;
 using MmoEngine.SimCore.Vehicles.Selection.Config;
 using MmoEngine.SimCore.Vehicles.Selection.License;
 using MmoEngine.SimCore.Vehicles.Selection.Locks;
+using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
+using MmoEngine.SimCore.Vehicles.Selection.Report;
 using MmoEngine.SimCore.Vehicles.Server;
 using MmoEngine.SimCore.Vehicles.Server.Checks;
 using Serilog;
@@ -106,6 +108,7 @@ internal static class VehiclesCommand
             CreateChecks(stdout, stderr, logger),
             CreateLockcount(stdout, stderr, logger),
             CreateLicense(stdout, stderr, logger),
+            CreateSelect(stdout, stderr, logger),
         };
     }
 
@@ -627,16 +630,14 @@ internal static class VehiclesCommand
         }
 
         var repository = Directory.GetCurrentDirectory();
-        var packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } configured
-            ? configured
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        var packages = BuildScan.DefaultPackages();
         Inventory inventory;
         try
         {
             var overrides = LicenseOverrides.Parse(File.ReadAllText(DefaultOverrides));
             inventory = string.Equals(options.Target, "server", StringComparison.Ordinal)
-                ? ScanServer(options, packages, repository, overrides)
-                : ScanBrowser(options, packages, repository, overrides);
+                ? BuildScan.Server(options.Engine, options.Inputs, packages, repository, overrides)
+                : BuildScan.Browser(options.Engine, options.Inputs, packages, repository, overrides);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
@@ -669,36 +670,100 @@ internal static class VehiclesCommand
         return CliExitCodes.Success;
     }
 
-    /// <summary>The server target's inventory: the one deps file's packages, then its runtime packs.</summary>
-    private static Inventory ScanServer(LicenseScanOptions options, string packages, string repository, LicenseOverrides overrides)
-    {
-        var deps = Directory.GetFiles(options.Inputs, "*.deps.json").Where(p => p.EndsWith(".deps.json", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
-        if (deps.Length != 1)
-        {
-            throw new InvalidDataException(string.Create(
-                CultureInfo.InvariantCulture,
-                $"--inputs {options.Inputs} holds {deps.Length} *.deps.json files directly in it; the server scan reads exactly one"));
-        }
+    /// <summary>The status inputs <c>vehicles select run --status-inputs</c> defaults to.</summary>
+    public const string DefaultStatusInputs = "simcore/vehicles/fixtures/statuses";
 
-        var collected = NuGetCollector.CollectServer(options.Engine, deps[0], packages, repository, overrides);
-        return new Inventory(options.Engine, collected.Target, [.. collected.Components, .. NuGetCollector.CollectServerRuntimePacks(deps[0], repository)]);
+    /// <summary>The runner class variable <c>vehicles select run</c> requires.</summary>
+    public const string RunnerClassVariable = "MMO_RUNNER_CLASS";
+
+    private const string SelectRunName = "vehicles select run";
+
+    private const string ValidateReportName = "vehicles select validate-report";
+
+    /// <summary><c>vehicles select</c>: <c>run</c> and <c>validate-report</c> (contracts/vehicles-cli.md#vehicles-select-run).</summary>
+    private static Command CreateSelect(TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        var work = PathOptions.RequireNonEmpty(new Option<string>("--work") { Description = "The run's work directory: it must not exist or must be empty.", Required = true });
+        var engines = PathOptions.RequireNonEmpty(new Option<string>("--engines") { Description = "The unpacked vehicle-engines artifact.", Required = true });
+        var publish = PathOptions.RequireNonEmpty(new Option<string>("--publish") { Description = "The hosts' publish outputs and outcome files.", Required = true });
+        var output = PathOptions.RequireNonEmpty(new Option<string>("--out") { Description = "The report to write.", Required = true });
+        var statusInputs = PathOptions.RequireNonEmpty(new Option<string>("--status-inputs")
+        {
+            Description = "The status inputs the fixture engine runs after the fixture pair.",
+            DefaultValueFactory = _ => DefaultStatusInputs,
+        });
+        var run = new Command("run", "Runs the selection over every candidate, the fixture pair and the status inputs, and writes the report.") { work, engines, publish, output, statusInputs };
+        run.SetAction(parse => SelectRun(
+            parse.GetValue(work)!,
+            parse.GetValue(engines)!,
+            parse.GetValue(publish)!,
+            parse.GetValue(output)!,
+            parse.GetValue(statusInputs)!,
+            stdout,
+            stderr,
+            logger));
+
+        var file = PathOptions.RequireNonEmpty(new Argument<string>("file") { Description = "The selection report to validate." });
+        var validate = new Command("validate-report", "Validates a selection report.") { file };
+        validate.SetAction(parse => ValidateReport(parse.GetValue(file)!, stdout, stderr, logger));
+        return new Command("select", "The selection run and its report (contracts/selection-report.md).") { run, validate };
     }
 
-    /// <summary>The browser target's inventory: the assets file's published packages, then its runtime packs.</summary>
-    private static Inventory ScanBrowser(LicenseScanOptions options, string packages, string repository, LicenseOverrides overrides)
+    /// <summary>
+    /// Runs <c>vehicles select run</c> in the repository of the working directory with the production child-process
+    /// launcher and the in-process agreement runner (tasks.md T162 adds the Node and Playwright runner), the runner class
+    /// from <c>MMO_RUNNER_CLASS</c>; returns the run's exit code.
+    /// </summary>
+    internal static int SelectRun(string work, string engines, string publish, string output, string statusInputs, TextWriter stdout, TextWriter stderr, ILogger logger)
     {
-        var assets = Path.Combine(options.Inputs, "project.assets.json");
-        var boot = Path.Combine(options.Inputs, "wwwroot", "_framework", "dotnet.js");
-        foreach (var required in new[] { assets, boot })
+        var options = new SelectionRunOptions
         {
-            if (!File.Exists(required))
-            {
-                throw new InvalidDataException($"--inputs {options.Inputs} holds no {Path.GetRelativePath(options.Inputs, required).Replace(Path.DirectorySeparatorChar, '/')}");
-            }
+            RepositoryRoot = Directory.GetCurrentDirectory(),
+            WorkDirectory = work,
+            RunnerClass = Environment.GetEnvironmentVariable(RunnerClassVariable) ?? string.Empty,
+            EnginesDirectory = engines,
+            PublishDirectory = publish,
+            StatusInputs = statusInputs,
+            ReportPath = output,
+            AgreementRunner = new InProcessAgreementRunner(),
+        };
+        var result = SelectionRun.Run(options, new ChildProcessLauncher(), stdout, stderr);
+        logger.Information("Selection run into {Work}: exit {Exit}, {Candidates} candidates, report {Report}", work, result.ExitCode, result.Candidates.Count, output);
+        return result.ExitCode;
+    }
+
+    /// <summary>
+    /// Runs <c>vehicles select validate-report</c>: reads at most 16 MiB of the file, prints one <c>path: problem</c> line
+    /// per problem and returns 0 valid, 1 invalid, 2 when the file cannot be read or is larger.
+    /// </summary>
+    internal static int ValidateReport(string path, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        byte[]? bytes;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            bytes = BoundedRead.ReadAtMost(stream, SelectionReportValidator.MaxFileLength);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            stderr.Write($"{ValidateReportName}: {path}: the file cannot be read ({ex.Message})\n");
+            return CliExitCodes.Usage;
         }
 
-        var collected = NuGetCollector.CollectBrowser(options.Engine, assets, boot, packages, repository, overrides);
-        return new Inventory(options.Engine, collected.Target, [.. collected.Components, .. NuGetCollector.CollectBrowserRuntimePacks(assets, repository)]);
+        if (bytes is null)
+        {
+            stderr.Write($"{ValidateReportName}: {path}: the file holds more than {SelectionReportValidator.MaxFileLength} bytes, the limit for a selection report\n");
+            return CliExitCodes.Usage;
+        }
+
+        var problems = SelectionReportValidator.ValidateUtf8(bytes);
+        foreach (var problem in problems)
+        {
+            stdout.Write($"{problem}\n");
+        }
+
+        logger.Information("Validated selection report {Path}: {ProblemCount} problems", path, problems.Count);
+        return problems.Count == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
     }
 
     /// <summary>Runs <c>vehicles license classify</c> and returns the exit code: 0 Pass, 1 Blocked, 2 when it cannot read its inputs.</summary>

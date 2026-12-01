@@ -126,7 +126,7 @@ made for the report, and compares it with the record's:
 
 | Input | Recomputed from |
 | --- | --- |
-| each engine | `EngineIdentityFingerprint.Compute` over `simcore/vehicles/engines/<engine>.json` and its inputs |
+| each engine | `EngineIdentityFingerprint.Compute` over `simcore/vehicles/engines/<engine>.json` and its inputs, null while the pin file is not committed |
 | `vehicleRulesRevision` | `SimCoreVersion.VehicleRulesRevision` |
 | `vehicleConfig` | XxHash64 of the vehicle config block of `simcore/vehicles/config/default.json` |
 | `selectionConfig` | `SelectionConfigFingerprint` of `simcore/vehicles/selection.json` |

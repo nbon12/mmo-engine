@@ -1,0 +1,46 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "BehaviorCheckFailed",
+          "details": {
+            "scenario": "US1.1",
+            "measured": 0.02999884377940205,
+            "bound": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "BehaviorCheckFailed",
+          "details": {
+            "scenario": "US1.1",
+            "measured": 0.02999884377940205,
+            "bound": 0.02
+          }
+        }
+      ]
+    },
+    {
+      "mode": "aot",
+      "status": "Failed",
+      "reasons": [
+        {
+          "code": "BehaviorCheckFailed",
+          "details": {
+            "scenario": "US1.1",
+            "measured": 0.02999884377940205,
+            "bound": 0.02
+          }
+        }
+      ]
+    }
+  ]
+}

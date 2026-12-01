@@ -1,0 +1,94 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "Diverged",
+      "reasons": [
+        {
+          "code": "ResetDiverged",
+          "details": {
+            "build": "node-interp",
+            "stream": "flat-accel-30hz",
+            "restartStep": 15,
+            "firstDifferingStep": 16
+          }
+        },
+        {
+          "code": "ResetDiverged",
+          "details": {
+            "build": "node-interp-nojit",
+            "stream": "flat-accel-30hz",
+            "restartStep": 15,
+            "firstDifferingStep": 16
+          }
+        },
+        {
+          "code": "ResetDiverged",
+          "details": {
+            "build": "chromium-worker",
+            "stream": "flat-accel-30hz",
+            "restartStep": 15,
+            "firstDifferingStep": 16
+          }
+        }
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "Diverged",
+      "reasons": [
+        {
+          "code": "ResetDiverged",
+          "details": {
+            "build": "node-interp-relinked",
+            "stream": "flat-accel-30hz",
+            "restartStep": 15,
+            "firstDifferingStep": 16
+          }
+        },
+        {
+          "code": "ResetDiverged",
+          "details": {
+            "build": "node-interp-relinked-nojit",
+            "stream": "flat-accel-30hz",
+            "restartStep": 15,
+            "firstDifferingStep": 16
+          }
+        },
+        {
+          "code": "ResetDiverged",
+          "details": {
+            "build": "chromium-worker-relinked",
+            "stream": "flat-accel-30hz",
+            "restartStep": 15,
+            "firstDifferingStep": 16
+          }
+        }
+      ]
+    },
+    {
+      "mode": "aot",
+      "status": "Diverged",
+      "reasons": [
+        {
+          "code": "ResetDiverged",
+          "details": {
+            "build": "node-aot",
+            "stream": "flat-accel-30hz",
+            "restartStep": 15,
+            "firstDifferingStep": 16
+          }
+        },
+        {
+          "code": "ResetDiverged",
+          "details": {
+            "build": "chromium-worker-aot",
+            "stream": "flat-accel-30hz",
+            "restartStep": 15,
+            "firstDifferingStep": 16
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,43 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "NotBuilt",
+      "reasons": [
+        {
+          "code": "ModeNotProduced",
+          "details": {
+            "build": "browser-host interp-prebuilt",
+            "reason": "--publish holds no Fixture/interp-prebuilt/outcome.json, so the mode was not published"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "NotBuilt",
+      "reasons": [
+        {
+          "code": "ModeNotProduced",
+          "details": {
+            "build": "browser-host interp-relinked",
+            "reason": "--publish holds no Fixture/interp-relinked/outcome.json, so the mode was not published"
+          }
+        }
+      ]
+    },
+    {
+      "mode": "aot",
+      "status": "NotBuilt",
+      "reasons": [
+        {
+          "code": "ModeNotProduced",
+          "details": {
+            "build": "browser-host aot",
+            "reason": "--publish holds no Fixture/aot/outcome.json, so the mode was not published"
+          }
+        }
+      ]
+    }
+  ]
+}

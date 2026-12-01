@@ -1,0 +1,27 @@
+{
+  "statuses": [
+    {
+      "mode": "interp-prebuilt",
+      "status": "Qualified",
+      "reasons": []
+    },
+    {
+      "mode": "interp-relinked",
+      "status": "Qualified",
+      "reasons": []
+    },
+    {
+      "mode": "aot",
+      "status": "NotBuilt",
+      "reasons": [
+        {
+          "code": "BuildNotRun",
+          "details": {
+            "build": "chromium-worker-aot",
+            "reason": "its runner was not started: the status input build-not-run withholds it"
+          }
+        }
+      ]
+    }
+  ]
+}

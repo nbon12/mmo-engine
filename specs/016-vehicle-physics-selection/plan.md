@@ -1687,3 +1687,38 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   name and an origin not relative to a named root. `vehicles license classify` prints a verdict line, then one
   `blocked` and one `boundary` line per entry. The golden expected results were written from the contract's rules
   by a script, independently of the classifier. license-scan.md and vehicles-cli.md say so.
+- T094: the validator's API is `SelectionReportValidator.ValidateUtf8` and `Validate`, as T089 settles them, with 015's
+  conventions, and its problem wording is the one T089's rows pin. Where a row could break a second rule (a candidate
+  removed is also one out of place), both lines are printed. A candidate whose pin file is not committed (Jolt in slice
+  1) has `identity.release` and `identity.fingerprint` null, and its `fingerprint.engines[]` entry null. The report must
+  name every real candidate before Jolt's slice 2 lands, and the staleness check must keep working when the pin file
+  appears. `InputFingerprint.Compute` reads the vehicle configuration's `vehicles` section and hashes its vehicle
+  config block, and reads every stream file read-only. The writer leaves out the members T106 and T113 add, and writes
+  Rapier's `fitCheck` as null until T119, so the run's report validates from T119 on, as T088's decision says.
+  selection-report.md's Fields and decision-record.md's staleness table say so.
+- T095: FR-037's table reads "in the table's order", so `StatusTable.Decide` now lists the reasons by row, those of one
+  row in the order found. T078 sorted them by status, which gives the same order for every Phase 3 case. A required
+  build with no agreement result is `NotRun` and `BuildNotRun`, unless the run skipped the agreement phase. So the run
+  marks the agreement phase skipped whenever the phases before it decide every mode, whether or not the agreement
+  phase was asked for. That keeps a `ServerSide` run's faulted fixture Failed with its server-side reasons only, as
+  T063's tests require. The server-side phases, as one group, are skipped when the build outcomes and the license
+  already decide every mode. They do not stop after the server checks, since US1 scenario 13 needs every other check
+  to have run. The license scan always runs, since each target's result is a member the report needs.
+- T095: no outcome file can give `ModeNotProduced` or an agreement-level `BuildNotRun`, and T095 lets an input that
+  replaces outcome files hold failed or timed-out ones only. So `mode-not-produced` and `build-not-run` each declare a
+  `build-mutation.json`, as the stream faults declare `stream-mutation.json`. `unpublished` withholds the host's
+  outcome files of its modes, which takes the production path of a mode with no publish. `runner-not-run` withholds
+  one build's runner. `license-gpl-transitive` holds the inventory that replaces its server scan, since T088's test
+  reads the component from the input's JSON files. `build-failed`, `build-timed-out` and `mode-not-produced` act in
+  every mode: a mode whose host did not build has its required builds `NotRun` with a `BuildNotRun` each, as the
+  validator's valid report shows. An input that failed one mode only would list `BuildNotRun` beside its own code, and
+  T087 holds each input to its row's code alone. An input's agreement phase needs a manifest of `flat-accel-30hz`
+  alone (T088: one named stream and no generated one per build), so `agreement prepare --engine` gains `--seeds none`.
+  vehicles-cli.md says so.
+- T095: the agreement phase runs `agreement prepare` and `agreement compare` as child processes, the contract's
+  commands, and reads `report/agreement.json`. It reads a diverged build's fields from the divergence report that file
+  names. The in-process runner computes a work directory's records and windows once and copies them to each later
+  build, since every build of one work directory runs the same managed code in this process. `vehicles select run`
+  uses that runner until T162. `parallelEvidence.documented` follows research R27 (Rapier true, the others false)
+  until T183a. selection-report.md's "How the report is produced" gains the settled phases, and vehicles-cli.md the
+  command's layout.

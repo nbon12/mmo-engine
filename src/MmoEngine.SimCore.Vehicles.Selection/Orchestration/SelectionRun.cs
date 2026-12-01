@@ -1,8 +1,11 @@
 using System.Collections;
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
+using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Vehicles.Fixture;
 using MmoEngine.SimCore.Vehicles.Selection.Locks;
+using MmoEngine.SimCore.Vehicles.Selection.Report;
 using MmoEngine.SimCore.Vehicles.Server;
 using MmoEngine.SimCore.Vehicles.Server.Checks;
 
@@ -78,6 +81,30 @@ public sealed class SelectionRunOptions
     /// <summary>The candidates, in the run's order; by default <c>bepu</c>, <c>jolt</c>, <c>rapier</c> and the fixture pair.</summary>
     public IReadOnlyList<SelectionCandidate> Candidates { get; init; } = DefaultCandidates;
 
+    /// <summary>
+    /// <c>--engines</c>: the unpacked <c>vehicle-engines</c> artifact, <c>&lt;engine&gt;/outcomes.json</c> per native engine and
+    /// <c>&lt;engine&gt;/server/</c>; null reads no native build outcome.
+    /// </summary>
+    public string? EnginesDirectory { get; init; }
+
+    /// <summary><c>--publish</c>: <c>&lt;Host&gt;/&lt;mode&gt;/outcome.json</c> and publish output per host and mode; null reads none.</summary>
+    public string? PublishDirectory { get; init; }
+
+    /// <summary>
+    /// <c>--status-inputs</c>: the folder of status inputs the fixture engine runs once each after the fixture pair; null
+    /// runs no status input (the command passes <c>simcore/vehicles/fixtures/statuses</c> by default).
+    /// </summary>
+    public string? StatusInputs { get; init; }
+
+    /// <summary>
+    /// <c>--out</c>: where the report is written; the run then validates it and exits 1 when it fails. Null writes no report
+    /// and validates nothing.
+    /// </summary>
+    public string? ReportPath { get; init; }
+
+    /// <summary>The agreement phase's runner; null uses <see cref="InProcessAgreementRunner"/>.</summary>
+    public IAgreementRunner? AgreementRunner { get; init; }
+
     /// <summary>The phases to run; every phase by default.</summary>
     public SelectionPhases Phases { get; init; } = SelectionPhases.All;
 
@@ -139,13 +166,17 @@ public sealed class SelectionRunOptions
 /// directory are written as <c>&lt;repository&gt;</c> and <c>&lt;work&gt;</c>, and the children's Serilog lines are left out.
 /// </para>
 /// <para>
-/// After every candidate, the run writes one line per candidate and mode, <c>&lt;candidate&gt; &lt;mode&gt;: &lt;status&gt;
-/// &lt;first reason&gt;</c> (the first reason as its code and its details' JSON, nothing for a Qualified status), then
-/// <c>selection: &lt;n&gt; candidates, &lt;m&gt; status inputs, report &lt;path&gt;</c> (<c>none</c> until tasks.md T094 and T095
-/// add the report and the status inputs), and exits 0: every candidate has a status in every mode (FR-037). It exits 2,
-/// with a <c>vehicles select run: </c> line on stderr and nothing run, when it cannot start: no runner class, a work
-/// directory that is not empty, a candidate named twice, an unknown engine, or a fault on another engine than the
-/// fixture or outside its fault table.
+/// After every candidate and status input, the run writes one line per candidate and mode, <c>&lt;candidate&gt;
+/// &lt;mode&gt;: &lt;status&gt; &lt;first reason&gt;</c> (the first reason as its code and its details' JSON, nothing for a
+/// Qualified status), then one <c>input &lt;input&gt; &lt;mode&gt;: …</c> line per status input and mode, then
+/// <c>selection: &lt;n&gt; candidates, &lt;m&gt; status inputs, report &lt;path or none&gt;</c>. With a report path it writes the
+/// report atomically, validates it, prints its <c>path: problem</c> lines and exits 1 when it fails; otherwise it exits 0:
+/// every candidate has a status in every mode (FR-037). It exits 2, with a <c>vehicles select run: </c> line on stderr and
+/// nothing run, when it cannot start: no runner class, a work directory that is not empty, an <c>--engines</c>,
+/// <c>--publish</c> or <c>--status-inputs</c> that does not exist, a candidate named twice, an unknown engine, a fault on
+/// another engine than the fixture or outside its fault table, a status input the fault table does not name or whose
+/// mutation is refused, or inputs the fingerprint or the license phase cannot read. The build-outcome, license and
+/// agreement phases and the status inputs are <c>SelectionRun.Phases.cs</c>'s (tasks.md T095).
 /// </para>
 /// </remarks>
 public static partial class SelectionRun
@@ -174,14 +205,36 @@ public static partial class SelectionRun
     /// <summary>The allocation evidence's reason until tasks.md T105 adds the run.</summary>
     public const string AllocationNotMeasured = "the allocation evidence run is not built yet";
 
+    /// <summary>The parallel-phase evidence's reason until tasks.md T183a adds the run (FR-027).</summary>
+    public const string ParallelEvidenceNotBuilt = "the parallel-phase evidence run is not built yet";
+
+    /// <summary>The agreement phase's name, on its children.</summary>
+    public const string AgreementPhaseName = "agreement";
+
+    /// <summary>The build target of a host publish (<c>builds[].target</c>).</summary>
+    public const string BrowserHostTarget = "browser-host";
+
+    /// <summary>The folder under <c>--work</c> that holds the status inputs' folders.</summary>
+    public const string InputsFolder = "inputs";
+
+    /// <summary>How long <c>agreement prepare</c> and <c>agreement compare</c> may each take for one candidate.</summary>
+    public static readonly TimeSpan AgreementTimeout = TimeSpan.FromMinutes(30);
+
+    /// <summary>The server-wide effect of Bepu's vector pin (research R8), after the pin itself.</summary>
+    private const string VectorPinEffect = ": every vector in the server process is 128 bits wide, the core's and every other library's included (research R8)";
+
+    /// <summary>Rapier's documented thread-count independence, as research R27 records it.</summary>
+    private const string RapierParallelCitation = "research.md R27: Rapier documents bitwise-identical results for any thread-pool size with enhanced-determinism and parallel";
+
     private const string Name = "vehicles select run";
 
     /// <summary>The checks phase 4 gives, US1 scenarios 1 to 11, then the lock test's.</summary>
     private static readonly string[] Scenarios = [.. VehicleChecks.Scenarios, LockScenario];
 
     /// <summary>
-    /// Runs <paramref name="options"/>' phases for every candidate through <paramref name="launcher"/> and returns each
-    /// candidate's result, writing the run's lines to <paramref name="stdout"/> and its refusals to <paramref name="stderr"/>.
+    /// Runs <paramref name="options"/>' phases for every candidate and status input through <paramref name="launcher"/> and
+    /// returns each candidate's result and the report, writing the run's lines to <paramref name="stdout"/> and its
+    /// refusals to <paramref name="stderr"/>.
     /// </summary>
     /// <exception cref="ArgumentNullException">An argument is null.</exception>
     public static SelectionRunResult Run(SelectionRunOptions options, IChildProcessLauncher launcher, TextWriter stdout, TextWriter stderr)
@@ -196,33 +249,133 @@ public static partial class SelectionRun
             return new SelectionRunResult(2, []);
         }
 
+        var root = Path.GetFullPath(options.RepositoryRoot);
+
+        // Before the first phase: the report's fingerprint, the identities, the license inputs and the status inputs.
+        InputFingerprint fingerprint;
+        StatusInput[] inputs;
+        LicenseInputs? licenseInputs = null;
+        try
+        {
+            fingerprint = InputFingerprint.Compute(root);
+            inputs = options.StatusInputs is null ? [] : StatusInputs.Load(options.StatusInputs, root);
+            if ((options.Phases & SelectionPhases.License) != 0)
+            {
+                licenseInputs = LicenseInputs.Load(root);
+            }
+        }
+        catch (InvalidDataException ex)
+        {
+            stderr.Write($"{Name}: {ex.Message}\n");
+            return new SelectionRunResult(2, []);
+        }
+
         var context = new RunContext(
-            Path.GetFullPath(options.RepositoryRoot),
+            root,
             Path.GetFullPath(options.WorkDirectory),
             options.Phases,
             launcher,
-            RunEnvironment());
+            RunEnvironment(),
+            options.EnginesDirectory is null ? null : Path.GetFullPath(options.EnginesDirectory),
+            options.PublishDirectory is null ? null : Path.GetFullPath(options.PublishDirectory),
+            options.AgreementRunner ?? new InProcessAgreementRunner(),
+            EngineFingerprints(root),
+            licenseInputs);
         Directory.CreateDirectory(context.Work);
 
-        var results = new CandidateResult[options.Candidates.Count];
+        var units = new List<RunUnit>();
+        units.AddRange(options.Candidates.Select(candidate => new RunUnit(candidate, Path.Combine(context.Work, candidate.Name), null)));
+        units.AddRange(inputs.Where(input => !input.Skipped).Select(input => new RunUnit(
+            new SelectionCandidate(input.Name, EngineCatalog.Fixture, input.Fault),
+            Path.Combine(context.Work, InputsFolder, input.Name),
+            input)));
+        var results = new CandidateResult[units.Count];
         Parallel.For(
             0,
             results.Length,
             new ParallelOptions { MaxDegreeOfParallelism = System.Math.Max(1, options.MaxParallelCandidates) },
-            i => results[i] = RunCandidate(options.Candidates[i], context));
+            i => results[i] = RunCandidate(units[i], context));
 
-        foreach (var result in results)
+        var candidates = results.Take(options.Candidates.Count).ToArray();
+        var inputResults = units.Skip(options.Candidates.Count)
+            .Select((unit, i) => new FixtureInputResult(unit.Input!.Name, results[options.Candidates.Count + i]))
+            .ToArray();
+        foreach (var result in candidates)
         {
-            foreach (var mode in StatusTable.Modes)
-            {
-                var status = StatusTable.Decide(result, mode);
-                var first = status.Reasons.Count == 0 ? string.Empty : $" {status.Reasons[0].Code} {status.Reasons[0].Details.ToJsonString()}";
-                stdout.Write($"{result.Candidate} {mode}: {status.Status}{first}\n");
-            }
+            WriteStatusLines(stdout, result.Candidate, result);
         }
 
-        stdout.Write(string.Create(CultureInfo.InvariantCulture, $"selection: {results.Length} candidates, 0 status inputs, report none\n"));
-        return new SelectionRunResult(0, results);
+        foreach (var input in inputResults)
+        {
+            WriteStatusLines(stdout, "input " + input.Input, input.Result);
+        }
+
+        var report = new SelectionReport
+        {
+            RunnerClass = options.RunnerClass,
+            Commit = Environment.GetEnvironmentVariable("GITHUB_SHA") is { Length: > 0 } sha ? sha : SelectionReport.Local,
+            CiRun = Environment.GetEnvironmentVariable("GITHUB_RUN_ID") is { Length: > 0 } run ? run : SelectionReport.Local,
+            Fingerprint = fingerprint,
+            Results = candidates,
+            FixtureInputs = inputResults,
+        };
+        stdout.Write(string.Create(
+            CultureInfo.InvariantCulture,
+            $"selection: {candidates.Length} candidates, {inputResults.Length} status inputs, report {options.ReportPath ?? "none"}\n"));
+        if (options.ReportPath is null)
+        {
+            return new SelectionRunResult(0, candidates) { Report = report };
+        }
+
+        var text = report.ToJson();
+        try
+        {
+            WriteAtomically(options.ReportPath, text);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            stderr.Write($"{Name}: --out {options.ReportPath}: the report cannot be written ({ex.Message})\n");
+            return new SelectionRunResult(2, candidates) { Report = report };
+        }
+
+        var problems = SelectionReportValidator.Validate(text);
+        foreach (var problem in problems)
+        {
+            stdout.Write($"{problem}\n");
+        }
+
+        return new SelectionRunResult(problems.Count == 0 ? 0 : 1, candidates) { Report = report };
+    }
+
+    /// <summary>One line per mode: <c>&lt;label&gt; &lt;mode&gt;: &lt;status&gt; &lt;first reason&gt;</c>, nothing after a Qualified status.</summary>
+    private static void WriteStatusLines(TextWriter stdout, string label, CandidateResult result)
+    {
+        foreach (var mode in StatusTable.Modes)
+        {
+            var status = StatusTable.Decide(result, mode);
+            var first = status.Reasons.Count == 0 ? string.Empty : $" {status.Reasons[0].Code} {status.Reasons[0].Details.ToJsonString()}";
+            stdout.Write($"{label} {mode}: {status.Status}{first}\n");
+        }
+    }
+
+    /// <summary>Writes <paramref name="text"/> to <paramref name="path"/> through a file beside it, so a reader never sees half a report.</summary>
+    private static void WriteAtomically(string path, string text)
+    {
+        var full = Path.GetFullPath(path);
+        Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+        var staged = full + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            File.WriteAllText(staged, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            File.Move(staged, full, overwrite: true);
+        }
+        finally
+        {
+            if (File.Exists(staged))
+            {
+                File.Delete(staged);
+            }
+        }
     }
 
     /// <summary>Why the run cannot start, or null.</summary>
@@ -253,10 +406,18 @@ public static partial class SelectionRun
             return $"--work {options.WorkDirectory}: a file is in the way";
         }
 
+        foreach (var (option, directory) in new[] { ("--engines", options.EnginesDirectory), ("--publish", options.PublishDirectory), ("--status-inputs", options.StatusInputs) })
+        {
+            if (directory is not null && !Directory.Exists(directory))
+            {
+                return $"{option} {directory}: the directory does not exist";
+            }
+        }
+
         var names = new HashSet<string>(StringComparer.Ordinal);
         foreach (var candidate in options.Candidates)
         {
-            if (string.IsNullOrEmpty(candidate.Name) || candidate.Name.IndexOfAny(['/', '\\']) >= 0 || candidate.Name is "." or "..")
+            if (string.IsNullOrEmpty(candidate.Name) || candidate.Name.IndexOfAny(['/', '\\']) >= 0 || candidate.Name is "." or ".." or InputsFolder)
             {
                 return $"\"{candidate.Name}\" is not a candidate name";
             }
@@ -281,20 +442,81 @@ public static partial class SelectionRun
         return null;
     }
 
-    /// <summary>One candidate's phases.</summary>
-    private static CandidateResult RunCandidate(SelectionCandidate candidate, RunContext context)
+    /// <summary>Each engine's fingerprint from its committed pin file with no fault, null when it has none.</summary>
+    private static Dictionary<string, string?> EngineFingerprints(string root)
     {
-        var work = Path.Combine(context.Work, candidate.Name);
-        Directory.CreateDirectory(work);
-        var environment = CandidateEnvironment(candidate, context.Environment);
-        var failures = new List<PhaseFailure>();
+        var fingerprints = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var engine in EngineCatalog.Names)
+        {
+            fingerprints[engine] = InputFingerprint.EngineFingerprintOf(engine, root);
+        }
 
+        return fingerprints;
+    }
+
+    /// <summary>
+    /// One candidate's or status input's phases, in the contract's order: the build outcomes (phase 2), the license scan
+    /// (phase 3), the server-side phases (4 to 6) and the agreement (phase 7). The server-side phases are skipped when the
+    /// build outcomes and the license already decide every mode, and the agreement when the phases before it do; a skipped
+    /// phase's checks are <c>NotRun</c> with the reason <c>skipped: &lt;status&gt; decides every mode</c> and its results
+    /// add no reason (contracts/selection-report.md#statuses).
+    /// </summary>
+    private static CandidateResult RunCandidate(RunUnit unit, RunContext context)
+    {
+        var candidate = unit.Candidate;
+        Directory.CreateDirectory(unit.Work);
+        var environment = CandidateEnvironment(candidate, context.Environment);
+        var result = new CandidateResult
+        {
+            Candidate = candidate.Name,
+            Engine = candidate.Engine,
+            Fault = candidate.Fault,
+            Identity = IdentityOf(candidate.Engine, context),
+            Checks = [.. Scenarios.Select(scenario => NotRun(scenario, scenario == LockScenario ? "the lock test phase was not run" : "the server checks phase was not run"))],
+            ParallelEvidence = ParallelEvidenceOf(candidate.Engine),
+            VectorPin = VectorPinOf(candidate.Engine, context.Root),
+        };
+
+        if ((context.Phases & SelectionPhases.BuildOutcomes) != 0)
+        {
+            result = BuildOutcomes(unit, context, result);
+        }
+
+        if ((context.Phases & SelectionPhases.License) != 0)
+        {
+            result = LicensePhase(unit, context, result);
+        }
+
+        if ((context.Phases & SelectionPhases.ServerSide) != 0)
+        {
+            result = DecidesEveryMode(result)
+                ? result with
+                {
+                    Checks = [.. Scenarios.Select(scenario => NotRun(scenario, SkippedReason(result)))],
+                    SkippedPhases = result.SkippedPhases | (context.Phases & SelectionPhases.ServerSide),
+                }
+                : ServerSide(unit, context, environment, result);
+        }
+
+        if (DecidesEveryMode(result))
+        {
+            return result with { SkippedPhases = result.SkippedPhases | SelectionPhases.Agreement | SelectionPhases.Windowed | SelectionPhases.Measurements };
+        }
+
+        return (context.Phases & SelectionPhases.Agreement) != 0 ? AgreementPhase(unit, context, result) : result;
+    }
+
+    /// <summary>Phases 4 to 6, each server-side phase in a child process.</summary>
+    private static CandidateResult ServerSide(RunUnit unit, RunContext context, IReadOnlyDictionary<string, string> environment, CandidateResult result)
+    {
+        var candidate = unit.Candidate;
+        var failures = new List<PhaseFailure>(result.PhaseFailures);
         IReadOnlyList<CheckResult> serverChecks = [];
         IReadOnlyList<CheckResult> additional = [];
         string? checksNotRun = "the server checks phase was not run";
         if ((context.Phases & SelectionPhases.ServerChecks) != 0)
         {
-            var outcome = ServerChecks(candidate, context, work, environment);
+            var outcome = ServerChecks(unit, context, environment);
             if (outcome.Failure is { } failure)
             {
                 failures.Add(failure);
@@ -337,11 +559,8 @@ public static partial class SelectionRun
         }
 
         checks.Add(lockCheck);
-        return new CandidateResult
+        return result with
         {
-            Candidate = candidate.Name,
-            Engine = candidate.Engine,
-            Fault = candidate.Fault,
             Checks = checks,
             AdditionalChecks = additional,
             Lock = lockCount,
@@ -350,16 +569,94 @@ public static partial class SelectionRun
         };
     }
 
+    /// <summary>Whether the result's reasons so far give every mode a status other than Qualified.</summary>
+    private static bool DecidesEveryMode(CandidateResult result)
+    {
+        var decided = result with { SkippedPhases = result.SkippedPhases | SelectionPhases.Agreement };
+        return StatusTable.Modes.All(mode => StatusTable.Decide(decided, mode).Status != CandidateStatus.Qualified);
+    }
+
+    /// <summary><c>skipped: &lt;status&gt; decides every mode</c>, with every status the modes have, in mode order.</summary>
+    private static string SkippedReason(CandidateResult result)
+    {
+        var decided = result with { SkippedPhases = result.SkippedPhases | SelectionPhases.Agreement };
+        var statuses = StatusTable.Modes.Select(mode => StatusTable.Decide(decided, mode).Status).Distinct().ToArray();
+        return statuses.Length == 1
+            ? StatusTable.SkippedReason(statuses[0])
+            : $"skipped: {string.Join(" and ", statuses)} decide every mode";
+    }
+
+    /// <summary>The engine's identity from its pin file with no fault, or one with no release and fingerprint when it has no pin file.</summary>
+    private static CandidateIdentity IdentityOf(string engine, RunContext context)
+    {
+        var fingerprint = context.Fingerprints.GetValueOrDefault(engine);
+        if (fingerprint is null)
+        {
+            return new CandidateIdentity(engine, null, null);
+        }
+
+        try
+        {
+            return new CandidateIdentity(engine, EngineCatalog.ReadPinFile(engine, context.Root).Release, fingerprint);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return new CandidateIdentity(engine, null, fingerprint);
+        }
+    }
+
+    /// <summary>
+    /// FR-027's evidence until tasks.md T183a adds the run: not made, with <see cref="ParallelEvidenceNotBuilt"/>; whether
+    /// the engine documents thread-count independence as research R27 records it (Rapier does, with
+    /// <c>enhanced-determinism</c> and <c>parallel</c>; Bepu documents determinism with threads, not thread-count
+    /// independence; Jolt's determinism CI implies it without documenting it; the fixture steps single-threaded).
+    /// </summary>
+    private static ParallelEvidence ParallelEvidenceOf(string engine) => string.Equals(engine, EngineCatalog.Rapier, StringComparison.Ordinal)
+        ? new ParallelEvidence(true, RapierParallelCitation, false, null, null, ParallelEvidenceNotBuilt)
+        : new ParallelEvidence(false, null, false, null, null, ParallelEvidenceNotBuilt);
+
+    /// <summary>Bepu's vector pin from its pin file with its server-wide effect (research R8); null for every other engine or without the pin.</summary>
+    private static string? VectorPinOf(string engine, string root)
+    {
+        if (!string.Equals(engine, EngineCatalog.Bepu, StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        try
+        {
+            return EngineCatalog.ReadPinFile(engine, root).VectorPin is { } pin ? $"{pin}{VectorPinEffect}" : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
     /// <summary>Phase 4: the server checks in a child process, the faulted fixture's streams recorded first.</summary>
     private static (IReadOnlyList<CheckResult> Checks, IReadOnlyList<CheckResult> Additional, PhaseFailure? Failure) ServerChecks(
-        SelectionCandidate candidate,
+        RunUnit unit,
         RunContext context,
-        string work,
         IReadOnlyDictionary<string, string> environment)
     {
-        // The engine's committed streams are vehicles checks' default --streams in the repository, where the child runs.
+        var candidate = unit.Candidate;
+        var work = unit.Work;
+
+        // The engine's committed streams are vehicles checks' default --streams in the repository, where the child runs;
+        // a stream-fault status input's are a copy of them with its mutation applied.
         string? streams = null;
-        if (candidate.Fault is { } fault && !EngineIdentityFingerprint.PreservesIdentity(fault))
+        if (unit.Input?.StreamMutation is { } mutation)
+        {
+            try
+            {
+                streams = MutatedStreams(unit, context, mutation);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or CoreFormatException)
+            {
+                return ([], [], new PhaseFailure(ServerChecksPhase, ServerBuild, Sanitize(context, $"{StreamMutation.FileName} cannot be applied: {ex.Message}")));
+            }
+        }
+        else if (candidate.Fault is { } fault && !EngineIdentityFingerprint.PreservesIdentity(fault))
         {
             streams = Path.Combine(work, "streams");
             List<string> record =
@@ -634,11 +931,23 @@ public static partial class SelectionRun
     [GeneratedRegex(@"^(?<function>.+): (?<count>[0-9]+)$", RegexOptions.CultureInvariant)]
     private static partial Regex SiteLine();
 
-    /// <summary>What every candidate of one run shares: the repository, the work directory, the phases, the launcher and the run's environment.</summary>
+    /// <summary>
+    /// What every candidate of one run shares: the repository, the work directory, the phases, the launcher, the run's
+    /// environment, <c>--engines</c> and <c>--publish</c>, the agreement runner, each engine's pin-file fingerprint and the
+    /// license phase's boundary and overrides.
+    /// </summary>
     private sealed record RunContext(
         string Root,
         string Work,
         SelectionPhases Phases,
         IChildProcessLauncher Launcher,
-        IReadOnlyDictionary<string, string> Environment);
+        IReadOnlyDictionary<string, string> Environment,
+        string? Engines,
+        string? Publish,
+        IAgreementRunner Runner,
+        IReadOnlyDictionary<string, string?> Fingerprints,
+        LicenseInputs? License);
+
+    /// <summary>One candidate or status input of the run: its candidate, its folder under <c>--work</c> and, for a status input, the input.</summary>
+    private sealed record RunUnit(SelectionCandidate Candidate, string Work, StatusInput? Input);
 }

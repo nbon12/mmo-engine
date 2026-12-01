@@ -82,6 +82,50 @@ because the fit check is Rapier's own phase 1. The `TakesLock` input is skipped 
 the analyzer can take a lock (data-model.md). The committed report shows both rows through Rapier's real
 fit check and every candidate's lock test.
 
+*Settled in implementation (tasks.md T095):* an input's files replace the run's. Its `engines/` and `publish/`
+folders overlay `--engines` and `--publish` file by file, so `build-failed` and `build-timed-out` each hold the
+fixture host's `publish/Fixture/<mode>/outcome.json` for every mode, failed or timed out with its step and 50 lines.
+Its `license/<target>.inventory.json` replaces that target's scanned inventory, which the real classifier then
+reads: `license-gpl-transitive` holds a server inventory with one `GPL-3.0-only` component. The two NotBuilt rows that
+no failed or timed-out outcome file can give are declared in a `build-mutation.json`. `{ "mutation": "unpublished",
+"modes": [ … ] }` withholds the fixture host's outcome file of each listed mode, so each mode is `ModeNotProduced`
+as an unpublished mode is (`mode-not-produced`, every mode). `{ "mutation": "runner-not-run", "build":
+"chromium-worker-aot" }` withholds that build's runner, so the build is `NotRun` and its mode NotBuilt
+(`BuildNotRun`, `build-not-run`, `aot` only). An input's agreement phase prepares with `--streams` holding only the
+fixture's `flat-accel-30hz` and `--seeds none`, and its folder under `--work` is `<work>/inputs/<input>/`.
+
+*Settled in implementation (tasks.md T095), the phases:*
+
+- **Build outcomes.** A mode with no `<Host>/<mode>/outcome.json` under `--publish` was not published:
+  `ModeNotProduced` `{build: "browser-host <mode>", reason: "--publish holds no <Host>/<mode>/outcome.json, so the
+  mode was not published"}`, and its `builds[]` entry is `BuildNotRun` with that reason. The host is the engine's
+  name capitalised (`Fixture`, `Bepu`, `Jolt`). A native engine (Jolt, Rapier) with no `<engine>/outcomes.json`
+  under `--engines` has its `server` build `BuildNotRun`.
+- **License.** The server target's outputs are `<engines>/<engine>/server/` when it holds a deps file, and the
+  browser target's `<publish>/<Host>/interp-prebuilt/` when it holds the assets file and the boot manifest. A target
+  with no outputs adds no component, so its result is Pass with 0 components. A scan that cannot run is
+  `BuildNotRun` naming the target, with the reason `license scan: <what happened>`.
+- **Skipping.** The license scan always runs, since each target's result is a member the report needs. The
+  server-side phases, as one group, are skipped when the build outcomes and the license already decide every mode,
+  and the agreement phase when the phases before it do. A skipped check is `NotRun` with the reason `skipped:
+  <status> decides every mode` (with modes of several statuses, `skipped: NotBuilt and Failed decide every mode`).
+- **Agreement.** `agreement prepare --engine <engine>` writes `<work>/<candidate>/agreement`, with the candidate's
+  browser fault as `--fault`. Then each required build runs through the `IAgreementRunner`, the in-process runner
+  until slice 2's Node and Playwright runner, except the builds of a mode whose host publish did not build: each of
+  those is `NotRun`, naming why, which is `BuildNotRun`. Then `agreement compare --require <the builds that ran>`
+  runs, read back from `report/agreement.json`. A build whose records diverged is `Diverged`, with its first
+  divergence and the fields its divergence report lists. One whose windows diverged after a restart has a `Diverged`
+  reset result. One whose comparison names no stream, because its cross-build tables differed, is `Diverged` on the
+  stream `tables` at step 0, with the tables' first mismatch as its one field. A failed prepare or compare child
+  makes the builds it covers `NotRun` with its reason. Each build that ran compared the manifest's named and generated
+  streams.
+- **Identity and evidence.** A candidate whose pin file is not committed (Jolt in slice 1) has `identity.release`
+  and `identity.fingerprint` null, as its `fingerprint.engines[]` entry is. Until tasks.md T183a adds the evidence
+  run, `parallelEvidence` is `made: false` with the reason `the parallel-phase evidence run is not built yet`, and
+  `documented` follows research R27: true for Rapier, with its citation, and false for Bepu, Jolt and the fixture.
+  Bepu's `vectorPin` is its pin file's `vectorPin` followed by `: every vector in the server process is 128 bits wide,
+  the core's and every other library's included (research R8)`.
+
 ### Build outcome files
 
 `src/MmoEngine.SimCore.Vehicles.Jolt/native/build.sh --out <dir> --fingerprint <fingerprint>` writes
@@ -209,8 +253,8 @@ The numbers above are placeholders that show the shape, not results.
 | `modes` | exactly the three modes, in this order |
 | `candidates` | exactly `bepu`, `jolt`, `rapier`, in this order (the order Bepu, Jolt, Rapier of FR-026) |
 | `fixtures` | exactly `fixture` and `fixture-perturbed`, the same shape as a candidate |
-| `fingerprint` | the decision record's fingerprint inputs as they were when the run started, computed by `InputFingerprint.Compute` over the repository: `engines` (`bepu`, `jolt`, `rapier`, each its `EngineIdentityFingerprint`), `vehicleRulesRevision`, `vehicleConfig`, `selectionConfig`, and `streams`, every `simcore/vehicles/streams/*/*.mmrs` by path with its trailer checksum, in path order. Its `vehicleRulesRevision`, `vehicleConfig` and `selectionConfig` equal the top-level `vehicleRulesRevision`, `vehicleConfigFingerprint` and `selectionConfigFingerprint`, and each engine's equals that candidate's `identity.fingerprint`. The record copies it ([decision-record.md](decision-record.md#record)) |
-| `identity` | from the candidate's pin file; every `Built` artifact's recorded fingerprint must equal its engine's, else the build is `BuildFailed` at step `fingerprint` ([Build outcome files](#build-outcome-files)) |
+| `fingerprint` | the decision record's fingerprint inputs as they were when the run started, computed by `InputFingerprint.Compute` over the repository: `engines` (`bepu`, `jolt`, `rapier`, each its `EngineIdentityFingerprint`), `vehicleRulesRevision`, `vehicleConfig`, `selectionConfig`, and `streams`, every `simcore/vehicles/streams/*/*.mmrs` by path with its trailer checksum, in path order. An engine whose pin file is not committed has a null fingerprint. Its `vehicleRulesRevision`, `vehicleConfig` and `selectionConfig` equal the top-level `vehicleRulesRevision`, `vehicleConfigFingerprint` and `selectionConfigFingerprint`, and each engine's equals that candidate's `identity.fingerprint`. The record copies it ([decision-record.md](decision-record.md#record)) |
+| `identity` | from the candidate's pin file (`release` and `fingerprint` null when it is not committed); every `Built` artifact's recorded fingerprint must equal its engine's, else the build is `BuildFailed` at step `fingerprint` ([Build outcome files](#build-outcome-files)) |
 | `fitCheck` | null except for Rapier: `{ order: ["c","b","d","f","a","e"], criteria: { "a": {verdict, notEvaluated, evidence}, … } }` |
 | `builds[]` | one per target (`server`, `browser-module` for native engines, `browser-host` per mode), with `outcome` and `seconds` from its outcome file (`BuildFailed` for a fingerprint mismatch); a build that did not run is `BuildNotRun` with its reason and `seconds` null |
 | `license` | per target (`server`, `browser`), the shape of [license-scan.md](license-scan.md#output): `verdict`, `blocked[]` items `{component, version, expression, reason}`, `boundary[]` items `{component, expression, evidence}` (every boundary component the target's builds use, listed, never only counted; research R18) and `componentCount`; for Rapier, criterion (c)'s scan of both targets, written by the fit check |
