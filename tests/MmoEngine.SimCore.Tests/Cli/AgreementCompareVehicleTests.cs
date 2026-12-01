@@ -48,6 +48,9 @@ public sealed class AgreementCompareVehicleTests
 {
     private const string FlatAccel30 = "flat-accel-30hz";
     private const string CharactersAndVehicles = "characters-and-vehicles";
+
+    /// <summary>The generated stream of seed 1, which <c>agreement prepare --seeds 1</c> writes (contracts/vehicles-cli.md#vehicle-work-directory).</summary>
+    private const string GeneratedSeed1 = "vseed-001";
     private const string NodeAot = "node-aot";
     private const string ChromiumWorkerAot = "chromium-worker-aot";
 
@@ -78,75 +81,82 @@ public sealed class AgreementCompareVehicleTests
     public static TheoryData<string> V1PartCases => ["vehicle-only", "character"];
 
     /// <summary>
-    /// US2 scenario 3, the US2 Independent Test and SC-004: Given a version 2 work directory prepared with
-    /// <c>agreement prepare --engine fixture --modes aot</c>, whose <c>node-aot</c> build holds, for
-    /// <c>flat-accel-30hz</c>, the records of <c>StreamRunner.Run(flat-accel-30hz, collision, fixture factory,
-    /// perturbStep: 15)</c> and is otherwise equal to the server, and whose <c>chromium-worker-aot</c> build equals
-    /// the server, When <c>simcore agreement compare</c> runs, Then it exits 1; <c>node-aot</c>'s line says it
-    /// diverged in 1 of the streams, first <c>flat-accel-30hz</c> at step 15, and <c>chromium-worker-aot</c>'s says
-    /// it matched every stream and step; the report printed is exactly
+    /// US2 scenario 3, the US2 Independent Test and SC-004, and, with the <c>vseed-001</c> row, US2 scenario 2 ("Given
+    /// generated vehicle streams from 50 fixed seeds [...] When the agreement suite runs, Then every step's record is
+    /// compared across the builds in the same way"): Given a version 2 work directory prepared with <c>agreement prepare
+    /// --engine fixture --modes aot --seeds 1</c>, whose <c>node-aot</c> build holds, for the row's stream (the named
+    /// <c>flat-accel-30hz</c>, or the generated <c>vseed-001</c> that prepare wrote to <c>streams/vseed-001.mmrs</c>), the
+    /// records of <c>StreamRunner.Run(stream, collision, fixture factory, perturbStep: 15)</c> and is otherwise equal to the
+    /// server, and whose <c>chromium-worker-aot</c> build equals the server, When <c>simcore agreement compare</c> runs, Then
+    /// it exits 1; <c>node-aot</c>'s line says it diverged in 1 of the streams, first the row's stream at step 15, and
+    /// <c>chromium-worker-aot</c>'s says it matched every stream and step; the report printed is exactly
     /// <c>DivergenceReport.CompareBuild(…, recordLayout 2)</c>'s for those records: the header
-    /// <c>DIVERGED stream flat-accel-30hz, build node-aot, first divergent step 15</c>, the hash line with both
+    /// <c>DIVERGED stream &lt;stream&gt;, build node-aot, first divergent step 15</c>, the hash line with both
     /// records' hashes, <c>  1 field differs</c> and
-    /// <c>  vehicles[0].position.x  server 0x&lt;bits&gt; &lt;value&gt;  node-aot 0x&lt;bits + 1&gt; &lt;value&gt;</c>,
-    /// both values in exact bit form and as round-trip decimals; the last line is <c>agreement: diverged</c>; every
-    /// record of the build before step 15 equals the server's byte for byte; and <c>report/agreement.json</c> lists
-    /// <c>node-aot</c> as Diverged with one diverged stream, <c>flat-accel-30hz</c> at step 15 with one differing
-    /// field, and <c>report/divergences/node-aot/flat-accel-30hz.txt</c> holds the report.
+    /// <c>  vehicles[0].position.x  server 0x&lt;bits&gt; &lt;value&gt;  node-aot 0x&lt;bits one ulp up&gt; &lt;value&gt;</c>,
+    /// both values in exact bit form and as round-trip decimals, the build's bits <c>MathF.BitIncrement</c> of the
+    /// server's; the last line is <c>agreement: diverged</c>; every record of the build before step 15 equals the server's
+    /// byte for byte; and <c>report/agreement.json</c> lists <c>node-aot</c> as Diverged with one diverged stream, the row's
+    /// stream at step 15 with one differing field, and <c>report/divergences/node-aot/&lt;stream&gt;.txt</c> holds the
+    /// report. So the generated streams' build records are read and compared as the named streams' are, not only counted.
     /// </summary>
-    [Fact]
-    public void PerturbedRecordsExitOneNamingStep15AndThePositionField()
+    [Theory]
+    [InlineData(FlatAccel30)]
+    [InlineData(GeneratedSeed1)]
+    public void PerturbedRecordsExitOneNamingStep15AndThePositionField(string stream)
     {
         using var work = PrepareAot();
         var (streamCount, stepTotal) = Totals(work);
-        var perturbed = PerturbedRecords(work, FlatAccel30, PerturbedStep);
-        WriteBuild(work, NodeAot, records: new() { [FlatAccel30] = perturbed });
+        Assert.True(File.Exists(work.Combine("streams", stream + ".mmrs")), $"prepare wrote no streams/{stream}.mmrs");
+        var perturbed = PerturbedRecords(work, stream, PerturbedStep);
+        WriteBuild(work, NodeAot, records: new() { [stream] = perturbed });
         WriteBuild(work, ChromiumWorkerAot);
 
-        var server = Records(File.ReadAllBytes(work.Combine("server", FlatAccel30 + ".records")), "server/" + FlatAccel30);
-        var build = Records(perturbed, "node-aot/" + FlatAccel30);
+        var server = Records(File.ReadAllBytes(work.Combine("server", stream + ".records")), "server/" + stream);
+        var build = Records(perturbed, "node-aot/" + stream);
         var at = server.FindIndex(record => record.Step == PerturbedStep);
-        Assert.True(at > 0, $"server/{FlatAccel30}.records has no step {PerturbedStep} after its first");
+        Assert.True(at > 0, $"server/{stream}.records has no step {PerturbedStep} after its first");
         for (var i = 0; i < at; i++)
         {
-            Assert.True(server[i].Bytes.AsSpan().SequenceEqual(build[i].Bytes), $"node-aot's step {server[i].Step} differs from the server's, before step {PerturbedStep}");
+            Assert.True(server[i].Bytes.AsSpan().SequenceEqual(build[i].Bytes), $"node-aot's step {server[i].Step} of {stream} differs from the server's, before step {PerturbedStep}");
         }
 
         var serverBits = Bits(server[at].State, VehicleOffset(server[at].State, VehiclePositionXAfterV1Part));
         var buildBits = Bits(build[at].State, VehicleOffset(build[at].State, VehiclePositionXAfterV1Part));
-        Assert.True(buildBits == serverBits + 1u, $"the perturbed {VehiclePositionX} bits are 0x{buildBits:X8}, not the server's 0x{serverBits:X8} + 1");
-        var report = ExpectedReport(work, NodeAot, FlatAccel30);
+        var oneUlpUp = BitConverter.SingleToUInt32Bits(MathF.BitIncrement(BitConverter.UInt32BitsToSingle(serverBits)));
+        Assert.True(buildBits == oneUlpUp, $"the perturbed {VehiclePositionX} of {stream} is 0x{buildBits:X8}, not 0x{oneUlpUp:X8}, one ulp up from the server's 0x{serverBits:X8}");
+        var report = ExpectedReport(work, NodeAot, stream);
 
         var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
 
         Assert.True(exit == 1, $"simcore agreement compare exited {exit}, expected 1; stdout: {stdout}; stderr: {stderr}");
         var lines = Lines(stdout);
         Assert.True(lines.Length == 2 + report.Length + 1, $"compare printed {lines.Length} lines, not the 2 build lines, the {report.Length}-line report and the outcome: {stdout}");
-        Assert.StartsWith($"{NodeAot}: diverged in 1 of {streamCount} streams; first: {FlatAccel30} at step {PerturbedStep}", lines[0], StringComparison.Ordinal);
+        Assert.StartsWith($"{NodeAot}: diverged in 1 of {streamCount} streams; first: {stream} at step {PerturbedStep}", lines[0], StringComparison.Ordinal);
         Assert.StartsWith($"{ChromiumWorkerAot}: match, {streamCount} streams, {stepTotal} steps", lines[1], StringComparison.Ordinal);
         Assert.Equal(report, lines[2..^1]);
         Assert.Equal("agreement: diverged", lines[^1]);
 
         Assert.Equal(
             [
-                $"DIVERGED stream {FlatAccel30}, build {NodeAot}, first divergent step {PerturbedStep}",
+                $"DIVERGED stream {stream}, build {NodeAot}, first divergent step {PerturbedStep}",
                 $"  hash  server {X16(server[at].Hash)}  {NodeAot} {X16(build[at].Hash)}",
                 "  1 field differs",
                 FieldLine(VehiclePositionX, serverBits, NodeAot, buildBits),
             ],
             report);
 
-        var reportFile = work.Combine("report", "divergences", NodeAot, FlatAccel30 + ".txt");
+        var reportFile = work.Combine("report", "divergences", NodeAot, stream + ".txt");
         Assert.True(File.Exists(reportFile), $"{reportFile} was not written");
         Assert.Equal(report, Lines(File.ReadAllText(reportFile)));
         var nodeAot = BuildEntry(ReadJson(work.Combine("report", "agreement.json")), NodeAot);
         Assert.Equal("Diverged", Text(nodeAot, "status", NodeAot));
         var diverged = Entries(nodeAot, "diverged", NodeAot);
         var first = Assert.Single(diverged);
-        Assert.Equal(FlatAccel30, Text(first, "stream", "node-aot diverged[0]"));
+        Assert.Equal(stream, Text(first, "stream", "node-aot diverged[0]"));
         Assert.Equal((long)PerturbedStep, Number(first, "step", "node-aot diverged[0]"));
         Assert.Equal(1L, Number(first, "differingFields", "node-aot diverged[0]"));
-        Assert.Equal($"report/divergences/{NodeAot}/{FlatAccel30}.txt", Text(first, "report", "node-aot diverged[0]"));
+        Assert.Equal($"report/divergences/{NodeAot}/{stream}.txt", Text(first, "report", "node-aot diverged[0]"));
     }
 
     /// <summary>

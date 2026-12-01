@@ -97,8 +97,13 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     private const string LicenseInput = "license-gpl-transitive";
     private const string OtherIdentityInput = "other-identity-stream";
     private const string CoverageInput = "coverage-parked";
-    private const string ParkedCondition = "every vehicle travels at least 50 m";
     private const string ResetCandidate = "fixture-reset";
+
+    /// <summary>
+    /// The seed of <c>CoverageCheck.Evaluate</c>'s first miss for the <c>coverage-parked</c> fault over seeds 1 to 50, the
+    /// seed <c>VehicleStreamGeneratorTests.AMissNamesTheSeedAndTheCondition</c> asserts with the path condition.
+    /// </summary>
+    private const int CoverageFirstMissSeed = 1;
 
     /// <summary>FR-037's last row, "None of the above": Qualified, with no reason.</summary>
     private const string Qualified = "Qualified";
@@ -430,9 +435,11 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     /// US2 scenario 12's selection half ("On a candidate, a miss makes it Failed (<c>CoverageNotMet</c>), naming the
     /// same"; FR-010): Given the committed <c>coverage-parked</c> input, a model fault that keeps every vehicle of a
     /// generated stream where it is, run by the shared run (its streams recorded first with <c>--fault coverage-parked</c>),
-    /// When the run ends, Then it exits 0 and the input is Failed in every mode with the same reasons in each, every one
-    /// <c>CoverageNotMet</c> with exactly <c>{seed, condition}</c>, a seed of 1 to 50 and a condition, one of them
-    /// <c>every vehicle travels at least 50 m</c>; and its agreement phase was skipped.
+    /// When the run ends, Then it exits 0 and the input is Failed in every mode with exactly one reason,
+    /// <c>CoverageNotMet</c> <c>{seed: 1, condition: "every vehicle travels at least 50 m"}</c>: the first miss of the
+    /// coverage check over seeds 1 to 50 (contracts/selection-report.md, the <c>coverage</c> row: "a <c>Fail</c> with a miss
+    /// is <c>CoverageNotMet</c> with the first miss's seed and condition"), the same seed and condition
+    /// <c>VehicleStreamGeneratorTests.AMissNamesTheSeedAndTheCondition</c> names; and its agreement phase was skipped.
     /// </summary>
     [Fact]
     public void CoverageMissIsCoverageNotMet()
@@ -441,25 +448,21 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
         AssertExitedZero(shared);
         Assert.Equal("CoverageNotMet", RowOf(CoverageInput));
 
+        var wanted = new JsonObject
+        {
+            ["code"] = "CoverageNotMet",
+            ["details"] = new JsonObject { ["seed"] = CoverageFirstMissSeed, ["condition"] = CoverageCheck.PathCondition },
+        };
         var statuses = Statuses(InputEntry(shared.Report, CoverageInput));
         Assert.Equal(Modes, statuses.Select(status => Text(status!["mode"])));
-        var first = Reasons(statuses[0]).ToJsonString(Output);
         Assert.All(statuses, item =>
         {
             var status = item!;
             Assert.Equal("Failed", Text(status["status"]));
-            Assert.Equal(first, Reasons(status).ToJsonString(Output));
-            Assert.NotEmpty(Reasons(status));
-            Assert.All(Reasons(status), node =>
-            {
-                var reason = node!;
-                Assert.Equal("CoverageNotMet", Text(reason["code"]));
-                var details = reason["details"]!.AsObject();
-                Assert.Equal(["condition", "seed"], details.Select(member => member.Key).Order(StringComparer.Ordinal));
-                Assert.InRange(details["seed"]!.GetValue<int>(), 1, 50);
-                Assert.False(string.IsNullOrEmpty(OptionalText(details["condition"])), $"{CoverageInput}: a CoverageNotMet reason names no condition");
-            });
-            Assert.Contains(Reasons(status), reason => OptionalText(reason!["details"]!["condition"]) == ParkedCondition);
+            var reason = Assert.Single(Reasons(status));
+            Assert.True(
+                JsonNode.DeepEquals(wanted, reason),
+                $"{CoverageInput} in {Text(status["mode"])}: the reason is {reason!.ToJsonString(Output)}, not {wanted.ToJsonString(Output)}");
             AssertAgreementSkipped(status, "Failed");
         });
     }
@@ -802,8 +805,72 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
             }
         }
 
-        AssertBuildEntries(control.Report, failedTarget: null, failedMode: null);
-        AssertBuildEntries(changed.Report, spec.Target, spec.Mode);
+        AssertBuildEntries(control.Report, failedTarget: null, failedMode: null, failedOutcome: "BuildFailed", ServerSeconds);
+        AssertBuildEntries(changed.Report, spec.Target, spec.Mode, failedOutcome: "BuildFailed", ServerSeconds);
+    }
+
+    /// <summary>
+    /// US2 scenario 8's server half ("Given a candidate whose server or browser build fails, or does not finish within its
+    /// 15-minute bound (FR-021), When the selection runs, Then that candidate is NotBuilt (<c>BuildFailed</c> or
+    /// <c>BuildTimedOut</c>). The reason gives the failing step, or the timeout, and the last 50 lines of its output"), through
+    /// the run's build-outcome phase on a native <c>&lt;engines&gt;/&lt;engine&gt;/outcomes.json</c> entry
+    /// (contracts/selection-report.md#build-outcome-files): Given a run of the build-outcome phase over <c>fixture</c>, once
+    /// with every outcome file <c>Built</c> with the fixture's fingerprint (the control), and once with
+    /// <c>fixture/outcomes.json</c>'s one <c>server</c> entry replaced by a <c>BuildFailed</c> (or <c>BuildTimedOut</c>)
+    /// entry at step <c>cmake --build</c> with exactly 50 last lines, another fingerprint (a failed build adds no
+    /// fingerprint reason) and its own <c>seconds</c> (900, the bound, for the timeout), When each run ends, Then both exit
+    /// 0; the control has no build reason in any mode; in the changed run <c>fixture</c> is NotBuilt in every mode, a server
+    /// build being every mode's, with exactly one reason, <c>{code, details: {build: "server", step: "cmake --build",
+    /// lastLines: those 50 lines}}</c>; and the report's <c>builds[]</c> server entry (mode null) has the row's outcome and
+    /// the file's <c>seconds</c>, every host entry <c>Built</c> with its own.
+    /// </summary>
+    [Theory]
+    [InlineData("BuildFailed", 212.5)]
+    [InlineData("BuildTimedOut", 900.0)]
+    public void AServerBuildFailureOrTimeoutIsNotBuiltInEveryMode(string code, double seconds)
+    {
+        const string Step = "cmake --build";
+        var fingerprint = FixtureFingerprint();
+        string[] lastLines = [.. Enumerable.Range(71, 50).Select(n => string.Create(CultureInfo.InvariantCulture, $"cmake --build output line {n} of 120"))];
+        var wanted = new JsonObject
+        {
+            ["code"] = code,
+            ["details"] = new JsonObject
+            {
+                ["build"] = "server",
+                ["step"] = Step,
+                ["lastLines"] = new JsonArray([.. lastLines.Select(line => (JsonNode)line)]),
+            },
+        };
+
+        var control = RunBuildOutcomes("selection-server-control", fingerprint, mutate: null);
+        var changed = RunBuildOutcomes("selection-server-" + code, fingerprint, (engines, _) =>
+        {
+            var outcome = ServerOutcome(code, OtherFingerprint);
+            outcome["step"] = Step;
+            outcome["lastLines"] = new JsonArray([.. lastLines.Select(line => (JsonNode)line)]);
+            outcome["seconds"] = seconds;
+            WriteJson(ServerOutcomesPath(engines), new JsonArray(outcome));
+        });
+
+        Assert.True(control.Result.ExitCode == 0, $"the control run exited {control.Result.ExitCode}, not 0{control.Log}");
+        Assert.True(changed.Result.ExitCode == 0, $"{code}: the run exited {changed.Result.ExitCode}, not 0{changed.Log}");
+        var controlFixture = Assert.Single(control.Result.Candidates);
+        var changedFixture = Assert.Single(changed.Result.Candidates);
+        foreach (var mode in Modes)
+        {
+            var before = StatusTable.Decide(controlFixture, mode);
+            Assert.DoesNotContain(before.Reasons, reason => reason.Code is "BuildFailed" or "BuildTimedOut");
+            var after = StatusTable.Decide(changedFixture, mode);
+            Assert.True(after.Status == CandidateStatus.NotBuilt, $"{code}: fixture is {after.Status} in {mode}, not NotBuilt: {Describe(after.Reasons)}{changed.Log}");
+            var reason = Assert.Single(after.Reasons);
+            Assert.True(
+                JsonNode.DeepEquals(wanted, ReasonNode(reason)),
+                $"{code}: the reason in {mode} is {Describe([reason])}, not {wanted.ToJsonString(Output)}");
+        }
+
+        AssertBuildEntries(control.Report, failedTarget: null, failedMode: null, failedOutcome: code, ServerSeconds);
+        AssertBuildEntries(changed.Report, "server", failedMode: null, failedOutcome: code, seconds);
     }
 
     /// <summary>
@@ -1201,18 +1268,19 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
 
     /// <summary>
     /// The report's <c>builds[]</c> entries for <c>fixture</c>: one per outcome file this class writes, the native
-    /// <c>server</c> one (mode null) and the host's per mode, each with the file's <c>seconds</c>, <c>BuildFailed</c> for the
-    /// one <paramref name="failedTarget"/> and <paramref name="failedMode"/> name and <c>Built</c> for every other.
+    /// <c>server</c> one (mode null, its file's <c>seconds</c> <paramref name="serverSeconds"/>) and the host's per mode, each
+    /// with the file's <c>seconds</c>, <paramref name="failedOutcome"/> for the one <paramref name="failedTarget"/> and
+    /// <paramref name="failedMode"/> name and <c>Built</c> for every other.
     /// </summary>
-    private static void AssertBuildEntries(JsonObject report, string? failedTarget, string? failedMode)
+    private static void AssertBuildEntries(JsonObject report, string? failedTarget, string? failedMode, string failedOutcome, double serverSeconds)
     {
         var builds = Entry(report, EngineCatalog.Fixture)["builds"]!.AsArray();
-        var files = new List<(string Target, string? Mode, double Seconds)> { ("server", null, ServerSeconds) };
+        var files = new List<(string Target, string? Mode, double Seconds)> { ("server", null, serverSeconds) };
         files.AddRange(Modes.Select((mode, i) => ("browser-host", (string?)mode, HostSeconds[i])));
         foreach (var (target, mode, seconds) in files)
         {
             var entry = Assert.Single(builds, build => Text(build!["target"]) == target && OptionalText(build!["mode"]) == mode)!;
-            var expected = target == failedTarget && mode == failedMode ? "BuildFailed" : "Built";
+            var expected = target == failedTarget && mode == failedMode ? failedOutcome : "Built";
             Assert.Equal(expected, Text(entry["outcome"]));
             Assert.Equal(seconds, entry["seconds"]!.GetValue<double>());
         }

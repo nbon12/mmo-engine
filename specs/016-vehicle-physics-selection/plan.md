@@ -1172,9 +1172,9 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
 - T047a: the measured run (research R21, Measured on the fixture) changed the generated streams' command
   rule to "lanes, then roam" (data-model.md, Vehicle scenarios); the arena is unchanged. Its two governors
   read the committed state, so a generated stream's commands now depend on the engine, as
-  `turning-circle`'s do: `VehicleStreamGenerator` (T092) steps a server world with the candidate's engine
-  factory while it generates, and contracts/vehicles-cli.md says so beside the named streams that build
-  their commands while recording. The run also found that the placeholder vehicle tips onto its side in a
+  `turning-circle`'s do: `VehicleStreamGenerator` (T091; its coverage check T092) steps a server world
+  with the candidate's engine factory while it generates, and contracts/vehicles-cli.md says so beside the
+  named streams that build their commands while recording. The run also found that the placeholder vehicle tips onto its side in a
   full-lock turn at 7 m/s and when struck broadside at 6 m/s (its static stability factor, about 1.0, is
   below `tireGrip` 1.2); R21's Risks note what that means for `collide-side`, whose 8 m/s strike is above
   it.
