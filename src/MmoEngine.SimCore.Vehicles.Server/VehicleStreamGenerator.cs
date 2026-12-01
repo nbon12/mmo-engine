@@ -127,7 +127,22 @@ public static class VehicleStreamGenerator
     /// <exception cref="CoreFormatException">The world refuses the initial state.</exception>
     /// <exception cref="InvalidOperationException">The engine refuses to load or begin.</exception>
     /// <exception cref="StepFaultException">A step faulted.</exception>
-    public static RecordedStream Build(int seed, SimConfig baseConfig, VehicleConfig vehicleConfig, CollisionWorld world, IVehicleEngineFactory engines)
+    public static RecordedStream Build(int seed, SimConfig baseConfig, VehicleConfig vehicleConfig, CollisionWorld world, IVehicleEngineFactory engines) =>
+        Build(seed, baseConfig, vehicleConfig, world, engines, observe: null);
+
+    /// <summary>
+    /// <see cref="Build(int, SimConfig, VehicleConfig, CollisionWorld, IVehicleEngineFactory)"/>, passing
+    /// <paramref name="observe"/>, when it is not null, the canonical initial state and then each committed step's
+    /// state as the generating run commits it: the states the governors read, which <see cref="Checks.CoverageCheck"/>
+    /// measures without running the stream a second time.
+    /// </summary>
+    internal static RecordedStream Build(
+        int seed,
+        SimConfig baseConfig,
+        VehicleConfig vehicleConfig,
+        CollisionWorld world,
+        IVehicleEngineFactory engines,
+        StateObserver? observe)
     {
         CheckSeed(seed);
         ArgumentNullException.ThrowIfNull(baseConfig);
@@ -164,6 +179,7 @@ public static class VehicleStreamGenerator
         {
             var simWorld = new SimWorld(compiled, world, compiledVehicles, engine);
             simWorld.Reset(initialState, matchSalt);
+            observe?.Invoke(initialState);
             for (var k = 0; k < stepCount; k++)
             {
                 var step = InitialStep + (uint)k + 1u;
@@ -215,6 +231,7 @@ public static class VehicleStreamGenerator
                 var v1PartHash = StateHash.Compute(state[..StateSerializer.V1PartLength(state)]);
                 steps.Add(new RecordedStep(report.Step, [], recorded, report.Hash, v1PartHash));
                 VehicleScenario.ReadVehicles(state, committed);
+                observe?.Invoke(state);
             }
         }
         finally
@@ -314,3 +331,7 @@ public static class VehicleStreamGenerator
         ArgumentOutOfRangeException.ThrowIfGreaterThan(seed, MaxSeed);
     }
 }
+
+/// <summary>Receives one canonical version 2 state of a generating run: the initial state, then each committed step's.</summary>
+/// <param name="state">The state's bytes, valid only during the call.</param>
+internal delegate void StateObserver(ReadOnlySpan<byte> state);

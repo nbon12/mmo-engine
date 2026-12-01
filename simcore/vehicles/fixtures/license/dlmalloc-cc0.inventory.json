@@ -1,0 +1,39 @@
+{
+  "candidate": "jolt",
+  "components": [
+    {
+      "basis": "owner-default",
+      "ecosystem": "emscripten",
+      "expression": "MIT",
+      "name": "libc.a(fmodf.o)",
+      "origin": "<emsdk>/system/lib/libc/musl/src/math/fmodf.c",
+      "version": "3.1.56"
+    },
+    {
+      "basis": "owner-default",
+      "ecosystem": "emscripten",
+      "expression": "Apache-2.0 WITH LLVM-exception",
+      "name": "libcompiler_rt.a(fixunsdfdi.o)",
+      "origin": "<emsdk>/system/lib/compiler-rt/lib/builtins/fixunsdfdi.c",
+      "version": "3.1.56"
+    },
+    {
+      "basis": "notice",
+      "ecosystem": "emscripten",
+      "expression": "CC0-1.0",
+      "name": "libdlmalloc.a(dlmalloc.o)",
+      "origin": "<emsdk>/system/lib/dlmalloc.c",
+      "version": "3.1.56"
+    },
+    {
+      "basis": "spdx-header",
+      "ecosystem": "source",
+      "expression": "MIT",
+      "name": "Jolt/Physics/PhysicsSystem.cpp",
+      "origin": "<jolt>/Jolt/Physics/PhysicsSystem.cpp",
+      "version": "v5.7.0"
+    }
+  ],
+  "formatVersion": 1,
+  "target": "browser"
+}

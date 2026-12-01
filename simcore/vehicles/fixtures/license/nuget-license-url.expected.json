@@ -1,0 +1,19 @@
+{
+  "blocked": [
+    {
+      "component": "Fixture.UrlLicense",
+      "expression": null,
+      "reason": "NoLicense",
+      "version": "3.0.0"
+    }
+  ],
+  "boundary": [
+    {
+      "component": "Microsoft.NETCore.App",
+      "evidence": "the same for every candidate and for the core alone: the core-only server runs on it",
+      "expression": "MIT"
+    }
+  ],
+  "componentCount": 4,
+  "verdict": "Blocked"
+}

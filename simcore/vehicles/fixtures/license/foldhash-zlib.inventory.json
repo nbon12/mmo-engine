@@ -1,0 +1,31 @@
+{
+  "candidate": "rapier",
+  "components": [
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "MIT OR Apache-2.0",
+      "name": "fixture-allowed-dual",
+      "origin": "<cargo>/fixture-allowed-dual-1.0.0/Cargo.toml",
+      "version": "1.0.0"
+    },
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "MIT",
+      "name": "fixture-allowed-mit",
+      "origin": "<cargo>/fixture-allowed-mit-1.0.0/Cargo.toml",
+      "version": "1.0.0"
+    },
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "Zlib",
+      "name": "foldhash",
+      "origin": "<cargo>/foldhash-0.2.0/Cargo.toml",
+      "version": "0.2.0"
+    }
+  ],
+  "formatVersion": 1,
+  "target": "server"
+}

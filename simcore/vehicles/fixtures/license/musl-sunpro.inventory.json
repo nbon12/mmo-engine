@@ -1,0 +1,39 @@
+{
+  "candidate": "jolt",
+  "components": [
+    {
+      "basis": "notice",
+      "ecosystem": "emscripten",
+      "expression": "SunPro",
+      "name": "libc.a(__cos.o)",
+      "origin": "<emsdk>/system/lib/libc/musl/src/math/__cos.c",
+      "version": "3.1.56"
+    },
+    {
+      "basis": "owner-default",
+      "ecosystem": "emscripten",
+      "expression": "MIT",
+      "name": "libc.a(fmodf.o)",
+      "origin": "<emsdk>/system/lib/libc/musl/src/math/fmodf.c",
+      "version": "3.1.56"
+    },
+    {
+      "basis": "notice",
+      "ecosystem": "emscripten",
+      "expression": "MIT OR NCSA",
+      "name": "libemmalloc.a(emmalloc.o)",
+      "origin": "<emsdk>/system/lib/emmalloc.c",
+      "version": "3.1.56"
+    },
+    {
+      "basis": "spdx-header",
+      "ecosystem": "source",
+      "expression": "MIT",
+      "name": "Jolt/Physics/PhysicsSystem.cpp",
+      "origin": "<jolt>/Jolt/Physics/PhysicsSystem.cpp",
+      "version": "v5.7.0"
+    }
+  ],
+  "formatVersion": 1,
+  "target": "browser"
+}

@@ -1,0 +1,13 @@
+{
+  "blocked": [
+    {
+      "component": "fixture-gpl-transitive",
+      "expression": "GPL-3.0-only",
+      "reason": "LicenseNotAllowed",
+      "version": "0.3.1"
+    }
+  ],
+  "boundary": [],
+  "componentCount": 3,
+  "verdict": "Blocked"
+}

@@ -483,7 +483,9 @@ public sealed partial class VehiclesChecksCommandTests
     /// comparable), Then it exits 1; every line of US1 scenarios 1 to 11 is <c>&lt;scenario&gt; &lt;stream&gt;: fail
     /// StreamNotComparable (bound &lt;bound&gt;)</c> naming a stream that backs its scenario, scenario 8's exactly
     /// <c>US1.8 &lt;stream&gt;: fail StreamNotComparable (bound maxDifferingSteps=0)</c>, with no
-    /// <c>differingSteps</c> or <c>processes</c> value; the total counts every check failed; and the <c>--json</c>
+    /// <c>differingSteps</c> or <c>processes</c> value; exactly one line follows them, the coverage check's, which
+    /// reads no committed stream but generates its own on the faulted fixture (tasks.md T092), so it is a
+    /// <c>pass</c>; the total counts each of US1 scenarios 1 to 11 failed and that one passed; and the <c>--json</c>
     /// file holds each of those checks as Fail <c>StreamNotComparable</c> with an empty <c>measured</c>, scenario 8's
     /// naming one of the 14 committed streams.
     /// </summary>
@@ -502,8 +504,15 @@ public sealed partial class VehiclesChecksCommandTests
         var lines = Lines(stdout);
         Assert.True(lines.Length > Scenarios.Length, $"{label}: fewer lines than the checks and their total");
         var checkLines = lines[..^1];
-        Assert.Equal(Total(checkLines.Length, 0, checkLines.Length), lines[^1]);
+        Assert.Equal(Scenarios.Length + 1, checkLines.Length);
+        Assert.Equal(Total(checkLines.Length, 1, Scenarios.Length), lines[^1]);
         Assert.Equal(Scenarios, checkLines.Take(Scenarios.Length).Select(line => line.Split(' ')[0]));
+        var coverage = CheckPattern().Match(checkLines[^1]);
+        Assert.True(coverage.Success, $"{label}: '{checkLines[^1]}' is not a '<scenario> <stream>: pass|fail <measured> (bound <bound>)' line");
+        Assert.Equal(CoverageCheck.Scenario, coverage.Groups["scenario"].Value);
+        Assert.True(
+            coverage.Groups["verdict"].Value == "pass",
+            $"{label}: '{checkLines[^1]}' is not a pass line; the coverage check generates its own streams on the faulted fixture");
         foreach (var line in checkLines.Take(Scenarios.Length))
         {
             var match = NotComparableCheckPattern().Match(line);

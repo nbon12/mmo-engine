@@ -73,7 +73,11 @@ namespace MmoEngine.SimCore.Vehicles.Fixture;
 /// <item><description><see cref="FaultCode.SticksToRamp"/>: over a mesh triangle that is neither level nor upright
 /// (the ramp's top, the only sloped mesh face), v.x and v.z are set to 0, so the vehicle stays on the ramp and never
 /// crosses its lip.</description></item>
-/// <item><description><see cref="FaultCode.VehiclesPassThrough"/>: no chassis-against-chassis contact is made.</description></item>
+/// <item><description><see cref="FaultCode.VehiclesPassThrough"/>: in a world of at most four vehicles (every named stream,
+/// the collision streams among them), no chassis-against-chassis contact is made. In the generated streams' eight the
+/// vehicles still collide, so the fault fails US1 scenario 6 alone: without collisions no generated vehicle tips onto
+/// its side, and the coverage check's airborne condition, which those tips meet on the fixture, would fail too
+/// (plan.md, the T092 decision).</description></item>
 /// <item><description><see cref="FaultCode.NoContinuousCollision"/>: a corner's sweep and its centre segment meet only
 /// the heightfield, and a mesh triangle is met only by a corner already behind it (the segment from the box's centre
 /// to the corner) at a step's first internal substep, so a chassis at speed crosses the thin wall within one step
@@ -398,7 +402,7 @@ internal sealed class FixtureModel
                 }
             }
 
-            if (_fault != FaultCode.VehiclesPassThrough)
+            if (_fault != FaultCode.VehiclesPassThrough || generated)
             {
                 PairContacts(bodies, h);
             }

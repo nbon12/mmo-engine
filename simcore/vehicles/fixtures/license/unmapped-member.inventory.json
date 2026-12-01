@@ -1,0 +1,31 @@
+{
+  "candidate": "jolt",
+  "components": [
+    {
+      "basis": "notice",
+      "ecosystem": "emscripten",
+      "expression": null,
+      "name": "libc.a(fixture_unmapped.o)",
+      "origin": "<emsdk>/cache/sysroot/lib/wasm32-emscripten/libc.a",
+      "version": "3.1.56"
+    },
+    {
+      "basis": "notice",
+      "ecosystem": "emscripten",
+      "expression": "MIT OR NCSA",
+      "name": "libemmalloc.a(emmalloc.o)",
+      "origin": "<emsdk>/system/lib/emmalloc.c",
+      "version": "3.1.56"
+    },
+    {
+      "basis": "spdx-header",
+      "ecosystem": "source",
+      "expression": "MIT",
+      "name": "Jolt/Physics/PhysicsSystem.cpp",
+      "origin": "<jolt>/Jolt/Physics/PhysicsSystem.cpp",
+      "version": "v5.7.0"
+    }
+  ],
+  "formatVersion": 1,
+  "target": "browser"
+}

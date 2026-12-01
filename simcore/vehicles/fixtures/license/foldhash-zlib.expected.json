@@ -1,0 +1,13 @@
+{
+  "blocked": [
+    {
+      "component": "foldhash",
+      "expression": "Zlib",
+      "reason": "LicenseNotAllowed",
+      "version": "0.2.0"
+    }
+  ],
+  "boundary": [],
+  "componentCount": 3,
+  "verdict": "Blocked"
+}

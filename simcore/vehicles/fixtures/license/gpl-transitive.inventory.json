@@ -1,0 +1,31 @@
+{
+  "candidate": "rapier",
+  "components": [
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "MIT OR Apache-2.0",
+      "name": "fixture-direct",
+      "origin": "<cargo>/fixture-direct-1.0.0/Cargo.toml",
+      "version": "1.0.0"
+    },
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "GPL-3.0-only",
+      "name": "fixture-gpl-transitive",
+      "origin": "<cargo>/fixture-gpl-transitive-0.3.1/Cargo.toml",
+      "version": "0.3.1"
+    },
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "Apache-2.0",
+      "name": "fixture-other",
+      "origin": "<cargo>/fixture-other-2.0.0/Cargo.toml",
+      "version": "2.0.0"
+    }
+  ],
+  "formatVersion": 1,
+  "target": "server"
+}

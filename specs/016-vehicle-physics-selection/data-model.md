@@ -360,7 +360,10 @@ cut-back band; `weak-brake` gives back half the braking deceleration for a forwa
 speed; `under-steer` takes 15% of the yaw rate out at forward speeds of 4 to 6 m/s; `sinks-on-slopes` adds
 4 g downward at a forward speed of at least half the top speed over a heightfield triangle whose normal is not
 vertical; `sticks-to-ramp` cancels the horizontal velocity over a sloped mesh face (the ramp's top), so the
-vehicle never crosses the lip; `vehicles-pass-through` makes no chassis-against-chassis contact;
+vehicle never crosses the lip; `vehicles-pass-through` makes no chassis-against-chassis contact in a world of at
+most four vehicles, every named stream (*changed in the implementation, tasks.md T092*: in the generated streams'
+eight the vehicles still collide, since without collisions no generated vehicle tips over and the coverage check's
+airborne condition would fail as well as US1 scenario 6);
 `no-continuous-collision` sweeps no corner against the meshes, which only a corner already behind one meets at a
 step's first internal substep; `state-survives-reload` keeps the instance's step count across `Load` and nudges
 every body after a `Load` that finds it nonzero; `hidden-accumulator` counts the seconds since `Begin` and

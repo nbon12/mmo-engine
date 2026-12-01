@@ -1,0 +1,32 @@
+{
+  "blocked": [],
+  "boundary": [
+    {
+      "component": "libc6",
+      "evidence": "the core-only server process maps libc.so.6, libm.so.6 and ld-linux-x86-64.so.2 (BoundaryTests.TheCoreOnlyServerMapsTheBoundaryLibraries), and the system linker adds crti.o, crtn.o and libc_nonshared.a to every shared object",
+      "expression": "LGPL-2.1-or-later"
+    },
+    {
+      "component": "libgcc-13-dev",
+      "evidence": "the core-only server process maps libgcc_s.so.1 (BoundaryTests.TheCoreOnlyServerMapsTheBoundaryLibraries), and the system linker adds crtbeginS.o, crtendS.o and libgcc.a to every shared object",
+      "expression": "GPL-3.0-or-later WITH GCC-exception-3.1"
+    },
+    {
+      "component": "libgcc-s1",
+      "evidence": "the core-only server process maps libgcc_s.so.1 (BoundaryTests.TheCoreOnlyServerMapsTheBoundaryLibraries), and the system linker adds crtbeginS.o, crtendS.o and libgcc.a to every shared object",
+      "expression": "GPL-3.0-or-later WITH GCC-exception-3.1"
+    },
+    {
+      "component": "libstdc++-13-dev",
+      "evidence": "the core-only server process maps libstdc++.so.6 (BoundaryTests.TheCoreOnlyServerMapsTheBoundaryLibraries); header-instantiated libstdc++ code in a shim is this component",
+      "expression": "GPL-3.0-or-later WITH GCC-exception-3.1"
+    },
+    {
+      "component": "libstdc++6",
+      "evidence": "the core-only server process maps libstdc++.so.6 (BoundaryTests.TheCoreOnlyServerMapsTheBoundaryLibraries); header-instantiated libstdc++ code in a shim is this component",
+      "expression": "GPL-3.0-or-later WITH GCC-exception-3.1"
+    }
+  ],
+  "componentCount": 8,
+  "verdict": "Pass"
+}

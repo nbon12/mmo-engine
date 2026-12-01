@@ -21,9 +21,9 @@ public enum CheckVerdict
 
 /// <summary>
 /// One check's outcome (specs/016-vehicle-physics-selection/contracts/selection-report.md, <c>checks[]</c> and
-/// Check values; research R20): its scenario (<c>US1.1</c> to <c>US1.11</c>), the stream its measured values come
-/// from, its verdict, its measured values and bounds by the report's names, and, for a <see cref="CheckVerdict.Fail"/>,
-/// the failing clause.
+/// Check values; research R20): its scenario (<c>US1.1</c> to <c>US1.11</c>, or <c>coverage</c> for the generated
+/// streams' coverage check), the stream its measured values come from, its verdict, its measured values and bounds by
+/// the report's names, for a <see cref="CheckVerdict.Fail"/> the failing clause, and the coverage check's misses.
 /// </summary>
 public sealed record CheckResult
 {
@@ -50,6 +50,12 @@ public sealed record CheckResult
     /// <see cref="Verdict"/> is <see cref="CheckVerdict.NotRun"/>.
     /// </summary>
     public string? NotRunReason { get; init; }
+
+    /// <summary>
+    /// The coverage check's misses (the selection report's <c>coverage.misses[]</c>), in <see cref="CoverageCheck"/>'s
+    /// order; empty for every other check, and for a coverage check that passed or whose step faulted.
+    /// </summary>
+    public IReadOnlyList<CoverageMiss> Misses { get; init; } = [];
 }
 
 /// <summary>

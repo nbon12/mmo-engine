@@ -1,0 +1,63 @@
+{
+  "candidate": "rapier",
+  "components": [
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "Apache-2.0",
+      "name": "fixture-allowed-apache",
+      "origin": "<cargo>/fixture-allowed-apache-1.0.0/Cargo.toml",
+      "version": "1.0.0"
+    },
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "MIT OR Apache-2.0",
+      "name": "fixture-allowed-dual",
+      "origin": "<cargo>/fixture-allowed-dual-1.0.0/Cargo.toml",
+      "version": "1.0.0"
+    },
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "MIT/Apache-2.0",
+      "name": "fixture-allowed-legacy",
+      "origin": "<cargo>/fixture-allowed-legacy-1.0.0/Cargo.toml",
+      "version": "1.0.0"
+    },
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "MIT",
+      "name": "fixture-allowed-mit",
+      "origin": "<cargo>/fixture-allowed-mit-1.0.0/Cargo.toml",
+      "version": "1.0.0"
+    },
+    {
+      "basis": "cargo-license",
+      "ecosystem": "cargo",
+      "expression": "Zlib OR Apache-2.0 OR MIT",
+      "name": "fixture-allowed-triple",
+      "origin": "<cargo>/fixture-allowed-triple-1.0.0/Cargo.toml",
+      "version": "1.0.0"
+    },
+    {
+      "basis": "cargo-license",
+      "ecosystem": "rust-sysroot",
+      "expression": "MIT AND Apache-2.0 WITH LLVM-exception AND (MIT OR Apache-2.0)",
+      "name": "compiler_builtins",
+      "origin": "<cargo>/compiler_builtins-0.1.160/Cargo.toml",
+      "version": "0.1.160"
+    },
+    {
+      "basis": "cargo-license",
+      "ecosystem": "rust-sysroot",
+      "expression": "MIT OR Apache-2.0",
+      "name": "core",
+      "origin": "<sysroot>/lib/rustlib/src/rust/library/core/Cargo.toml",
+      "version": "1.97.0"
+    }
+  ],
+  "formatVersion": 1,
+  "target": "server"
+}

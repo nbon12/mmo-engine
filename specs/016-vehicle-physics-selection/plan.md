@@ -1648,3 +1648,42 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `.windows` file, or its error file, diverges at the first window; and `--compare v1-part` compares the windows over
   the version 1 part too and cannot run on a version 1 work directory. It projects each layout 2 record to a layout 1
   record of its version 1 part and `v1PartHash` and uses 015's `CompareBuild`, so its report is 015's over that part.
+- T092: `CoverageCheck.Evaluate` measures the states the generating run commits, through an internal observer on
+  `VehicleStreamGenerator.Build`, so no seed is stepped twice; the seeds run side by side, each on its own engine
+  instance, and are read back in the order given. Beyond its verdict and misses the check records measured values
+  for `vehicles checks`' line (`seeds`, `shortestPathMetres`, `fewestContactEvents`, `airborneSeeds`) against FR-010's
+  fixed bounds (`minPathMetres` 50, `minContactEvents` 1, `minAirborneSeeds` 1), since 015's line shape needs
+  `name=value` pairs; its stream is the first miss's seed's, else the first seed's, and a step that faults while a
+  seed is generated is its `StepFaulted` failure on the first faulting seed, with no miss. On the fixture it measures
+  50 seeds, a shortest path of 60.86 m, at least 5 contact events per seed and 32 airborne seeds (17 s of a 56 s
+  Debug `vehicles checks --engine fixture`). `VehicleChecks.Run` takes `seeds` (default 1 to 50) and runs the
+  coverage check last, on the committed `simcore/vehicles/config/default.json` under the repository root and the
+  content directory's `vehicle-world.mmcd`, unless a `scenarios` filter leaves it out (`coverage` is a name the
+  filter accepts); `--json` entries gain `misses[]`; `vehicles checks --seeds` parses as `agreement prepare` does.
+  selection-report.md's Check values and vehicles-cli.md say so.
+- T092: `vehicles-pass-through` now acts only in a world of at most four vehicles (every named stream). Wiring the
+  coverage check in made T062's `vehicles-pass-through` row fail two checks: with no chassis contact in the generated
+  streams no vehicle tips onto its side, so no seed has an airborne vehicle and the coverage check fails its airborne
+  condition as well as US1.6, while US1 scenario 13 needs exactly the targeted check to fail. The fault keeps failing
+  US1.6 on the collision streams, mirroring the three faults that act only in the generated streams; the fixture's
+  identity inputs do not cover the model's source, and its unfaulted behaviour is unchanged, so no committed stream
+  changes. data-model.md's fault rules and `FixtureModel`'s remarks say so.
+- T092: `VehiclesChecksCommandTests.AStreamThatIsNotComparableLeavesEveryMeasuredValueOut` (T068) counted every check
+  line failed, which held while the command ran US1 scenarios 1 to 11 only. Its `--fault weak-brake` makes each
+  committed stream not comparable, but the coverage check reads no committed stream: it generates its own on the
+  faulted fixture and passes. The test now asserts the eleven `StreamNotComparable` lines, then exactly one coverage
+  `pass` line, and a total of 12 checks, 1 pass, 11 fail.
+- T093: the boundary file is keyed by source package as research R18 asks, each package covering components by
+  ecosystem and name, where `*` stands for any run of characters (`libgcc-*-dev`, `Microsoft.NETCore.App.Runtime.*`),
+  the first covering package in file order giving the evidence; a boundary component's expression is its own
+  declared one, else its package's. The runtime-pack collector names the pack, not each of its assemblies: on the
+  server each framework of the publish's `<app>.runtimeconfig.json` and each deps library of `"type": "runtimepack"`,
+  on the browser the assets file's `Microsoft.NETCore.App.Runtime.*` download dependency, each `MIT` with basis
+  `owner-default` and a `<repo>` origin, which the boundary covers; the committed NuGet tree gains
+  `simcore.runtimeconfig.json` so the scan exercises it. `LicenseOverrides` lives in `NuGetCollector.cs` beside its
+  one reader; `overrides.json` commits no override, since no candidate package needs one yet (Bepu's two declare
+  `Apache-2.0`). The scan reads nuspecs from `NUGET_PACKAGES`, else `~/.nuget/packages`, refuses a missing nuspec and a
+  path under neither named root rather than guessing, and `Inventory.Parse` refuses a member the contract does not
+  name and an origin not relative to a named root. `vehicles license classify` prints a verdict line, then one
+  `blocked` and one `boundary` line per entry. The golden expected results were written from the contract's rules
+  by a script, independently of the classifier. license-scan.md and vehicles-cli.md say so.

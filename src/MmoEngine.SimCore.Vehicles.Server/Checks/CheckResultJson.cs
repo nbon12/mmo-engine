@@ -11,8 +11,9 @@ namespace MmoEngine.SimCore.Vehicles.Server.Checks;
 /// selection report's <c>checks[]</c> entry (<c>scenario</c>, <c>stream</c>, <c>verdict</c>, <c>measured</c>,
 /// <c>bounds</c>) with its failing clause as <c>failure</c> (null on a pass): <c>reason</c>, <c>condition</c>,
 /// <c>measured</c>, <c>bound</c>, <c>step</c>, <c>stream</c>, <c>restartStep</c>, <c>fault</c>, <c>seed</c> and
-/// <c>function</c>, each null where the failure has none, and <c>reason</c>, why a <c>NotRun</c> check did not run (null
-/// otherwise). A value that is not finite is written as the string <c>NaN</c>, <c>Infinity</c> or <c>-Infinity</c>;
+/// <c>function</c>, each null where the failure has none, <c>reason</c>, why a <c>NotRun</c> check did not run (null
+/// otherwise), and <c>misses</c>, the coverage check's misses as <c>{seed, condition}</c> in order (empty for every
+/// other check, the selection report's <c>coverage.misses[]</c>). A value that is not finite is written as the string <c>NaN</c>, <c>Infinity</c> or <c>-Infinity</c>;
 /// every other number in round-trip form, so reading the file gives the results bit for bit.
 /// </summary>
 public static class CheckResultJson
@@ -64,7 +65,16 @@ public static class CheckResultJson
                 }
 
                 writer.WriteString("reason", result.NotRunReason);
+                writer.WriteStartArray("misses");
+                foreach (var miss in result.Misses)
+                {
+                    writer.WriteStartObject();
+                    writer.WriteNumber("seed", miss.Seed);
+                    writer.WriteString("condition", miss.Condition);
+                    writer.WriteEndObject();
+                }
 
+                writer.WriteEndArray();
                 writer.WriteEndObject();
             }
 
@@ -97,6 +107,7 @@ public static class CheckResultJson
                     Bounds = ReadValues(entry.GetProperty("bounds")),
                     Failure = entry.GetProperty("failure") is { ValueKind: JsonValueKind.Object } failure ? ReadFailure(failure) : null,
                     NotRunReason = entry.GetProperty("reason").GetString(),
+                    Misses = [.. entry.GetProperty("misses").EnumerateArray().Select(ReadMiss)],
                 });
             }
 
@@ -107,6 +118,10 @@ public static class CheckResultJson
             throw new InvalidDataException($"the check results are not readable: {ex.Message}", ex);
         }
     }
+
+    private static CoverageMiss ReadMiss(JsonElement miss) => new(
+        miss.GetProperty("seed").GetInt32(),
+        miss.GetProperty("condition").GetString() ?? throw Missing("misses[].condition"));
 
     private static CheckFailure ReadFailure(JsonElement failure) => new()
     {

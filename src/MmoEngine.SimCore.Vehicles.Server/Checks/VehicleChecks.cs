@@ -4,6 +4,7 @@ using MmoEngine.SimCore.Collision;
 using MmoEngine.SimCore.Config;
 using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Inputs;
+using MmoEngine.SimCore.Server;
 using MmoEngine.SimCore.Vehicles.Selection.Config;
 
 namespace MmoEngine.SimCore.Vehicles.Server.Checks;
@@ -12,8 +13,9 @@ namespace MmoEngine.SimCore.Vehicles.Server.Checks;
 /// The checks of <c>simcore vehicles checks</c> (specs/016-vehicle-physics-selection/contracts/vehicles-cli.md): US1
 /// scenarios 1 to 11 on an engine's server build over its committed streams, each check on a fresh engine instance
 /// except scenario 9, which loads one instance twice, and scenario 8, which runs two child <c>streams verify</c>
-/// processes. Each check disposes every instance it creates once it is done with it
-/// (contracts/engine-adapter.md#interface, Ownership).
+/// processes; then the generated streams' coverage check (<see cref="CoverageCheck"/>, FR-010), which builds
+/// <c>vseed-&lt;nnn&gt;</c> for each seed on a fresh instance. Each check disposes every instance it creates once it is
+/// done with it (contracts/engine-adapter.md#interface, Ownership).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -23,14 +25,17 @@ namespace MmoEngine.SimCore.Vehicles.Server.Checks;
 /// US1.6 the three collision streams and <c>pile-up</c>; US1.7 <c>thin-wall</c> against the thin wall's mesh; US1.8 every
 /// stream of the folder; US1.10 every named stream; US1.11 <c>rejected-commands</c>. Scenarios 1 to 7 run their streams
 /// on a fresh instance each and read the records with the stream's own vehicle configuration at its rate. A scenario
-/// over several streams gives the result of the first that fails, in that order, else the first's.
+/// over several streams gives the result of the first that fails, in that order, else the first's. The coverage check
+/// reads no committed stream: it generates each seed's stream from the committed vehicle configuration
+/// (<see cref="VehicleConfigPath"/> under the repository) on <c>vehicle-world.mmcd</c> of the content directory.
 /// </para>
 /// <para>
 /// A step fault is that check's <c>StepFaulted</c> failure, and a stream the build cannot compare (another engine
 /// identity or revision) its <c>StreamNotComparable</c> failure. Anything else that stops a check from running (a
 /// missing folder or stream, a refused stream or configuration, a collision world that is not supplied, an engine that
 /// refuses to load) throws <see cref="VehicleChecksException"/>, which <c>vehicles checks</c> exits 2 for. The engine is
-/// built first, by <see cref="EngineCatalog.Create"/>, so its own refusals come before any folder is read.
+/// built first, by <see cref="EngineCatalog.Create"/>, so its own refusals come before any folder is read; the coverage
+/// check's configuration and world are read before any check runs.
 /// </para>
 /// </remarks>
 public static class VehicleChecks
@@ -51,6 +56,12 @@ public static class VehicleChecks
         RejectionCheck.Scenario,
     ];
 
+    /// <summary>The vehicle configuration the coverage check generates its streams from, under the repository root.</summary>
+    public const string VehicleConfigPath = "simcore/vehicles/config/default.json";
+
+    /// <summary>The collision file of the content directory the coverage check generates its streams on.</summary>
+    public const string VehicleWorldFile = "vehicle-world.mmcd";
+
     private const string BrakeToStop = "brake-to-stop";
     private const string TurningCircle = "turning-circle";
     private const string RollingTerrain = "rolling-terrain";
@@ -63,13 +74,15 @@ public static class VehicleChecks
     private static readonly string[] Collisions = ["collide-head-on", "collide-side", "collide-rear", "pile-up"];
 
     /// <summary>
-    /// Runs the checks of <paramref name="scenarios"/> (every scenario when null), in scenario order, on
-    /// <paramref name="engine"/>'s server build with <paramref name="fault"/> (the fixture only), over the streams of
-    /// <paramref name="streamsDirectory"/> and the collision worlds of <paramref name="contentDirectory"/>. The engine's
-    /// pin file and identity inputs are read under <paramref name="repositoryRoot"/>.
+    /// Runs the checks of <paramref name="scenarios"/> (every scenario and the coverage check when null), in scenario
+    /// order and the coverage check (<see cref="CoverageCheck.Scenario"/>) last, on <paramref name="engine"/>'s server
+    /// build with <paramref name="fault"/> (the fixture only), over the streams of <paramref name="streamsDirectory"/>
+    /// and the collision worlds of <paramref name="contentDirectory"/>; the coverage check over the generated streams of
+    /// <paramref name="seeds"/> (<see cref="CoverageCheck.DefaultSeeds"/>, 1 to 50, when null). The engine's pin file and
+    /// identity inputs, and the coverage check's vehicle configuration, are read under <paramref name="repositoryRoot"/>.
     /// </summary>
-    /// <returns>One result per scenario run, in scenario order.</returns>
-    /// <exception cref="ArgumentException">An argument is null or empty, a scenario is not one of <see cref="Scenarios"/>, or the engine or fault is refused.</exception>
+    /// <returns>One result per scenario run, in scenario order, then the coverage check's when it ran.</returns>
+    /// <exception cref="ArgumentException">An argument is null or empty, a scenario is neither one of <see cref="Scenarios"/> nor the coverage check, <paramref name="seeds"/> is empty or holds a seed outside [1, 999], or the engine or fault is refused.</exception>
     /// <exception cref="EngineNotBuiltException">The engine has no server factory.</exception>
     /// <exception cref="VehicleChecksException">A check cannot run, or the process fails the engine's <see cref="VectorWidthGuard"/>; the message says why.</exception>
     public static IReadOnlyList<CheckResult> Run(
@@ -79,19 +92,35 @@ public static class VehicleChecks
         string contentDirectory,
         SelectionConfig selection,
         string? fault = null,
-        IReadOnlyCollection<string>? scenarios = null)
+        IReadOnlyCollection<string>? scenarios = null,
+        IReadOnlyList<int>? seeds = null)
     {
         ArgumentException.ThrowIfNullOrEmpty(engine);
         ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
         ArgumentException.ThrowIfNullOrEmpty(streamsDirectory);
         ArgumentException.ThrowIfNullOrEmpty(contentDirectory);
         ArgumentNullException.ThrowIfNull(selection);
-        if (scenarios?.FirstOrDefault(s => !Scenarios.Contains(s, StringComparer.Ordinal)) is { } unknown)
+        if (scenarios?.FirstOrDefault(s => !Scenarios.Contains(s, StringComparer.Ordinal) && !string.Equals(s, CoverageCheck.Scenario, StringComparison.Ordinal)) is { } unknown)
         {
-            throw new ArgumentException($"\"{unknown}\" is not a scenario of the checks; they run {string.Join(", ", Scenarios)}.", nameof(scenarios));
+            throw new ArgumentException($"\"{unknown}\" is not a scenario of the checks; they run {string.Join(", ", Scenarios)} and {CoverageCheck.Scenario}.", nameof(scenarios));
+        }
+
+        var coverageSeeds = seeds ?? CoverageCheck.DefaultSeeds;
+        if (coverageSeeds.Count == 0)
+        {
+            throw new ArgumentException("The coverage check needs at least one seed.", nameof(seeds));
+        }
+
+        foreach (var seed in coverageSeeds)
+        {
+            if (seed is < 1 or > VehicleStreamGenerator.MaxSeed)
+            {
+                throw new ArgumentException($"The seed {seed} is outside 1 to {VehicleStreamGenerator.MaxSeed}.", nameof(seeds));
+            }
         }
 
         var selected = Scenarios.Where(s => scenarios is null || scenarios.Contains(s, StringComparer.Ordinal)).ToArray();
+        var coverage = scenarios is null || scenarios.Contains(CoverageCheck.Scenario, StringComparer.Ordinal);
         IVehicleEngineFactory engines;
         try
         {
@@ -107,10 +136,81 @@ public static class VehicleChecks
             throw new VehicleChecksException(ex.Message, ex);
         }
 
-        var streams = ReadStreams(streamsDirectory, selected.SelectMany(StreamsOf).Distinct(StringComparer.Ordinal).ToArray());
-        var worlds = ReadWorlds(contentDirectory);
+        var streams = selected.Length == 0
+            ? new Dictionary<string, byte[]>(StringComparer.Ordinal)
+            : ReadStreams(streamsDirectory, selected.SelectMany(StreamsOf).Distinct(StringComparer.Ordinal).ToArray());
+        var (names, worlds) = ReadWorlds(contentDirectory);
+        var generation = coverage ? ReadGeneration(repositoryRoot, contentDirectory, names, worlds) : null;
         var context = new Context(engine, repositoryRoot, streamsDirectory, contentDirectory, selection, fault, engines, streams, worlds);
-        return [.. selected.Select(scenario => Check(scenario, context))];
+        var results = selected.Select(scenario => Check(scenario, context)).ToList();
+        if (generation is not null)
+        {
+            results.Add(Coverage(coverageSeeds, generation, engines));
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// The coverage check over <paramref name="seeds"/>: a step fault is its <c>StepFaulted</c> failure (inside
+    /// <see cref="CoverageCheck.Evaluate"/>), and a refused configuration, initial state or engine means it cannot run.
+    /// </summary>
+    private static CheckResult Coverage(IReadOnlyList<int> seeds, Generation generation, IVehicleEngineFactory engines)
+    {
+        try
+        {
+            return CoverageCheck.Evaluate(seeds, generation.Config, generation.VehicleConfig, generation.World, engines);
+        }
+        catch (Exception ex) when (ex is CoreFormatException or ConfigValidationException or InvalidOperationException or ArgumentException)
+        {
+            throw new VehicleChecksException($"{CoverageCheck.Scenario}: {ex.Message}", ex);
+        }
+    }
+
+    /// <summary>
+    /// What the coverage check generates its streams from: the configuration at <see cref="VehicleConfigPath"/> under
+    /// <paramref name="repositoryRoot"/>, which must validate and hold a vehicles section, and the content directory's
+    /// <see cref="VehicleWorldFile"/>.
+    /// </summary>
+    private static Generation ReadGeneration(string repositoryRoot, string contentDirectory, IReadOnlyList<string> names, IReadOnlyList<CollisionWorld> worlds)
+    {
+        var path = Path.Combine(repositoryRoot, Path.Combine(VehicleConfigPath.Split('/')));
+        SimConfigLoad load;
+        try
+        {
+            load = SimConfigJson.Load(path);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new VehicleChecksException($"{CoverageCheck.Scenario}: {VehicleConfigPath}: the configuration cannot be read ({ex.Message})", ex);
+        }
+
+        var errors = load.Config is null ? load.Errors : SimConfigValidator.Errors(load.Config, load.VehicleConfig);
+        if (errors.Count > 0)
+        {
+            throw new VehicleChecksException($"{CoverageCheck.Scenario}: {VehicleConfigPath}: {errors[0].Path}: {errors[0].Message}");
+        }
+
+        if (load.VehicleConfig is null)
+        {
+            throw new VehicleChecksException($"{CoverageCheck.Scenario}: {VehicleConfigPath}: the configuration has no vehicles section");
+        }
+
+        var index = -1;
+        for (var i = 0; i < names.Count; i++)
+        {
+            if (string.Equals(names[i], VehicleWorldFile, StringComparison.Ordinal))
+            {
+                index = i;
+            }
+        }
+
+        if (index < 0)
+        {
+            throw new VehicleChecksException($"{CoverageCheck.Scenario}: {contentDirectory}: the content directory holds no {VehicleWorldFile} (the generated streams run on it)");
+        }
+
+        return new Generation(load.Config!, load.VehicleConfig, worlds[index]);
     }
 
     /// <summary>
@@ -376,8 +476,8 @@ public static class VehicleChecks
         }
     }
 
-    /// <summary>Every <c>*.mmcd</c> of <paramref name="directory"/>, decoded, in ordinal name order.</summary>
-    private static CollisionWorld[] ReadWorlds(string directory)
+    /// <summary>Every <c>*.mmcd</c> of <paramref name="directory"/>, its file name and its world decoded, in ordinal name order.</summary>
+    private static (string[] Names, CollisionWorld[] Worlds) ReadWorlds(string directory)
     {
         if (!Directory.Exists(directory))
         {
@@ -401,7 +501,7 @@ public static class VehicleChecks
             }
         }
 
-        return worlds;
+        return ([.. paths.Select(path => Path.GetFileName(path))], worlds);
     }
 
     /// <summary>What every check of one run shares.</summary>
@@ -415,6 +515,9 @@ public static class VehicleChecks
         IVehicleEngineFactory Engines,
         IReadOnlyDictionary<string, byte[]> Streams,
         IReadOnlyList<CollisionWorld> Worlds);
+
+    /// <summary>What the coverage check generates its streams from: the base configuration, the vehicle configuration and the vehicle world.</summary>
+    private sealed record Generation(SimConfig Config, VehicleConfig VehicleConfig, CollisionWorld World);
 
     /// <summary>A trajectory check's run: the stream's initial state, the records of its run, the collision world it ran on and the decoded stream.</summary>
     private sealed record TrajectoryRun(byte[] InitialState, byte[] Records, CollisionWorld World, RecordedStream Stream);

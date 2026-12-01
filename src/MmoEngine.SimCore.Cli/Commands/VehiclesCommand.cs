@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.CommandLine;
+using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using MmoEngine.SimCore.Config;
@@ -7,6 +8,7 @@ using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Server;
 using MmoEngine.SimCore.Vehicles;
 using MmoEngine.SimCore.Vehicles.Selection.Config;
+using MmoEngine.SimCore.Vehicles.Selection.License;
 using MmoEngine.SimCore.Vehicles.Selection.Locks;
 using MmoEngine.SimCore.Vehicles.Server;
 using MmoEngine.SimCore.Vehicles.Server.Checks;
@@ -54,8 +56,14 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// <c>--out</c> or <c>--json</c> that cannot be written (a directory, or a file whose directory does not exist, refused
 /// before the checks run; any other write failure once they ran, printed as <c>vehicles checks: --out|--json
 /// &lt;file&gt;: the file cannot be written (&lt;reason&gt;)</c>), or a check that cannot run
-/// (<see cref="VehicleChecksException"/>) prints a <c>vehicles checks: </c> line on stderr, writes nothing and exits 2. The coverage check of the generated
-/// streams and its <c>--seeds</c> option land with tasks.md T092.
+/// (<see cref="VehicleChecksException"/>) prints a <c>vehicles checks: </c> line on stderr, writes nothing and exits 2.
+/// After US1 scenarios 1 to 11 comes the generated streams' coverage check (<see cref="CoverageCheck"/>), over
+/// <c>--seeds &lt;first&gt;-&lt;last&gt;</c> or one seed (default <c>1-50</c>, 1 to 999, as <c>agreement prepare</c>
+/// takes it; another value prints <c>vehicles checks: --seeds &lt;value&gt;: give &lt;first&gt;-&lt;last&gt; or one
+/// number, with 1 &lt;= first &lt;= last &lt;= 999</c> and exits 2 before the engine is built): its line is
+/// <c>coverage vseed-&lt;nnn&gt;: pass|fail seeds=&lt;n&gt;, shortestPathMetres=&lt;m&gt;, fewestContactEvents=&lt;c&gt;,
+/// airborneSeeds=&lt;a&gt; (bound minPathMetres=50, minContactEvents=1, minAirborneSeeds=1)</c>, the stream being the
+/// first miss's seed's, else the first seed's.
 /// </para>
 /// <para>
 /// <c>vehicles lockcount --engine &lt;engine&gt; [--steps 1000] [--warmup 300] [--vehicles 8] [--fault &lt;code&gt;]</c>
@@ -72,6 +80,16 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// <c>LD_PRELOAD</c> interposer this process does not load (<c>the counter is missing</c>), a count out of range, or a
 /// configuration, world or assembly it cannot read.
 /// </para>
+/// <para>
+/// <c>vehicles license scan --engine &lt;engine&gt; --target server|browser --inputs &lt;dir&gt; --out &lt;inventory&gt;</c>
+/// (FR-031; contracts/license-scan.md) runs the NuGet and runtime-pack collectors of this slice on a build's outputs
+/// (<see cref="LicenseScan"/>) and writes the inventory atomically, printing <c>&lt;out&gt;: &lt;n&gt; components
+/// (&lt;k&gt; nuget, &lt;r&gt; runtime-pack)</c>; a refusal prints one <c>vehicles license scan: </c> line, writes nothing
+/// and exits 2. <c>vehicles license classify --inventory &lt;file&gt; [--boundary
+/// simcore/vehicles/license/boundary.json]</c> classifies an inventory (<see cref="LicenseClassifier"/>) and prints the
+/// result (<see cref="LicenseLines"/>), exiting 0 for Pass and 1 for Blocked; an inventory or boundary it cannot read
+/// prints one <c>vehicles license classify: </c> line, nothing on stdout, and exits 2.
+/// </para>
 /// </remarks>
 internal static class VehiclesCommand
 {
@@ -87,6 +105,7 @@ internal static class VehiclesCommand
             CreateIdentity(stdout, stderr, logger),
             CreateChecks(stdout, stderr, logger),
             CreateLockcount(stdout, stderr, logger),
+            CreateLicense(stdout, stderr, logger),
         };
     }
 
@@ -111,6 +130,16 @@ internal static class VehiclesCommand
     private const string ChecksName = "vehicles checks";
 
     private const string LockcountName = "vehicles lockcount";
+
+    private const string LicenseScanName = "vehicles license scan";
+
+    private const string LicenseClassifyName = "vehicles license classify";
+
+    /// <summary>The license boundary <c>--boundary</c> defaults to.</summary>
+    public const string DefaultBoundary = "simcore/vehicles/license/boundary.json";
+
+    /// <summary>The license overrides the scan reads.</summary>
+    public const string DefaultOverrides = "simcore/vehicles/license/overrides.json";
 
     private const string OutOption = "--out";
 
@@ -194,8 +223,16 @@ internal static class VehiclesCommand
         });
         var output = PathOptions.RequireNonEmpty(new Option<string>("--out") { Description = "A file that also receives the output." });
         var json = PathOptions.RequireNonEmpty(new Option<string>("--json") { Description = "A file that receives the results as JSON, failures with their details (the selection run reads it)." });
+        var seeds = new Option<string>("--seeds")
+        {
+            Description = "The generated streams' seeds of the coverage check: <first>-<last> or one number, 1 to 999.",
+            DefaultValueFactory = _ => AgreementCommand.DefaultSeeds,
+        };
         var fault = StreamsCommand.FaultOption();
-        var checks = new Command("checks", "Runs US1 scenarios 1 to 11 on the engine's server build.") { engine, streams, content, selection, output, json, fault };
+        var checks = new Command("checks", "Runs US1 scenarios 1 to 11 and the generated streams' coverage check on the engine's server build.")
+        {
+            engine, streams, content, selection, seeds, output, json, fault,
+        };
         checks.SetAction(parse =>
         {
             var name = parse.GetValue(engine)!;
@@ -209,6 +246,7 @@ internal static class VehiclesCommand
                     parse.GetValue(fault))
                 {
                     Json = parse.GetValue(json),
+                    Seeds = parse.GetValue(seeds)!,
                 },
                 stdout,
                 stderr,
@@ -223,6 +261,12 @@ internal static class VehiclesCommand
         if (StreamsCommand.FaultProblem(options.Engine, options.Fault) is { } faultProblem)
         {
             stderr.Write($"{ChecksName}: {faultProblem}\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (!AgreementCommand.TryParseSeeds(options.Seeds, out var firstSeed, out var lastSeed))
+        {
+            stderr.Write($"{ChecksName}: --seeds {options.Seeds}: give <first>-<last> or one number, with 1 <= first <= last <= {AgreementCommand.MaxSeed}\n");
             return CliExitCodes.Usage;
         }
 
@@ -254,7 +298,14 @@ internal static class VehiclesCommand
         IReadOnlyList<CheckResult> results;
         try
         {
-            results = VehicleChecks.Run(options.Engine, Directory.GetCurrentDirectory(), options.Streams, options.Content, selection, options.Fault);
+            results = VehicleChecks.Run(
+                options.Engine,
+                Directory.GetCurrentDirectory(),
+                options.Streams,
+                options.Content,
+                selection,
+                options.Fault,
+                seeds: [.. Enumerable.Range(firstSeed, lastSeed - firstSeed + 1)]);
         }
         catch (VehicleChecksException ex)
         {
@@ -524,6 +575,202 @@ internal static class VehiclesCommand
         return result.LockCalls == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
     }
 
+    private static Command CreateLicense(TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        var engine = EngineOption(required: true);
+        var target = new Option<string>("--target") { Description = "The target whose build outputs are scanned: server or browser.", Required = true };
+        var inputs = PathOptions.RequireNonEmpty(new Option<string>("--inputs") { Description = "The build's outputs.", Required = true });
+        var output = PathOptions.RequireNonEmpty(new Option<string>("--out") { Description = "The inventory to write.", Required = true });
+        var scan = new Command("scan", "Runs the license collectors on a build's outputs and writes the inventory.") { engine, target, inputs, output };
+        scan.SetAction(parse => LicenseScan(
+            new LicenseScanOptions(parse.GetValue(engine)!, parse.GetValue(target)!, parse.GetValue(inputs)!, parse.GetValue(output)!),
+            stdout,
+            stderr,
+            logger));
+
+        var inventory = PathOptions.RequireNonEmpty(new Option<string>("--inventory") { Description = "The inventory to classify.", Required = true });
+        var boundary = PathOptions.RequireNonEmpty(new Option<string>("--boundary")
+        {
+            Description = "The license boundary.",
+            DefaultValueFactory = _ => DefaultBoundary,
+        });
+        var classify = new Command("classify", "Classifies an inventory and prints the license result.") { inventory, boundary };
+        classify.SetAction(parse => LicenseClassify(parse.GetValue(inventory)!, parse.GetValue(boundary)!, stdout, stderr, logger));
+        return new Command("license", "The license scan of FR-031 (contracts/license-scan.md).") { scan, classify };
+    }
+
+    /// <summary>
+    /// Runs <c>vehicles license scan</c>: for <c>server</c> the one <c>*.deps.json</c> directly in <c>--inputs</c> (with the
+    /// <c>&lt;app&gt;.runtimeconfig.json</c> beside it, when there is one, for the runtime pack), for <c>browser</c> its
+    /// <c>project.assets.json</c> and <c>wwwroot/_framework/dotnet.js</c>; package nuspecs from NuGet's global packages
+    /// folder (<c>NUGET_PACKAGES</c> when set, else <c>~/.nuget/packages</c>); the overrides of
+    /// <see cref="DefaultOverrides"/>; paths relative to the repository in the working directory. Returns the exit code.
+    /// </summary>
+    internal static int LicenseScan(LicenseScanOptions options, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        if (!Inventory.Targets.Contains(options.Target, StringComparer.Ordinal))
+        {
+            stderr.Write($"{LicenseScanName}: --target {options.Target}: give {string.Join(" or ", Inventory.Targets)}\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (!Directory.Exists(options.Inputs))
+        {
+            stderr.Write($"{LicenseScanName}: --inputs {options.Inputs}: the directory does not exist\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (OutputProblem(options.Out) is { } outputProblem)
+        {
+            stderr.Write($"{LicenseScanName}: --out {options.Out}: the file cannot be written ({outputProblem})\n");
+            return CliExitCodes.Usage;
+        }
+
+        var repository = Directory.GetCurrentDirectory();
+        var packages = Environment.GetEnvironmentVariable("NUGET_PACKAGES") is { Length: > 0 } configured
+            ? configured
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".nuget", "packages");
+        Inventory inventory;
+        try
+        {
+            var overrides = LicenseOverrides.Parse(File.ReadAllText(DefaultOverrides));
+            inventory = string.Equals(options.Target, "server", StringComparison.Ordinal)
+                ? ScanServer(options, packages, repository, overrides)
+                : ScanBrowser(options, packages, repository, overrides);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            stderr.Write($"{LicenseScanName}: {options.Engine} {options.Target}: {ex.Message}\n");
+            return CliExitCodes.Usage;
+        }
+
+        var text = inventory.ToJson();
+        try
+        {
+            AtomicFile.WriteAllText(options.Out, text);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            stderr.Write($"{LicenseScanName}: --out {options.Out}: the file cannot be written ({ex.Message})\n");
+            return CliExitCodes.Usage;
+        }
+
+        var nuget = inventory.Components.Count(c => c.Ecosystem == "nuget");
+        stdout.Write(string.Create(
+            CultureInfo.InvariantCulture,
+            $"{options.Out}: {inventory.Components.Count} components ({nuget} nuget, {inventory.Components.Count - nuget} runtime-pack)\n"));
+        logger.Information(
+            "Scanned the {Target} build of {Engine} in {Inputs}: {Components} components into {Out}",
+            options.Target,
+            options.Engine,
+            options.Inputs,
+            inventory.Components.Count,
+            options.Out);
+        return CliExitCodes.Success;
+    }
+
+    /// <summary>The server target's inventory: the one deps file's packages, then its runtime packs.</summary>
+    private static Inventory ScanServer(LicenseScanOptions options, string packages, string repository, LicenseOverrides overrides)
+    {
+        var deps = Directory.GetFiles(options.Inputs, "*.deps.json").Where(p => p.EndsWith(".deps.json", StringComparison.Ordinal)).Order(StringComparer.Ordinal).ToArray();
+        if (deps.Length != 1)
+        {
+            throw new InvalidDataException(string.Create(
+                CultureInfo.InvariantCulture,
+                $"--inputs {options.Inputs} holds {deps.Length} *.deps.json files directly in it; the server scan reads exactly one"));
+        }
+
+        var collected = NuGetCollector.CollectServer(options.Engine, deps[0], packages, repository, overrides);
+        return new Inventory(options.Engine, collected.Target, [.. collected.Components, .. NuGetCollector.CollectServerRuntimePacks(deps[0], repository)]);
+    }
+
+    /// <summary>The browser target's inventory: the assets file's published packages, then its runtime packs.</summary>
+    private static Inventory ScanBrowser(LicenseScanOptions options, string packages, string repository, LicenseOverrides overrides)
+    {
+        var assets = Path.Combine(options.Inputs, "project.assets.json");
+        var boot = Path.Combine(options.Inputs, "wwwroot", "_framework", "dotnet.js");
+        foreach (var required in new[] { assets, boot })
+        {
+            if (!File.Exists(required))
+            {
+                throw new InvalidDataException($"--inputs {options.Inputs} holds no {Path.GetRelativePath(options.Inputs, required).Replace(Path.DirectorySeparatorChar, '/')}");
+            }
+        }
+
+        var collected = NuGetCollector.CollectBrowser(options.Engine, assets, boot, packages, repository, overrides);
+        return new Inventory(options.Engine, collected.Target, [.. collected.Components, .. NuGetCollector.CollectBrowserRuntimePacks(assets, repository)]);
+    }
+
+    /// <summary>Runs <c>vehicles license classify</c> and returns the exit code: 0 Pass, 1 Blocked, 2 when it cannot read its inputs.</summary>
+    internal static int LicenseClassify(string inventoryPath, string boundaryPath, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        if (!TryReadLicenseFile(inventoryPath, "--inventory", Inventory.Parse, stderr, out var inventory)
+            || !TryReadLicenseFile(boundaryPath, "--boundary", Boundary.Parse, stderr, out var boundary))
+        {
+            return CliExitCodes.Usage;
+        }
+
+        var result = LicenseClassifier.Classify(inventory, boundary);
+        stdout.Write(LicenseLines(result));
+        logger.Information(
+            "Classified {Inventory}: {Verdict}, {Components} components, {Blocked} blocked, {Boundary} boundary",
+            inventoryPath,
+            result.Verdict,
+            result.ComponentCount,
+            result.Blocked.Count,
+            result.Boundary.Count);
+        return result.Verdict == LicenseVerdict.Pass ? CliExitCodes.Success : CliExitCodes.Failed;
+    }
+
+    /// <summary>
+    /// The license result as <c>vehicles license classify</c> prints it: <c>&lt;verdict&gt;: &lt;n&gt; components,
+    /// &lt;b&gt; blocked, &lt;k&gt; boundary</c>, then one <c>blocked &lt;component&gt; &lt;version&gt;: &lt;reason&gt;,
+    /// expression &lt;expression or none&gt;</c> line per blocked component and one <c>boundary &lt;component&gt;:
+    /// &lt;expression&gt; (&lt;evidence&gt;)</c> line per boundary component, in the result's order.
+    /// </summary>
+    internal static string LicenseLines(LicenseResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        var text = new StringBuilder();
+        text.Append(string.Create(
+            CultureInfo.InvariantCulture,
+            $"{result.Verdict}: {result.ComponentCount} components, {result.Blocked.Count} blocked, {result.Boundary.Count} boundary\n"));
+        foreach (var blocked in result.Blocked)
+        {
+            text.Append($"blocked {blocked.Component} {blocked.Version}: {blocked.Reason}, expression {blocked.Expression ?? "none"}\n");
+        }
+
+        foreach (var within in result.Boundary)
+        {
+            text.Append($"boundary {within.Component}: {within.Expression} ({within.Evidence})\n");
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>Reads and parses one of <c>classify</c>'s files, or prints why it cannot and returns false.</summary>
+    private static bool TryReadLicenseFile<T>(string path, string option, Func<string, T> parse, TextWriter stderr, [NotNullWhen(true)] out T? value)
+        where T : class
+    {
+        value = null;
+        if (!File.Exists(path))
+        {
+            stderr.Write($"{LicenseClassifyName}: {option} {path}: the file does not exist\n");
+            return false;
+        }
+
+        try
+        {
+            value = parse(File.ReadAllText(path));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            stderr.Write($"{LicenseClassifyName}: {option} {path}: {ex.Message}\n");
+            return false;
+        }
+    }
+
     /// <summary>
     /// One check's line: <c>&lt;scenario&gt; &lt;stream&gt;: pass|fail &lt;measured&gt; (bound &lt;bound&gt;)</c>. A check
     /// that measured nothing (its step faulted or its stream is not comparable) prints its reason code in place of the
@@ -558,13 +805,19 @@ internal static class VehiclesCommand
 
     /// <summary>
     /// <c>vehicles checks</c>' options, with <see cref="Streams"/> already defaulted for the engine; <see cref="Json"/> is
-    /// <c>--json</c>, the file that receives the results as <see cref="CheckResultJson"/>, or null.
+    /// <c>--json</c>, the file that receives the results as <see cref="CheckResultJson"/>, or null; <see cref="Seeds"/> is
+    /// <c>--seeds</c>, the coverage check's seeds as given (<c>1-50</c> by default).
     /// </summary>
     internal sealed record ChecksOptions(string Engine, string Streams, string Content, string SelectionConfig, string? Out, string? Fault)
     {
         public string? Json { get; init; }
+
+        public string Seeds { get; init; } = AgreementCommand.DefaultSeeds;
     }
 
     /// <summary><c>vehicles lockcount</c>'s options.</summary>
     internal sealed record LockcountOptions(string Engine, int Steps, int Warmup, int Vehicles, string? Fault);
+
+    /// <summary><c>vehicles license scan</c>'s options.</summary>
+    internal sealed record LicenseScanOptions(string Engine, string Target, string Inputs, string Out);
 }

@@ -1224,7 +1224,7 @@ internal static class AgreementCommand
     }
 
     /// <summary><c>&lt;first&gt;-&lt;last&gt;</c> or one number, in decimal digits, with 1 &lt;= first &lt;= last &lt;= 999.</summary>
-    private static bool TryParseSeeds(string seeds, out int first, out int last)
+    internal static bool TryParseSeeds(string seeds, out int first, out int last)
     {
         var dash = seeds.IndexOf('-', StringComparison.Ordinal);
         var firstText = dash < 0 ? seeds : seeds[..dash];

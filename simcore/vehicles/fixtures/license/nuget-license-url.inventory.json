@@ -1,0 +1,39 @@
+{
+  "candidate": "bepu",
+  "components": [
+    {
+      "basis": "nuspec-expression",
+      "ecosystem": "nuget",
+      "expression": "Apache-2.0",
+      "name": "BepuPhysics",
+      "origin": "<nuget>/bepuphysics/2.5.0-beta.33/bepuphysics.nuspec",
+      "version": "2.5.0-beta.33"
+    },
+    {
+      "basis": "nuspec-expression",
+      "ecosystem": "nuget",
+      "expression": "Apache-2.0",
+      "name": "BepuUtilities",
+      "origin": "<nuget>/bepuutilities/2.5.0-beta.33/bepuutilities.nuspec",
+      "version": "2.5.0-beta.33"
+    },
+    {
+      "basis": "nuspec-expression",
+      "ecosystem": "nuget",
+      "expression": null,
+      "name": "Fixture.UrlLicense",
+      "origin": "<nuget>/fixture.urllicense/3.0.0/fixture.urllicense.nuspec",
+      "version": "3.0.0"
+    },
+    {
+      "basis": "owner-default",
+      "ecosystem": "runtime-pack",
+      "expression": "MIT",
+      "name": "Microsoft.NETCore.App",
+      "origin": "<repo>/simcore/vehicles/fixtures/license/nuget/simcore.runtimeconfig.json",
+      "version": "10.0.0"
+    }
+  ],
+  "formatVersion": 1,
+  "target": "server"
+}

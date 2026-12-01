@@ -1,0 +1,13 @@
+{
+  "blocked": [
+    {
+      "component": "libc.a(fixture_unmapped.o)",
+      "expression": null,
+      "reason": "NoLicense",
+      "version": "3.1.56"
+    }
+  ],
+  "boundary": [],
+  "componentCount": 3,
+  "verdict": "Blocked"
+}

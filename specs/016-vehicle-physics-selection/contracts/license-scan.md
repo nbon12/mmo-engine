@@ -34,7 +34,7 @@ named root: `<repo>`, `<nuget>`, `<cargo>`, `<sysroot>`, `<jolt>`, `<emsdk>`, `<
 | Ecosystem | Server target | Browser target |
 | --- | --- | --- |
 | `nuget` | the publish's `<app>.deps.json` libraries of `"type": "package"`, each license from the package's `.nuspec` in the global packages folder | `project.assets.json` `targets["net10.0/browser-wasm"]` packages with runtime assets whose assembly appears in the published boot manifest |
-| `runtime-pack` | assemblies from `Microsoft.NETCore.App.Runtime.*` (boundary) | assemblies from `Microsoft.NETCore.App.Runtime.Mono.browser-wasm` (boundary) |
+| `runtime-pack` | the runtime pack the publish runs on, by pack: each framework of `<app>.runtimeconfig.json` (`Microsoft.NETCore.App`) and each deps library of `"type": "runtimepack"` (`Microsoft.NETCore.App.Runtime.*`) (boundary) | the assets file's `Microsoft.NETCore.App.Runtime.Mono.browser-wasm` download dependency (boundary) |
 | `cargo` | `cargo metadata --format-version 1 --locked --offline --filter-platform x86_64-unknown-linux-gnu` after `cargo fetch --locked`: normal edges from the shim, proc-macro crates and their exclusive subgraphs dropped | the same with `--filter-platform wasm32-unknown-unknown` |
 | `rust-sysroot` | the sysroot rlibs in the link trace, licenses from `rustlib/src/rust/library/**/Cargo.toml` (only when a Rust artifact is built) | the same |
 | `source` | every file under the Jolt root in the build's compiler depfiles (`*.o.d`); each must carry `SPDX-License-Identifier: MIT` | the same, from the Emscripten build |
@@ -61,6 +61,15 @@ source package, each with its expression and evidence:
 | `gcc-N` (`libstdc++6`, `libstdc++-N-dev`) | the process maps `libstdc++.so.6`; header-instantiated libstdc++ code in a shim is that component |
 | the .NET runtime pack | the same for every candidate and for the core alone |
 | the .NET WebAssembly runtime (`dotnet.native.wasm`, its zlib, Brotli, ICU and dlmalloc) | shipped by every core-only browser build |
+
+The file is `{ "formatVersion": 1, "packages": [ { "package", "expression", "evidence", "components": [ {
+"ecosystem", "name" } ], "serverLibraries": [ <soname> ] } ] }`. A package covers an inventory component of its
+ecosystem whose name fits one of its `components` names, where `*` stands for any run of characters (so
+`libgcc-*-dev` covers each GCC version's `libgcc-N-dev`, keeping the list keyed by source package as research R18
+asks); the first package in file order that covers a component gives its evidence. The committed packages are glibc
+(`libc6`, `libc6-dev`), the GCC runtime (`libgcc-s1`, `libgcc-*-dev`), libstdc++ (`libstdc++6`, `libstdc++-*-dev`),
+all three `os-toolchain`, then the .NET WebAssembly runtime (`runtime-pack` `Microsoft.NETCore.App.Runtime.Mono.browser-wasm`)
+and the .NET runtime pack (`runtime-pack` `Microsoft.NETCore.App` and `Microsoft.NETCore.App.Runtime.*`).
 
 `BoundaryTests.TheCoreOnlyServerMapsTheBoundaryLibraries` runs the core-only server build (`simcore
 streams verify` on one 015 stream) and reads its `/proc/self/maps`; every shared library a candidate's
@@ -125,13 +134,17 @@ In `MmoEngine.SimCore.Vehicles.Selection.License` (tasks.md T084 to T086a settle
   `UnparseableExpression`).
 - `Inventory.Parse(string json)` (an `InvalidDataException` for text that is not an inventory) and `Inventory.ToJson()`,
   the canonical text above, ending with a line feed.
-- `Boundary.Parse(string json)` reads `simcore/vehicles/license/boundary.json`; `Boundary.ServerLibraries` is its
+- `Boundary.Parse(string json)` reads `simcore/vehicles/license/boundary.json` ([Boundary](#boundary)); `Boundary.ServerLibraries` is its
   server set by soname (`libc.so.6`, `libm.so.6`, `ld-linux-x86-64.so.2`, `libgcc_s.so.1`, `libstdc++.so.6`, …);
+  `Boundary.PackageOf(component)` is the first package that covers a component, or null;
   `Boundary.Empty` holds nothing, so every component is classified on its own expression.
 - `LicenseClassifier.Classify(Inventory, Boundary)` returns a `LicenseResult`: `Verdict` (`Pass` or `Blocked`),
   `Blocked` (`Component`, `Version`, `Expression`, `Reason`), `Boundary` (`Component`, `Expression`, `Evidence`),
   `ComponentCount` (every component of the inventory, the boundary's included) and `ToJson()`, the [Output](#output)
-  member as canonical JSON.
+  member as canonical JSON (keys in ordinal order, two-space indentation, LF, a final line feed). A boundary
+  component's expression is its own declared one, else its package's, and its evidence the package's; identical
+  entries are listed once; `blocked[]` is sorted by (component, version, expression with none first, reason) and `boundary[]` by
+  (component, expression, evidence), ordinally.
 - `LicenseOverrides.Parse(string json)` reads `simcore/vehicles/license/overrides.json`, `{ "formatVersion": 1,
   "overrides": [ { "package", "version", "expression", "evidence" } ] }`, every member a non-empty string (an
   `InvalidDataException` naming the member an entry lacks or leaves empty); `LicenseOverrides.Empty` names nothing. An
@@ -143,10 +156,25 @@ In `MmoEngine.SimCore.Vehicles.Selection.License` (tasks.md T084 to T086a settle
   (also when none is declared) or `nuspec-override`, `origin` `<nuget>/<id lowercased>/<version>/<id
   lowercased>.nuspec`. A browser package counts when one of its runtime assets' file name without its extension
   equals that of a `virtualPath` in the boot manifest's `resources.assembly` or `resources.coreAssembly` (.NET 10
-  embeds the manifest in `dotnet.js` between `/*json-start*/` and `/*json-end*/`).
+  embeds the manifest in `dotnet.js` between `/*json-start*/` and `/*json-end*/`). A package whose nuspec is missing
+  or not XML, and a path under neither the packages folder nor the repository, is an `InvalidDataException`, never a
+  guess.
+- `NuGetCollector.CollectServerRuntimePacks(depsJsonPath, repositoryRoot)` and
+  `NuGetCollector.CollectBrowserRuntimePacks(assetsJsonPath, repositoryRoot)` return the `runtime-pack` components,
+  each `MIT` with basis `owner-default` and the file that names it as `<repo>` origin: on the server each framework
+  of the `<app>.runtimeconfig.json` beside the deps file (a framework-dependent publish) and each deps library of
+  `"type": "runtimepack"` (a self-contained one, its `runtimepack.` prefix dropped); on the browser each
+  `project.frameworks[*].downloadDependencies` entry named `Microsoft.NETCore.App.Runtime.*`, at the lower bound of
+  its `[v, v]` range. The boundary covers them all.
+- `vehicles license scan`'s `--inputs` ([vehicles-cli.md](vehicles-cli.md#vehicles-commands)): for `server` exactly
+  one `*.deps.json` directly in it, with its `<app>.runtimeconfig.json` beside it when there is one; for `browser`
+  its `project.assets.json` and `wwwroot/_framework/dotnet.js`. The inventory is the NuGet collector's components and
+  then the runtime-pack collector's, in canonical order; nuspecs come from `NUGET_PACKAGES` when it is set, else
+  `~/.nuget/packages`, and the overrides from `simcore/vehicles/license/overrides.json`, which commits no override
+  yet.
 
-The committed NuGet tree `simcore/vehicles/fixtures/license/nuget/` (a deps file, an assets file, a boot manifest and a
-packages folder) drives `NuGetCollectorTests` and the scan rows of `VehiclesLicenseCommandTests`, which set
+The committed NuGet tree `simcore/vehicles/fixtures/license/nuget/` (a deps file and the runtimeconfig beside it, an
+assets file, a boot manifest and a packages folder) drives `NuGetCollectorTests` and the scan rows of `VehiclesLicenseCommandTests`, which set
 `NUGET_PACKAGES` to its `packages/`.
 
 ## Build settings the scan relies on

@@ -1,0 +1,13 @@
+{
+  "blocked": [
+    {
+      "component": "libdlmalloc.a(dlmalloc.o)",
+      "expression": "CC0-1.0",
+      "reason": "LicenseNotAllowed",
+      "version": "3.1.56"
+    }
+  ],
+  "boundary": [],
+  "componentCount": 4,
+  "verdict": "Blocked"
+}

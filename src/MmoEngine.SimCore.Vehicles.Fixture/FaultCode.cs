@@ -43,7 +43,7 @@ public enum FaultCode : byte
     /// <summary><c>sticks-to-ramp</c> (US1.5): the horizontal velocity cancelled over a sloped mesh face, so the vehicle never leaves the ramp.</summary>
     SticksToRamp = 5,
 
-    /// <summary><c>vehicles-pass-through</c> (US1.6): no chassis-against-chassis contacts.</summary>
+    /// <summary><c>vehicles-pass-through</c> (US1.6): no chassis-against-chassis contacts in a world of at most four vehicles.</summary>
     VehiclesPassThrough = 6,
 
     /// <summary><c>no-continuous-collision</c> (US1.7): no sweep against the meshes, which only a corner already behind one meets.</summary>
