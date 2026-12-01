@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>Fixture.FileLicense</id>
+    <version>1.0.0</version>
+    <authors>License scan fixture</authors>
+    <license type="file">LICENSE.txt</license>
+    <licenseUrl>https://aka.ms/deprecateLicenseUrl</licenseUrl>
+    <description>A fixture package of the license scan's NuGet collector tests whose license is a file in the package, not an SPDX expression, so it has no expression unless an override names it.</description>
+  </metadata>
+</package>

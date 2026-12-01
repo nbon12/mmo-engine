@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>Fixture.Gamma</id>
+    <version>0.9.0</version>
+    <authors>License scan fixture</authors>
+    <license type="expression">MIT</license>
+    <licenseUrl>https://licenses.nuget.org/MIT</licenseUrl>
+    <description>A fixture package of the license scan's NuGet collector tests that the assets file lists under the framework-only target and not under net10.0/browser-wasm, so the browser target does not take it even though the boot manifest names an assembly of the same name.</description>
+  </metadata>
+</package>

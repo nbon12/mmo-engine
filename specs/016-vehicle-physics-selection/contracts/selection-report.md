@@ -74,7 +74,10 @@ line, `fixture fixture-1 <fingerprint>`, computed at run time with no fault (`ot
 `StreamNotComparable` `expected` detail), and `check-fixtures` and the tests replace it before comparing.
 The run refuses an input whose mutation changes nothing (a declared fingerprint equal to the fixture's) with
 exit 2. Each result goes into `fixtureInputs[]`, which the decision never reads (US2 Independent Test). The folder
-holds one input per FR-037 row, and the run skips two of them. The `FitCheckFailed` input is skipped
+holds one input per FR-037 row, named by the fault table's code where it has one, and `none`, the fixture with no
+fault, for the table's last row (Qualified): 17 inputs, each with its `expected.json`, `{ "statuses": [ { "mode",
+"status", "reasons": [ { "code", "details" } ] } ] }` with one status per mode in mode order (tasks.md T087). The run
+skips two of them. The `FitCheckFailed` input is skipped
 because the fit check is Rapier's own phase 1. The `TakesLock` input is skipped because no fixture under
 the analyzer can take a lock (data-model.md). The committed report shows both rows through Rapier's real
 fit check and every candidate's lock test.
@@ -95,7 +98,7 @@ passes the third field of `simcore vehicles identity --engine <engine>`. `Core`,
 `seconds` is the build's wall time, from its first step to its last. `compiler` is the first line of
 `clang --version`, on the native `server` and `evidence-threaded` builds only. `build.sh` fails such a
 build at step `compiler` when that line does not contain the pin file's `toolchains.nativeCompiler`, and
-its `lastLines` name both versions (research R19). The selection compares only `Built` outcomes. Every
+its `lastLines` name both versions (research R19). An entry's `build` is the name a reason gives it: a native entry its build's (`server`, `browser-module`, `evidence-threaded`), a host's `browser-host <mode>`; the report's `builds[]` entry is `{target, mode, outcome, seconds}` with its target and mode from the file's place (`mode` null for a native build). The selection compares only `Built` outcomes. Every
 fixture build, `fixture-perturbed`'s and the status inputs' included, is checked against `fixture`'s
 identity, because a fault enters only at run time. A status input that replaces outcome files holds
 failed or timed-out ones only. A `Built` outcome whose `fingerprint` differs, or is missing, is recorded
@@ -212,6 +215,7 @@ The numbers above are placeholders that show the shape, not results.
 | `builds[]` | one per target (`server`, `browser-module` for native engines, `browser-host` per mode), with `outcome` and `seconds` from its outcome file (`BuildFailed` for a fingerprint mismatch); a build that did not run is `BuildNotRun` with its reason and `seconds` null |
 | `license` | per target (`server`, `browser`), the shape of [license-scan.md](license-scan.md#output): `verdict`, `blocked[]` items `{component, version, expression, reason}`, `boundary[]` items `{component, expression, evidence}` (every boundary component the target's builds use, listed, never only counted; research R18) and `componentCount`; for Rapier, criterion (c)'s scan of both targets, written by the fit check |
 | `checks[]` | exactly one per US1 scenario 1 to 12, in scenario order (`US1.1` to `US1.12`). A check that ran has `verdict` `Pass` or `Fail`, the stream, the measured values and the bounds ([Check values](#check-values)); a check that did not run has `verdict` `NotRun` and its `reason`, for example a candidate NotTested or NotBuilt in every mode |
+| `coverage` | the generated streams' coverage check (FR-010; `CoverageCheck`, named `coverage` among the server checks' results, after US1 scenarios 1 to 11): `verdict` and `misses[]`, each `{seed, condition}`, in seed order, a seed's `every vehicle travels at least 50 m` before its `at least one vehicle contact event`, and last, when no seed of the run has a vehicle with all four wheels out of contact, `at least one seed has a vehicle with all four wheels out of contact` naming the last seed evaluated; a `Fail` with a miss is `CoverageNotMet` with the first miss's seed and condition (tasks.md T083); null for a candidate whose checks did not run |
 | `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`, a `NotRun` with its `reason`) with the streams compared on that build (`streams: {named, generated}`, both 0 for `NotRun`; SC-001), and the browser reset result per required build |
 | `divergence[]` | per mode, required build and stream: maxima, p99s, their step and vehicle, the window in steps, and the verdict |
 | `server` | the benchmarks at 1, 16, 64 and 256 vehicles, `label: "measurement"`; Bepu's carries `vectorPin` |

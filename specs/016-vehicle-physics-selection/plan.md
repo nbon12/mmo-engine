@@ -750,7 +750,8 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   decided before that phase. The run skips the `FitCheckFailed` input, because the fit check is Rapier's
   phase, and the `TakesLock` input, because no analyzed fixture can take a lock. The committed report
   shows both rows through Rapier's real fit check and every candidate's lock test. The machinery lands in
-  slice 1 (T094, T095, `SelectionRunInputTests.StatusInputsLandInFixtureInputsAndNeverInTheDecision`),
+  slice 1 (T094, T095, `SelectionRunInputTests.StatusInputsLandInFixtureInputs` and
+  `TheDecisionNeverReadsFixtureInputs`),
   and the real-harness halves of US2 scenarios 10 and 11 join slice 1's planned section (T137). The
   quickstart's local selection run now says that `check-fixtures` exits 1 when only the prebuilt mode
   was published. That was already true of the fixture pair.
@@ -1576,3 +1577,46 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   steps, one per rejected vehicle command, as `ManagedLockCount` counts them and the `<r> rejections` line reads;
   its doc comment said "the counted steps that had" one. The doc comment and vehicles-cli.md now say events; the
   exit 2 rule, any rejection in the counted window, is the same either way.
+- T079, T080, T081 (Phase 4 red check): the tests settle details the contracts left open, which the contracts now
+  hold. `agreement compare` prints a reset divergence as `RESET DIVERGED stream <stream>, build <build>, restart step
+  <r>, first differing step <s>`, in the shape of 015's `DIVERGED` header, and lists the build `Diverged` in
+  `agreement.json` with `diverged[]` holding record divergences only; `--compare v1-part` prints 015's `DIVERGED` report
+  over the version 1 part. `engine/identity.json` is `{engine, release, fingerprint}`, the server's `.windows` are its
+  records cut from S₀ every `windowSteps`, the fixture host is `MmoEngine.SimCore.Vehicles.Fixture.Wasm`, and `--fault`
+  and `--modes` are refused before anything is built or written (vehicles-cli.md, engine-adapter.md). Every prepare
+  generates `vseed-<nnn>`, so T091 depends on T092 as well as T090. `StreamRunnerVehicleTests`,
+  `CompareOnA015WorkDirectoryPrintsExactly015sSevenBuildLines`, the version 1 rows of
+  `CompareChecksEachManifestAgainstItsOwnVersionsFormats` and `WithoutAVehicleConfigurationItBehavesAs015` pass once
+  their files compile: they pin what T043 or 015 built and T090 and T091 must keep, so their tasks' Red text says so.
+- T082: `agreement compare` on a version 2 work directory first opens each `streams[]` file of its manifest as `streams
+  verify` does, and one of another format version, vehicle rules revision or engine identity is `NOT COMPARABLE stream
+  <name>: <detail>`, then `agreement: not comparable`, exit 2, nothing written. US2 scenario 7 asks for `compare` to
+  exit 2 on such a stream, and no contract said how compare sees one; this reuses the open checks' detail, so the
+  verify and compare lines are the same. The file names only existing types, so it is red at run time: its
+  `EngineMissing` test and its `streams verify --engine` half already pass on T043 and T070, and the rest waits for
+  T091's `agreement prepare --engine`.
+- T083: the coverage check's misses are in seed order, a seed's path miss before its contact miss, and the airborne
+  miss last, naming the last seed evaluated, since no single seed owes it; the failure is the first miss. With one
+  reason per failed check, `StatusTable` then reports T063's `coverage-parked` row with the path condition and
+  `FaultTableTests` with seed 1, unchanged. selection-report.md's `coverage` row (new in the Fields table) and
+  data-model.md give the order and the three condition texts; `CheckResult.Misses` is empty for every other check.
+- T084: `PlusAndLicenseRefFail` adds the contract's failing forms its table does not list (`+` and `LicenseRef-*`,
+  alone, under `AND` and under `OR`), so every rule of the classifier's step 2 has a test.
+- T086a, T089: a refusal row asserts the command's own refusal, not only exit 2: 015's parser exits 2 too and names
+  every unknown token, the path included, so the scan refusals and `validate-report`'s `missing` and `over-16-mib`
+  rows passed before the commands existed. A refusal row now asserts a `vehicles license scan: ` or `vehicles license
+  classify: ` line (for the empty `--out`, 015's empty-path usage error, which every path option gives at parse time)
+  and no `Unrecognized command or argument`. T086a's file names no new type, so it is red at run time.
+- T084 to T086: license-scan.md gains an API section with the names the tests settle (`SpdxExpression`,
+  `LicenseFailure`, `Inventory.Parse` and `ToJson`, `Boundary.Parse`, `Empty` and `ServerLibraries`, `LicenseResult`,
+  `LicenseOverrides` and its file's shape, the two `NuGetCollector` methods, the `basis` and `origin` values and the
+  browser rule matching a runtime asset to a boot-manifest assembly by file name without its extension), and
+  vehicles-cli.md the scan's `--inputs` layout and `NUGET_PACKAGES`.
+- T087, T088: the status-inputs folder holds 17 inputs, one per FR-037 row and `none` for the table's last row
+  (Qualified), named by the fault table's code where it has one. T095's "one per FR-037 row" read as 16; the
+  Qualified row needs its input too, as US2 scenario 11 covers every row. An outcome entry's `build` names it in a
+  reason (`server`, `browser-host <mode>`), and a report `builds[]` entry is `{target, mode, outcome, seconds}`.
+- T088: the decision half of the status-inputs test is its own test, `TheDecisionNeverReadsFixtureInputs`, and the
+  rest is `StatusInputsLandInFixtureInputs`. `vehicles decide` (T101, Phase 5) validates the report first, and the shared
+  run's report validates only once Rapier's entry carries its fit check (T119, Phase 8), so that half cannot pass at
+  Phase 4's checkpoint. T119 now makes it pass, Phase 4's checkpoint names it as the exception, and Phase 8's runs it.

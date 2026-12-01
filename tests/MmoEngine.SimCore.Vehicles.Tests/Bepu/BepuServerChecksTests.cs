@@ -35,8 +35,10 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Bepu;
 /// <c>Stream</c>, <c>Verdict</c>, <c>Measured</c>, <c>Bounds</c>, <c>Failure</c>) and <c>CheckFailure</c>
 /// (<c>Reason</c>) are those of the check tests (<c>AccelerationCheckTests</c>, <c>RepeatRunCheckTests</c>); the
 /// measured and bound keys are <c>FixtureChecksTests</c>'. A result for anything other than <c>US1.&lt;n&gt;</c> (the
-/// coverage check that tasks.md T092 wires into <c>VehicleChecks</c>) is not this test's; T083's
-/// <c>BepuCoverageVerdictIsRecorded</c> records it.
+/// coverage check that tasks.md T092 wires into <c>VehicleChecks</c>) is not this test's;
+/// <see cref="BepuCoverageVerdictIsRecorded"/> (tasks.md T083) reads it, through the coverage API that
+/// <c>VehicleStreamGeneratorTests</c> settles (<c>CoverageCheck.Scenario</c> and its three conditions, and
+/// <c>CheckResult.Misses</c>, each a <c>CoverageMiss(int Seed, string Condition)</c>).
 /// </para>
 /// <para>
 /// The two adapter tests observe Bepu's <c>Simulation</c> through one member of <c>BepuEngine</c>
@@ -81,6 +83,12 @@ public sealed class BepuServerChecksTests
     private const string ResetNotEquivalent = "ResetNotEquivalent";
     private const string RejectionNotNeutral = "RejectionNotNeutral";
     private const string StepFaulted = "StepFaulted";
+    private const string CoverageNotMet = "CoverageNotMet";
+
+    /// <summary>The generated streams' seeds, 1 to 50 (FR-010), and their names' prefix, <c>vseed-&lt;nnn&gt;</c>.</summary>
+    private const int FirstGeneratedSeed = 1;
+    private const int LastGeneratedSeed = 50;
+    private const string GeneratedPrefix = "vseed-";
 
     /// <summary>The 14 named streams every engine's folder commits (data-model.md, Vehicle scenarios).</summary>
     private static readonly string[] NamedStreams =
@@ -424,6 +432,73 @@ public sealed class BepuServerChecksTests
                 sorted[i].Equals(expected[i]),
                 $"Bepu's mesh and the core's triangles first differ at sorted position {i} of {sorted.Length}: Bepu {sorted[i]}, the core {expected[i]}");
         }
+    }
+
+    /// <summary>
+    /// US2 scenario 12 and FR-010 on Bepu's server build (tasks.md T083, T092): "On a candidate, a miss makes it Failed
+    /// (<c>CoverageNotMet</c>), naming the same [seed and condition]". A real engine's verdict is evidence, never a test
+    /// assertion, so which verdict Bepu earns is not asserted. Given Bepu's server build, When <c>VehicleChecks.Run</c>
+    /// runs with its default seeds (1 to 50), Then its results hold exactly one coverage entry
+    /// (<c>CoverageCheck.Scenario</c>), the last, after US1 scenarios 1 to 11, recording a verdict that is <c>Pass</c> or
+    /// <c>Fail</c> (never <c>NotRun</c>) and its misses (the selection report's <c>coverage</c> member,
+    /// <c>{verdict, misses}</c>): every miss names a seed of 1 to 50 and one of the check's three conditions, in seed
+    /// order. A <c>Pass</c> carries no failure and no miss. A <c>Fail</c> carries either <c>CoverageNotMet</c>, with at
+    /// least one miss and the first miss's seed and condition as its details, or <c>StepFaulted</c> naming a generated
+    /// stream <c>vseed-&lt;nnn&gt;</c> of seeds 1 to 50, its step and its fault.
+    /// </summary>
+    [Fact]
+    public void BepuCoverageVerdictIsRecorded()
+    {
+        var results = Results.Value;
+        var coverage = Assert.Single(results, r => r.Scenario == CoverageCheck.Scenario);
+        Assert.True(
+            results.Count == Scenarios.Length + 1 && results[^1].Scenario == CoverageCheck.Scenario,
+            $"VehicleChecks.Run gave [{string.Join(", ", results.Select(r => r.Scenario))}] for Bepu, not US1 scenarios 1 to 11 then the coverage check");
+        Assert.True(
+            coverage.Verdict is CheckVerdict.Pass or CheckVerdict.Fail,
+            $"Bepu's coverage check recorded the verdict {coverage.Verdict}; a check that ran records Pass or Fail");
+
+        string[] conditions = [CoverageCheck.PathCondition, CoverageCheck.ContactCondition, CoverageCheck.AirborneCondition];
+        var misses = coverage.Misses;
+        for (var i = 0; i < misses.Count; i++)
+        {
+            var miss = misses[i];
+            Assert.True(miss.Seed is >= FirstGeneratedSeed and <= LastGeneratedSeed, $"Bepu's coverage miss {i} names seed {miss.Seed}, not one of {FirstGeneratedSeed} to {LastGeneratedSeed}");
+            Assert.True(conditions.Contains(miss.Condition, StringComparer.Ordinal), $"Bepu's coverage miss {i} names the condition \"{miss.Condition}\", not one of the check's three");
+            Assert.True(i == 0 || misses[i - 1].Seed <= miss.Seed, $"Bepu's coverage misses are not in seed order: miss {i - 1} names seed {misses[i - 1].Seed}, miss {i} seed {miss.Seed}");
+        }
+
+        if (coverage.Verdict == CheckVerdict.Pass)
+        {
+            Assert.Null(coverage.Failure);
+            Assert.True(misses.Count == 0, $"Bepu's coverage check passed with {misses.Count} misses");
+            return;
+        }
+
+        var failure = Assert.IsType<CheckFailure>(coverage.Failure);
+        string[] allowed = [CoverageNotMet, StepFaulted];
+        Assert.True(
+            allowed.Contains(failure.Reason, StringComparer.Ordinal),
+            $"Bepu's coverage check failed with {failure.Reason}, not one of {string.Join(", ", allowed)}");
+        if (failure.Reason == CoverageNotMet)
+        {
+            Assert.True(misses.Count > 0, "Bepu's coverage check failed with CoverageNotMet and recorded no miss");
+            Assert.Equal(misses[0].Seed, failure.Seed);
+            Assert.Equal(misses[0].Condition, failure.Condition);
+            return;
+        }
+
+        // A step of a generated stream faulted: the failure names the stream, the step and the fault.
+        var stream = failure.Stream;
+        Assert.NotNull(stream);
+        Assert.True(
+            stream.StartsWith(GeneratedPrefix, StringComparison.Ordinal)
+                && stream.Length == GeneratedPrefix.Length + 3
+                && int.TryParse(stream.AsSpan(GeneratedPrefix.Length), NumberStyles.None, CultureInfo.InvariantCulture, out var seed)
+                && seed is >= FirstGeneratedSeed and <= LastGeneratedSeed,
+            $"Bepu's coverage StepFaulted names the stream {stream}, not a generated stream vseed-<nnn> of seeds {FirstGeneratedSeed} to {LastGeneratedSeed}");
+        Assert.True(failure.Step is not null, $"Bepu's coverage StepFaulted on {stream} names no step");
+        Assert.False(string.IsNullOrEmpty(failure.Fault), $"Bepu's coverage StepFaulted on {stream} names no fault");
     }
 
     // ---------------------------------------------------------------- helpers

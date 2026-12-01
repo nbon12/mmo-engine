@@ -116,6 +116,39 @@ fit check writes, so each component it blocks is a `LicenseNotAllowed` reason be
 and the status stays NotTested, the first in FR-037's order. Every blocked component goes to the
 decision record's `amendmentCandidates`.
 
+## API
+
+In `MmoEngine.SimCore.Vehicles.Selection.License` (tasks.md T084 to T086a settle the names, T093 builds them):
+
+- `SpdxExpression.TryParse(string, out SpdxExpression?)`, its `Passes`, and `SpdxExpression.Check(string? declared)`,
+  null when the expression passes, else its `LicenseFailure` (`LicenseNotAllowed`, `NoLicense`,
+  `UnparseableExpression`).
+- `Inventory.Parse(string json)` (an `InvalidDataException` for text that is not an inventory) and `Inventory.ToJson()`,
+  the canonical text above, ending with a line feed.
+- `Boundary.Parse(string json)` reads `simcore/vehicles/license/boundary.json`; `Boundary.ServerLibraries` is its
+  server set by soname (`libc.so.6`, `libm.so.6`, `ld-linux-x86-64.so.2`, `libgcc_s.so.1`, `libstdc++.so.6`, …);
+  `Boundary.Empty` holds nothing, so every component is classified on its own expression.
+- `LicenseClassifier.Classify(Inventory, Boundary)` returns a `LicenseResult`: `Verdict` (`Pass` or `Blocked`),
+  `Blocked` (`Component`, `Version`, `Expression`, `Reason`), `Boundary` (`Component`, `Expression`, `Evidence`),
+  `ComponentCount` (every component of the inventory, the boundary's included) and `ToJson()`, the [Output](#output)
+  member as canonical JSON.
+- `LicenseOverrides.Parse(string json)` reads `simcore/vehicles/license/overrides.json`, `{ "formatVersion": 1,
+  "overrides": [ { "package", "version", "expression", "evidence" } ] }`, every member a non-empty string (an
+  `InvalidDataException` naming the member an entry lacks or leaves empty); `LicenseOverrides.Empty` names nothing. An
+  override applies to the package of exactly that id and version whose nuspec declares no expression.
+- `NuGetCollector.CollectServer(candidate, depsJsonPath, packagesRoot, repositoryRoot, overrides)` and
+  `NuGetCollector.CollectBrowser(candidate, assetsJsonPath, bootManifestPath, packagesRoot, repositoryRoot, overrides)`
+  return the `nuget` components: `name` and `version` as the deps or assets file writes them, `expression` the
+  nuspec's `<license type="expression">` text (null for a file license or a bare URL), `basis` `nuspec-expression`
+  (also when none is declared) or `nuspec-override`, `origin` `<nuget>/<id lowercased>/<version>/<id
+  lowercased>.nuspec`. A browser package counts when one of its runtime assets' file name without its extension
+  equals that of a `virtualPath` in the boot manifest's `resources.assembly` or `resources.coreAssembly` (.NET 10
+  embeds the manifest in `dotnet.js` between `/*json-start*/` and `/*json-end*/`).
+
+The committed NuGet tree `simcore/vehicles/fixtures/license/nuget/` (a deps file, an assets file, a boot manifest and a
+packages folder) drives `NuGetCollectorTests` and the scan rows of `VehiclesLicenseCommandTests`, which set
+`NUGET_PACKAGES` to its `packages/`.
+
 ## Build settings the scan relies on
 
 - Emscripten builds link with `-sMALLOC=emmalloc` and `-Wl,--trace`; a test asserts the trace has
@@ -127,15 +160,17 @@ decision record's `amendmentCandidates`.
 
 All in process except the collector runs; none needs the network.
 
-- `SpdxTests`: a Theory over the table above, precedence and parentheses.
+- `SpdxTests`: a Theory over the table above, precedence and parentheses, and the `+` and `LicenseRef-*`
+  forms the table does not list.
 - `ClassifierGoldenTests`: committed `simcore/vehicles/fixtures/license/<case>.inventory.json` in,
   `<case>.expected.json` compared byte for byte: all allowed (Pass); a transitive dependency licensed
   `GPL-3.0-only` (Blocked, naming the component and the expression; US2 scenario 10); `dlmalloc` as
   `CC0-1.0`; a Sun-notice musl member as `SunPro`; foldhash as `Zlib`; an unmapped member (`NoLicense`);
   an OS-toolchain component (boundary, not blocking); a NuGet license by file or bare URL (`NoLicense`).
-- `CollectorTests`: a committed path-only Cargo workspace with a `GPL-3.0-only` path dependency (run with
-  an empty `CARGO_HOME`, offline); a committed `project.assets.json`, `deps.json` and `.nuspec` tree;
-  committed `--trace` and depfile excerpts with a small Emscripten table.
+- `NuGetCollectorTests` (slice 1): the committed `project.assets.json`, `deps.json` and `.nuspec` tree, the
+  canonical inventory and the overrides. `CollectorTests` (slice 2): a committed path-only Cargo workspace with a
+  `GPL-3.0-only` path dependency (run with an empty `CARGO_HOME`, offline); committed `--trace` and depfile
+  excerpts with a small Emscripten table.
 - `BoundaryTests` above, and the emmalloc trace assertion in the native tests.
 - The US2 scenario 10 orchestration test: the fixture license input through the selection orchestration
   makes that candidate LicenseBlocked in every mode, evaluates the others and exits 0.

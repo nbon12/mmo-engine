@@ -1,0 +1,177 @@
+{
+  "version": 3,
+  "targets": {
+    "net10.0": {
+      "Fixture.Alpha/1.0.0": {
+        "type": "package",
+        "compile": {
+          "lib/net8.0/Fixture.Alpha.dll": {}
+        },
+        "runtime": {
+          "lib/net8.0/Fixture.Alpha.dll": {}
+        }
+      },
+      "Fixture.Gamma/0.9.0": {
+        "type": "package",
+        "compile": {
+          "lib/net8.0/Fixture.Gamma.dll": {}
+        },
+        "runtime": {
+          "lib/net8.0/Fixture.Gamma.dll": {}
+        }
+      },
+      "MmoEngine.SimCore/1.0.0": {
+        "type": "project",
+        "framework": ".NETCoreApp,Version=v10.0",
+        "compile": {
+          "bin/placeholder/MmoEngine.SimCore.dll": {}
+        },
+        "runtime": {
+          "bin/placeholder/MmoEngine.SimCore.dll": {}
+        }
+      }
+    },
+    "net10.0/browser-wasm": {
+      "Fixture.Alpha/1.0.0": {
+        "type": "package",
+        "compile": {
+          "lib/net8.0/Fixture.Alpha.dll": {}
+        },
+        "runtime": {
+          "lib/net8.0/Fixture.Alpha.dll": {}
+        }
+      },
+      "Fixture.Beta/2.1.0": {
+        "type": "package",
+        "dependencies": {
+          "Fixture.Alpha": "1.0.0"
+        },
+        "compile": {
+          "lib/net8.0/Fixture.Beta.dll": {}
+        },
+        "runtime": {
+          "lib/net8.0/Fixture.Beta.dll": {}
+        }
+      },
+      "Fixture.BuildOnly/1.0.0": {
+        "type": "package",
+        "build": {
+          "build/Fixture.BuildOnly.targets": {}
+        }
+      },
+      "Fixture.FileLicense/1.0.0": {
+        "type": "package",
+        "compile": {
+          "lib/net8.0/Fixture.FileLicense.dll": {}
+        },
+        "runtime": {
+          "lib/net8.0/Fixture.FileLicense.dll": {}
+        }
+      },
+      "MmoEngine.SimCore/1.0.0": {
+        "type": "project",
+        "framework": ".NETCoreApp,Version=v10.0",
+        "compile": {
+          "bin/placeholder/MmoEngine.SimCore.dll": {}
+        },
+        "runtime": {
+          "bin/placeholder/MmoEngine.SimCore.dll": {}
+        }
+      }
+    }
+  },
+  "libraries": {
+    "Fixture.Alpha/1.0.0": {
+      "sha512": "QWxwaGEgZml4dHVyZSBwYWNrYWdlIG9mIHRoZSBsaWNlbnNlIHNjYW4gdGVzdHMsIG5vdCBhIHJlYWwgaGFzaC4=",
+      "type": "package",
+      "path": "fixture.alpha/1.0.0",
+      "files": [
+        ".nupkg.metadata",
+        "fixture.alpha.1.0.0.nupkg.sha512",
+        "fixture.alpha.nuspec",
+        "lib/net8.0/Fixture.Alpha.dll"
+      ]
+    },
+    "Fixture.Beta/2.1.0": {
+      "sha512": "QmV0YSBmaXh0dXJlIHBhY2thZ2Ugb2YgdGhlIGxpY2Vuc2Ugc2NhbiB0ZXN0cywgbm90IGEgcmVhbCBoYXNoLg==",
+      "type": "package",
+      "path": "fixture.beta/2.1.0",
+      "files": [
+        ".nupkg.metadata",
+        "fixture.beta.2.1.0.nupkg.sha512",
+        "fixture.beta.nuspec",
+        "lib/net8.0/Fixture.Beta.dll"
+      ]
+    },
+    "Fixture.BuildOnly/1.0.0": {
+      "sha512": "QnVpbGRPbmx5IGZpeHR1cmUgcGFja2FnZSBvZiB0aGUgbGljZW5zZSBzY2FuIHRlc3RzLCBub3QgYSBoYXNoLg==",
+      "type": "package",
+      "path": "fixture.buildonly/1.0.0",
+      "files": [
+        ".nupkg.metadata",
+        "build/Fixture.BuildOnly.targets",
+        "fixture.buildonly.1.0.0.nupkg.sha512",
+        "fixture.buildonly.nuspec"
+      ]
+    },
+    "Fixture.FileLicense/1.0.0": {
+      "sha512": "RmlsZUxpY2Vuc2UgZml4dHVyZSBwYWNrYWdlIG9mIHRoZSBsaWNlbnNlIHNjYW4gdGVzdHMsIG5vdCBhIGhhc2gu",
+      "type": "package",
+      "path": "fixture.filelicense/1.0.0",
+      "files": [
+        ".nupkg.metadata",
+        "LICENSE.txt",
+        "fixture.filelicense.1.0.0.nupkg.sha512",
+        "fixture.filelicense.nuspec",
+        "lib/net8.0/Fixture.FileLicense.dll"
+      ]
+    },
+    "Fixture.Gamma/0.9.0": {
+      "sha512": "R2FtbWEgZml4dHVyZSBwYWNrYWdlIG9mIHRoZSBsaWNlbnNlIHNjYW4gdGVzdHMsIG5vdCBhIHJlYWwgaGFzaC4=",
+      "type": "package",
+      "path": "fixture.gamma/0.9.0",
+      "files": [
+        ".nupkg.metadata",
+        "fixture.gamma.0.9.0.nupkg.sha512",
+        "fixture.gamma.nuspec",
+        "lib/net8.0/Fixture.Gamma.dll"
+      ]
+    },
+    "MmoEngine.SimCore/1.0.0": {
+      "type": "project",
+      "path": "../../src/MmoEngine.SimCore/MmoEngine.SimCore.csproj",
+      "msbuildProject": "../../src/MmoEngine.SimCore/MmoEngine.SimCore.csproj"
+    }
+  },
+  "projectFileDependencyGroups": {
+    "net10.0": [
+      "Fixture.Alpha >= 1.0.0",
+      "Fixture.Beta >= 2.1.0",
+      "Fixture.BuildOnly >= 1.0.0",
+      "Fixture.FileLicense >= 1.0.0",
+      "Fixture.Gamma >= 0.9.0",
+      "MmoEngine.SimCore >= 1.0.0"
+    ]
+  },
+  "packageFolders": {
+    "/home/runner/.nuget/packages/": {}
+  },
+  "project": {
+    "version": "1.0.0",
+    "restore": {
+      "projectName": "MmoEngine.SimCore.Vehicles.Fixture.Host",
+      "outputPath": "/home/runner/work/mmo-engine/mmo-engine/src/MmoEngine.SimCore.Vehicles.Fixture.Host/obj/",
+      "projectStyle": "PackageReference"
+    },
+    "frameworks": {
+      "net10.0": {
+        "targetAlias": "net10.0"
+      }
+    },
+    "runtimes": {
+      "browser-wasm": {
+        "#import": []
+      }
+    }
+  }
+}

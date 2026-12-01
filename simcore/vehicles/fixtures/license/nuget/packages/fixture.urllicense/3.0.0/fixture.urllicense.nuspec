@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2011/08/nuspec.xsd">
+  <metadata>
+    <id>Fixture.UrlLicense</id>
+    <version>3.0.0</version>
+    <authors>License scan fixture</authors>
+    <licenseUrl>https://example.com/fixture-url-license.html</licenseUrl>
+    <description>A fixture package of the license scan's NuGet collector tests that declares only a license URL, so it has no expression unless an override names it.</description>
+  </metadata>
+</package>

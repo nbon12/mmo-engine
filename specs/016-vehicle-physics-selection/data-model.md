@@ -264,7 +264,8 @@ the candidate's engine while it generates, as `turning-circle`'s recording gover
 candidate's commands are its own. The coverage conditions (FR-010): every seed has at least one vehicle
 contact event and every vehicle travels at least 50 m (path length, the summed distance between
 consecutive committed centres of mass); at least one seed has a vehicle with all four wheels out of
-contact. On the fixture every seed meets them, with 5 to 17 contact events per seed, every path at least
+contact. `CoverageCheck` reports each miss as `{seed, condition}`, in the order and with the condition texts of
+[selection-report.md](contracts/selection-report.md#fields)'s `coverage` row (tasks.md T083). On the fixture every seed meets them, with 5 to 17 contact events per seed, every path at least
 60.9 m, and 32 seeds with a vehicle's four wheels out of contact, mostly vehicles tipped onto their sides
 (research R21, Risks; 34 with the 0.25 m suspension travel before tasks.md T074).
 

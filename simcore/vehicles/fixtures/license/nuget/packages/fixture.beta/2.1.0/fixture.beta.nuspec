@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+  <metadata>
+    <id>Fixture.Beta</id>
+    <version>2.1.0</version>
+    <authors>License scan fixture</authors>
+    <license type="expression">MIT OR Apache-2.0</license>
+    <licenseUrl>https://licenses.nuget.org/MIT%20OR%20Apache-2.0</licenseUrl>
+    <description>A fixture package of the license scan's NuGet collector tests, licensed by a compound SPDX expression. The server publish carries it; on the browser target its runtime assembly is trimmed away, so the boot manifest does not list it.</description>
+    <dependencies>
+      <group targetFramework="net8.0">
+        <dependency id="Fixture.Alpha" version="1.0.0" exclude="Build,Analyzers" />
+      </group>
+    </dependencies>
+  </metadata>
+</package>

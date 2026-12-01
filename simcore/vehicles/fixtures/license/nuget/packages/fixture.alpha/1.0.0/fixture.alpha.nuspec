@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<package xmlns="http://schemas.microsoft.com/packaging/2012/06/nuspec.xsd">
+  <metadata>
+    <id>Fixture.Alpha</id>
+    <version>1.0.0</version>
+    <authors>License scan fixture</authors>
+    <license type="expression">MIT</license>
+    <licenseUrl>https://licenses.nuget.org/MIT</licenseUrl>
+    <description>A fixture package of the license scan's NuGet collector tests, licensed by an SPDX expression. It has a runtime assembly on both targets, and the browser boot manifest lists it.</description>
+  </metadata>
+</package>

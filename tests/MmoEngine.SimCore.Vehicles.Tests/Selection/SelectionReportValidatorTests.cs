@@ -1,0 +1,970 @@
+using System.Globalization;
+using System.Text;
+using System.Text.Encodings.Web;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using MmoEngine.SimCore.Tests.Support;
+using MmoEngine.SimCore.Vehicles.Selection.Report;
+
+namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
+
+/// <summary>
+/// The selection report's validator (FR-018, SC-001; specs/016-vehicle-physics-selection/contracts/selection-report.md,
+/// Fields, Statuses and "What <c>validate-report</c> checks"; tasks.md T089, T094). FR-018: the report holds one status
+/// per candidate and build mode, and one result per required build of that mode. SC-001's half that a report can hold:
+/// every required build's result names the streams compared on it (<c>streams: {named, generated}</c>), and every
+/// candidate and fixture has exactly one check verdict per US1 scenario 1 to 12. The US2 Independent Test's report half:
+/// "Its report must hold one status for each candidate and build mode, from FR-037's table [...], each with its reason
+/// codes. It must also hold one result for each required build of that mode: Match, Diverged or NotRun."
+/// </summary>
+/// <remarks>
+/// <para>
+/// The valid report is built here, in code (<see cref="ValidReport"/>), with the contract's fields and the shapes of its
+/// example: the three candidates <c>bepu</c> (Diverged in <c>interp-prebuilt</c>, Qualified in <c>interp-relinked</c>,
+/// NotBuilt in <c>aot</c> by a failed AOT publish), <c>jolt</c> (Qualified everywhere, with a boundary component and the
+/// parallel-phase evidence made) and <c>rapier</c> (NotTested everywhere, <c>FitCheckFailed</c> <c>{criterion: "c"}</c>
+/// then <c>LicenseNotAllowed</c> foldhash, its checks <c>NotRun</c>, its builds <c>BuildNotRun</c>); the fixtures
+/// <c>fixture</c> (Qualified) and <c>fixture-perturbed</c> (Diverged, <c>RecordDiverged</c> at step 15 on every required
+/// build); and two <c>fixtureInputs</c>, <c>browser-perturb-step-15</c> and <c>license-gpl-transitive</c>. Its numbers and
+/// fingerprints are placeholders that are only consistent with each other; the validator never reads the repository. The
+/// members tasks.md T106 (<c>server</c>, <c>browser[]</c>) and T113 (<c>divergence[]</c>) add are not in it: those tasks add
+/// them to <see cref="ValidReport"/> together with their rules (T104 extends this class).
+/// </para>
+/// <para>
+/// The API these tests call beyond the contract, settled here (tasks.md T089, T094): in
+/// <c>MmoEngine.SimCore.Vehicles.Selection.Report</c>, <c>SelectionReportValidator.ValidateUtf8(ReadOnlySpan&lt;byte&gt;)</c>
+/// returns the problems as <c>path: problem</c> lines in document order, an empty list for a valid report, as 015's
+/// <c>MeasurementReportValidator.ValidateUtf8</c> does; and <c>simcore vehicles select validate-report &lt;file&gt;</c>
+/// prints exactly those lines on stdout, one per problem, and exits 0 valid, 1 invalid (malformed JSON included, as
+/// <c>$: is not valid JSON (…)</c>) and 2 when the file cannot be read or holds more than 16 MiB, with nothing on stdout.
+/// </para>
+/// <para>
+/// Paths use 015's validator syntax: dot-separated member names and <c>[i]</c> indexes from the report's root, for
+/// example <c>candidates[1].statuses[0].builds[2]</c>. Problems follow 015's wording (<c>is required</c>,
+/// <c>is &lt;value&gt;; must be …</c>, <c>has no …</c>) and the contract's two examples
+/// (<c>candidates[i].checks: missing US1.n</c>, <c>candidates[i].license.server: missing boundary</c>). A defect row asserts
+/// that its line is among the problems: one defect can break a second rule (a candidate removed is also a candidate out
+/// of place), and the valid report shows that no rule fires without a defect. Every report is written into its own
+/// <see cref="TempDirectories"/> directory and the CLI runs in process; nothing is written under <c>simcore/</c>.
+/// </para>
+/// </remarks>
+public sealed partial class SelectionReportValidatorTests
+{
+    private const string BepuFingerprint = "eb60ee52c10d1405";
+    private const string JoltFingerprint = "c0ffee0123456789";
+    private const string RapierFingerprint = "5a1e0f3c9d2b4e67";
+    private const string FixtureFingerprint = "0f1e2d3c4b5a6978";
+    private const string VehicleConfigHash = "9a0b1c2d3e4f5061";
+    private const string SelectionConfigHash = "3c1f0e9a7b2d4856";
+    private const string VectorPin = "DOTNET_PreferredVectorBitWidth=128";
+    private const string VectorPinEffect = "DOTNET_PreferredVectorBitWidth=128: every vector in the server process is 128 bits wide, the core's and every other library's included (research R8)";
+    private const string NotBuiltYet = "the parallel-phase evidence run is not built yet";
+    private const string RapierNotTested = "rapier is NotTested in every mode: its fit check failed criterion (c)";
+    private const string BepuAotFailed = "its browser-host aot build failed";
+
+    /// <summary>
+    /// The start of the parse error <c>simcore</c> logs for a command, option or value it does not know (015's CLI,
+    /// System.CommandLine's text), which also exits 2 and names every unknown token, the file's path included.
+    /// </summary>
+    private const string UnknownArgument = "Unrecognized command or argument";
+
+    /// <summary>The report's size limit: 16 MiB (contracts/selection-report.md, What <c>validate-report</c> checks).</summary>
+    private const int MaxReportBytes = 16 * 1024 * 1024;
+
+    /// <summary>Writes strings with only the escapes JSON requires, so a value a problem line quotes reads as written.</summary>
+    private static readonly JsonSerializerOptions Output = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    /// <summary>The three build modes, in the report's order (FR-018).</summary>
+    private static readonly string[] Modes = ["interp-prebuilt", "interp-relinked", "aot"];
+
+    /// <summary>The required builds of each mode, in order (FR-018; contracts/vehicles-cli.md#build-names).</summary>
+    private static readonly Dictionary<string, string[]> RequiredBuilds = new(StringComparer.Ordinal)
+    {
+        ["interp-prebuilt"] = ["node-interp", "node-interp-nojit", "chromium-worker"],
+        ["interp-relinked"] = ["node-interp-relinked", "node-interp-relinked-nojit", "chromium-worker-relinked"],
+        ["aot"] = ["node-aot", "chromium-worker-aot"],
+    };
+
+    /// <summary>The report's <c>checks[]</c> scenarios, in order: US1 scenarios 1 to 12.</summary>
+    private static readonly string[] Scenarios = [.. Enumerable.Range(1, 12).Select(n => $"US1.{n}")];
+
+    /// <summary>
+    /// A passing check per US1 scenario 1 to 12: its stream and its measured values and bounds under the contract's names
+    /// (contracts/selection-report.md#check-values).
+    /// </summary>
+    private static readonly PassingCheck[] PassingValues =
+    [
+        new("US1.1", "flat-accel-30hz", [("fractionOfTopSpeed", 0.998), ("overshootFraction", 0.0), ("maxTiltDeg", 1.5), ("wheelsInContact", 4.0)], [("minFractionOfTopSpeed", 0.95), ("maxOvershootFraction", 0.02), ("maxTiltDeg", 10.0), ("minWheelsInContact", 4.0)]),
+        new("US1.2", "brake-to-stop", [("distanceFraction", 1.0625), ("speedAtRest", 0.0), ("maxTiltDeg", 2.25)], [("maxDistanceFraction", 1.2), ("restSpeed", 0.1), ("maxTiltDeg", 10.0)]),
+        new("US1.3", "turning-circle", [("headingChangeDeg", 362.5), ("headingReversals", 0.0), ("maxSpeedError", 0.125), ("radiusError", 0.0625)], [("minHeadingChangeDeg", 360.0), ("maxHeadingReversals", 0.0), ("speedBand", 0.5), ("maxRadiusError", 0.35)]),
+        new("US1.4", "rolling-terrain", [("maxPenetration", 0.00390625), ("finalTiltDeg", 3.5)], [("contactTolerance", 0.03), ("maxTiltDeg", 10.0)]),
+        new("US1.5", "ramp-jump", [("lipAirborneOffsetSteps", 2.0), ("landingPenetration", 0.0078125), ("settleSteps", 12.0), ("landingPastLipMetres", 6.5), ("airbornePhases", 1.0), ("landings", 1.0)], [("lipAirborneWithinSteps", 3.0), ("contactTolerance", 0.03), ("maxSettleSteps", 30.0), ("minAirbornePhases", 1.0), ("minLandings", 1.0)]),
+        new("US1.6", "collide-head-on", [("contactEventOffsetSteps", 0.0), ("maxPenetration", 0.0078125), ("closingSpeedFraction", 0.0), ("contactPairs", 1.0)], [("contactEventOffsetSteps", 0.0), ("contactTolerance", 0.03), ("maxClosingSpeedFraction", 0.05), ("minContactPairs", 1.0)]),
+        new("US1.7", "thin-wall", [("maxPastFarFace", 0.0)], [("maxPastFarFace", 0.0)]),
+        new("US1.8", "flat-accel-30hz", [("differingSteps", 0.0), ("processes", 2.0)], [("maxDifferingSteps", 0.0)]),
+        new("US1.9", "flat-accel-30hz", [("differingSteps", 0.0)], [("maxDifferingSteps", 0.0)]),
+        new("US1.10", "rejected-commands", [("differingSteps", 0.0)], [("maxDifferingSteps", 0.0)]),
+        new("US1.11", "rejected-commands", [("differingSteps", 0.0)], [("maxDifferingSteps", 0.0)]),
+        new("US1.12", "steady-8", [("lockCalls", 0.0)], [("maxLockCalls", 0.0)]),
+    ];
+
+    /// <summary>
+    /// One defect per rule of contracts/selection-report.md's "What <c>validate-report</c> checks" that tasks.md T089 lists,
+    /// by row name: the change made to <see cref="ValidReport"/> and the <c>path: problem</c> line it must give.
+    /// </summary>
+    private static readonly Dictionary<string, Defect> Defects = new(StringComparer.Ordinal)
+    {
+        // Exactly one status per mode, for each candidate and fixture.
+        ["mode-missing"] = new(r => Remove(r, "candidates[1].statuses[2]"), "candidates[1].statuses: has no aot status"),
+
+        // Exactly the three candidates and the two fixtures, in order.
+        ["candidate-missing"] = new(r => Remove(r, "candidates[1]"), "candidates: has no jolt candidate"),
+        ["candidate-out-of-order"] = new(r => Swap(r, "candidates", 0, 1), "candidates[0].candidate: is \"jolt\"; must be \"bepu\""),
+        ["fixture-missing"] = new(r => Remove(r, "fixtures[1]"), "fixtures: has no fixture-perturbed fixture"),
+        ["fixture-out-of-order"] = new(r => Swap(r, "fixtures", 0, 1), "fixtures[0].candidate: is \"fixture-perturbed\"; must be \"fixture\""),
+
+        // Each status's required builds exactly the mode's (FR-018), each with one result.
+        ["required-build-missing"] = new(r => Remove(r, "candidates[1].statuses[0].builds[2]"), "candidates[1].statuses[0].builds: has no chromium-worker result"),
+        ["required-build-extra"] = new(
+            r => Node(r, "candidates[1].statuses[0].builds").AsArray().Add(Result("node-aot", "Match", 14, 50)),
+            "candidates[1].statuses[0].builds[3].build: is \"node-aot\"; must be node-interp, node-interp-nojit or chromium-worker"),
+
+        // Each status consistent with its reasons under the table's order.
+        ["qualified-with-a-reason"] = new(
+            r => Node(r, "candidates[1].statuses[0].reasons").AsArray().Add(RecordDiverged("chromium-worker", "vseed-001", 40)),
+            "candidates[1].statuses[0].reasons: must be empty when the status is Qualified"),
+        ["status-not-its-first-reasons-row"] = new(
+            r => Set(r, "fixtures[1].statuses[0].status", "Failed"),
+            "fixtures[1].statuses[0].status: is \"Failed\"; its first reason RecordDiverged gives Diverged"),
+        ["status-not-its-first-reasons-row-in-table-order"] = new(
+            r => Set(r, "candidates[2].statuses[1].status", "LicenseBlocked"),
+            "candidates[2].statuses[1].status: is \"LicenseBlocked\"; its first reason FitCheckFailed gives NotTested"),
+        ["status-without-a-reason"] = new(
+            r => Set(r, "candidates[0].statuses[0].reasons", new JsonArray()),
+            "candidates[0].statuses[0].reasons: must not be empty when the status is Diverged"),
+
+        // Every reason's details present for its code.
+        ["reason-missing-a-detail"] = new(
+            r => Remove(r, "fixtures[1].statuses[0].reasons[0].details.fields"),
+            "fixtures[1].statuses[0].reasons[0].details.fields: is required for RecordDiverged"),
+        ["license-reason-missing-a-detail"] = new(
+            r => Remove(r, "candidates[2].statuses[0].reasons[1].details.expression"),
+            "candidates[2].statuses[0].reasons[1].details.expression: is required for LicenseNotAllowed"),
+        ["build-reason-missing-a-detail"] = new(
+            r => Remove(r, "candidates[0].statuses[2].reasons[0].details.lastLines"),
+            "candidates[0].statuses[2].reasons[0].details.lastLines: is required for BuildFailed"),
+
+        // The fit check present for Rapier with six criteria.
+        ["rapier-with-five-criteria"] = new(r => Remove(r, "candidates[2].fitCheck.criteria.e"), "candidates[2].fitCheck.criteria: has no criterion e"),
+        ["rapier-without-a-fit-check"] = new(r => Set(r, "candidates[2].fitCheck", null), "candidates[2].fitCheck: is required for rapier"),
+
+        // parallelEvidence for every candidate and fixture (FR-027).
+        ["candidate-without-parallel-evidence"] = new(r => Remove(r, "candidates[0].parallelEvidence"), "candidates[0].parallelEvidence: is required"),
+        ["fixture-without-parallel-evidence"] = new(r => Remove(r, "fixtures[1].parallelEvidence"), "fixtures[1].parallelEvidence: is required"),
+        ["made-with-threads-not-1-and-4"] = new(
+            r => Set(r, "candidates[1].parallelEvidence.threads", new JsonArray(1, 2)),
+            "candidates[1].parallelEvidence.threads: is [1,2]; must be [1,4]"),
+        ["made-without-threads"] = new(
+            r => Remove(r, "candidates[1].parallelEvidence.threads"),
+            "candidates[1].parallelEvidence.threads: is required when made is true"),
+        ["made-without-same-hashes"] = new(
+            r => Remove(r, "candidates[1].parallelEvidence.sameHashes"),
+            "candidates[1].parallelEvidence.sameHashes: is required when made is true"),
+        ["not-made-without-a-reason"] = new(
+            r => Remove(r, "candidates[0].parallelEvidence.reason"),
+            "candidates[0].parallelEvidence.reason: is required when made is false"),
+        ["documented-with-a-null-citation"] = new(
+            r => Set(r, "candidates[1].parallelEvidence.citation", null),
+            "candidates[1].parallelEvidence.citation: is required when documented is true"),
+        ["documented-without-a-citation"] = new(
+            r => Remove(r, "candidates[1].parallelEvidence.citation"),
+            "candidates[1].parallelEvidence.citation: is required when documented is true"),
+
+        // Bepu's top-level vectorPin, null for every other candidate and the fixtures (research R8).
+        ["bepu-without-its-vector-pin"] = new(r => Remove(r, "candidates[0].vectorPin"), "candidates[0].vectorPin: is required for bepu"),
+        ["bepu-with-a-null-vector-pin"] = new(r => Set(r, "candidates[0].vectorPin", null), "candidates[0].vectorPin: is required for bepu"),
+        ["jolt-with-a-vector-pin"] = new(
+            r => Set(r, "candidates[1].vectorPin", VectorPin),
+            $"candidates[1].vectorPin: is \"{VectorPin}\"; must be null for jolt"),
+        ["fixture-with-a-vector-pin"] = new(
+            r => Set(r, "fixtures[0].vectorPin", VectorPin),
+            $"fixtures[0].vectorPin: is \"{VectorPin}\"; must be null for fixture"),
+
+        // Exactly one checks[] entry per US1 scenario 1 to 12, in order, a NotRun one with its reason.
+        ["check-missing"] = new(r => Remove(r, "candidates[0].checks[2]"), "candidates[0].checks: missing US1.3"),
+        ["fixture-check-missing"] = new(r => Remove(r, "fixtures[0].checks[11]"), "fixtures[0].checks: missing US1.12"),
+        ["check-twice"] = new(
+            r => Node(r, "candidates[1].checks").AsArray().Insert(3, Node(r, "candidates[1].checks[2]").DeepClone()),
+            "candidates[1].checks: holds US1.3 twice"),
+        ["check-out-of-order"] = new(r => Swap(r, "candidates[1].checks", 2, 3), "candidates[1].checks: US1.4 comes before US1.3"),
+        ["not-run-check-without-a-reason"] = new(
+            r => Remove(r, "candidates[2].checks[0].reason"),
+            "candidates[2].checks[0].reason: is required when the verdict is NotRun"),
+
+        // streams on every required build's result (SC-001).
+        ["result-without-streams"] = new(
+            r => Remove(r, "candidates[1].statuses[0].builds[0].streams"),
+            "candidates[1].statuses[0].builds[0].streams: is required"),
+        ["not-run-result-without-streams"] = new(
+            r => Remove(r, "fixtureInputs[1].statuses[0].builds[0].streams"),
+            "fixtureInputs[1].statuses[0].builds[0].streams: is required"),
+
+        // Every license target with verdict, blocked[], boundary[] and componentCount.
+        ["license-with-a-boundary-count"] = new(
+            r =>
+            {
+                Remove(r, "candidates[1].license.server.boundary");
+                Node(r, "candidates[1].license.server").AsObject()["boundaryCount"] = 1;
+            },
+            "candidates[1].license.server: missing boundary"),
+        ["license-without-a-verdict"] = new(r => Remove(r, "candidates[1].license.browser.verdict"), "candidates[1].license.browser: missing verdict"),
+        ["license-without-blocked"] = new(r => Remove(r, "candidates[2].license.server.blocked"), "candidates[2].license.server: missing blocked"),
+        ["license-without-a-component-count"] = new(r => Remove(r, "fixtures[0].license.server.componentCount"), "fixtures[0].license.server: missing componentCount"),
+        ["license-without-a-target"] = new(r => Remove(r, "candidates[0].license.browser"), "candidates[0].license: missing browser"),
+
+        // A non-negative seconds on every builds[] entry that ran, and null on one that did not.
+        ["ran-with-negative-seconds"] = new(r => Set(r, "candidates[1].builds[0].seconds", -1), "candidates[1].builds[0].seconds: is -1; must be at least 0"),
+        ["ran-without-seconds"] = new(r => Remove(r, "candidates[1].builds[0].seconds"), "candidates[1].builds[0].seconds: is required for a build that ran"),
+        ["failed-with-null-seconds"] = new(r => Set(r, "candidates[0].builds[2].seconds", null), "candidates[0].builds[2].seconds: is required for a build that ran"),
+        ["not-run-with-seconds"] = new(
+            r => Set(r, "candidates[2].builds[0].seconds", 3.5),
+            "candidates[2].builds[0].seconds: is 3.5; must be null for a build that did not run"),
+
+        // fingerprint present, consistent with the top-level fingerprints and each candidate's identity, streams in path order.
+        ["no-fingerprint"] = new(r => Remove(r, "fingerprint"), "fingerprint: is required"),
+        ["fingerprint-vehicle-rules-revision"] = new(
+            r => Set(r, "fingerprint.vehicleRulesRevision", 2),
+            "fingerprint.vehicleRulesRevision: is 2; must equal vehicleRulesRevision 1"),
+        ["fingerprint-vehicle-config"] = new(
+            r => Set(r, "fingerprint.vehicleConfig", "0000000000000000"),
+            $"fingerprint.vehicleConfig: is \"0000000000000000\"; must equal vehicleConfigFingerprint \"{VehicleConfigHash}\""),
+        ["fingerprint-selection-config"] = new(
+            r => Set(r, "fingerprint.selectionConfig", "0000000000000000"),
+            $"fingerprint.selectionConfig: is \"0000000000000000\"; must equal selectionConfigFingerprint \"{SelectionConfigHash}\""),
+        ["fingerprint-engine"] = new(
+            r => Set(r, "fingerprint.engines[1].fingerprint", "0000000000000000"),
+            $"fingerprint.engines[1].fingerprint: is \"0000000000000000\"; must equal candidates[1].identity.fingerprint \"{JoltFingerprint}\""),
+        ["fingerprint-streams-out-of-path-order"] = new(
+            r => Swap(r, "fingerprint.streams", 0, 1),
+            "fingerprint.streams: simcore/vehicles/streams/bepu/flat-accel-30hz.mmrs comes before simcore/vehicles/streams/bepu/brake-to-stop.mmrs"),
+
+        // fixtureInputs[] in name order, each with one status per mode.
+        ["fixture-inputs-out-of-name-order"] = new(r => Swap(r, "fixtureInputs", 0, 1), "fixtureInputs: license-gpl-transitive comes before browser-perturb-step-15"),
+        ["fixture-input-mode-missing"] = new(r => Remove(r, "fixtureInputs[0].statuses[1]"), "fixtureInputs[0].statuses: has no interp-relinked status"),
+
+        // No absolute path and no clock time in any string.
+        ["absolute-path"] = new(
+            r => Set(r, "candidates[0].statuses[2].reasons[0].details.lastLines[49]", "/home/runner/work/mmo-engine/src/Host.cs(12,5): error CS0103"),
+            "candidates[0].statuses[2].reasons[0].details.lastLines[49]: holds an absolute path"),
+        ["absolute-windows-path"] = new(
+            r => Set(r, "candidates[2].checks[0].reason", "not run: its log is C:\\runner\\work\\select.log"),
+            "candidates[2].checks[0].reason: holds an absolute path"),
+        ["clock-time"] = new(
+            r => Set(r, "candidates[2].checks[1].reason", "not run: the run stopped at 2026-12-01T03:33:07Z"),
+            "candidates[2].checks[1].reason: holds a clock time"),
+        ["time-of-day"] = new(
+            r => Set(r, "fixtures[0].parallelEvidence.reason", "not made: the run stopped at 03:33:07"),
+            "fixtures[0].parallelEvidence.reason: holds a clock time"),
+
+        // Every enumerated value known.
+        ["unknown-status"] = new(
+            r => Set(r, "candidates[1].statuses[0].status", "Pending"),
+            "candidates[1].statuses[0].status: is \"Pending\"; must be Qualified, Diverged, Failed, NotBuilt, NotTested or LicenseBlocked"),
+        ["unknown-reason-code"] = new(
+            r => Set(r, "fixtures[1].statuses[0].reasons[0].code", "Exploded"),
+            "fixtures[1].statuses[0].reasons[0].code: is \"Exploded\"; must be a reason code of FR-037"),
+        ["unknown-build-result"] = new(
+            r => Set(r, "candidates[1].statuses[0].builds[0].result", "Skipped"),
+            "candidates[1].statuses[0].builds[0].result: is \"Skipped\"; must be Match, Diverged or NotRun"),
+        ["unknown-check-verdict"] = new(
+            r => Set(r, "candidates[1].checks[0].verdict", "Skipped"),
+            "candidates[1].checks[0].verdict: is \"Skipped\"; must be Pass, Fail or NotRun"),
+        ["unknown-build-outcome"] = new(
+            r => Set(r, "candidates[1].builds[0].outcome", "Cancelled"),
+            "candidates[1].builds[0].outcome: is \"Cancelled\"; must be Built, BuildFailed, BuildTimedOut or BuildNotRun"),
+        ["unknown-license-verdict"] = new(
+            r => Set(r, "candidates[1].license.server.verdict", "Unknown"),
+            "candidates[1].license.server.verdict: is \"Unknown\"; must be Pass or Blocked"),
+        ["unknown-mode"] = new(
+            r => Set(r, "candidates[1].statuses[0].mode", "interp"),
+            "candidates[1].statuses[0].mode: is \"interp\"; must be interp-prebuilt, interp-relinked or aot"),
+    };
+
+    /// <summary>One row per defect, by name.</summary>
+    public static TheoryData<string> DefectRows => [.. Defects.Keys];
+
+    /// <summary>
+    /// FR-018, SC-001 and the contract's "a valid fixture report passing": Given the valid report of this class (three
+    /// candidates and two fixtures, each with one status per mode, one result with its <c>streams</c> per required build,
+    /// one check per US1 scenario 1 to 12, its license per target, its <c>parallelEvidence</c> and <c>vectorPin</c>; a
+    /// <c>fingerprint</c> that agrees with the top-level fingerprints and each candidate's identity; two status inputs in
+    /// name order), When it is validated, Then <c>SelectionReportValidator.ValidateUtf8</c> gives no problem and
+    /// <c>simcore vehicles select validate-report</c> exits 0 with nothing on stdout.
+    /// </summary>
+    [Fact]
+    public void AValidFixtureReportPasses()
+    {
+        using var directory = TempDirectories.Create("selection-report-valid");
+        var path = Write(directory, ValidReport());
+
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(path));
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "select", "validate-report", path);
+
+        Assert.True(problems.Count == 0, $"the valid report has problems:{Environment.NewLine}{string.Join(Environment.NewLine, problems)}");
+        Assert.True(exit == 0, $"validate-report on the valid report exited {exit}, not 0; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(string.Empty, stdout);
+    }
+
+    /// <summary>
+    /// Every rule of contracts/selection-report.md's "What <c>validate-report</c> checks" that tasks.md T089 lists, one row
+    /// per defect: Given the valid report with the row's one defect (a mode missing for a candidate; a candidate or
+    /// fixture missing or out of order; a status with a required build missing or extra; a Qualified status with a
+    /// reason; a status not matching its first reason's row; a reason missing a detail; Rapier without six fit-check
+    /// criteria; a candidate or fixture without <c>parallelEvidence</c>; <c>made</c> true without <c>threads</c> [1, 4] or
+    /// <c>sameHashes</c>, or false without a <c>reason</c>; <c>documented</c> true without a <c>citation</c>; Bepu without its
+    /// <c>vectorPin</c>, or another candidate or a fixture with one; <c>checks[]</c> missing a scenario, holding one twice or
+    /// out of order, or a <c>NotRun</c> check without a <c>reason</c>; a required build's result without <c>streams</c>; a
+    /// <c>license</c> target without <c>boundary</c> (a <c>boundaryCount</c> in its place), <c>verdict</c>, <c>blocked</c>
+    /// or <c>componentCount</c>; a <c>builds[]</c> entry that ran without a non-negative <c>seconds</c>, or one that did not
+    /// run with one; no <c>fingerprint</c>, or one whose revision, configuration fingerprints or engine disagree with the
+    /// report, or whose streams are out of path order; <c>fixtureInputs</c> out of name order or without one status per
+    /// mode; an absolute path or a clock time in a string; an unknown enumerated value), When it is validated, Then
+    /// <c>simcore vehicles select validate-report</c> exits 1, every line it prints is a <c>path: problem</c> line, the
+    /// row's line is among them, and <c>SelectionReportValidator.ValidateUtf8</c> gives exactly the lines the command
+    /// printed.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DefectRows))]
+    public void EachDefectFailsWithItsPathAndProblem(string row)
+    {
+        var defect = Defects[row];
+        var report = ValidReport();
+        defect.Mutate(report);
+        using var directory = TempDirectories.Create("selection-report-defect");
+        var path = Write(directory, report);
+
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "select", "validate-report", path);
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(path));
+
+        Assert.True(exit == 1, $"{row}: validate-report exited {exit}, not 1; stdout: {stdout}; stderr: {stderr}");
+        var lines = Lines(stdout);
+        Assert.All(lines, line => Assert.Matches(ProblemLine(), line));
+        Assert.True(
+            Array.IndexOf(lines, defect.Line) >= 0,
+            $"{row}: the problems do not include{Environment.NewLine}  {defect.Line}{Environment.NewLine}they are:{Environment.NewLine}  {string.Join(Environment.NewLine + "  ", lines)}");
+        Assert.Equal(lines, problems);
+    }
+
+    /// <summary>
+    /// <c>simcore vehicles select validate-report &lt;file&gt;</c>'s exit codes (contracts/vehicles-cli.md#vehicles-commands;
+    /// contracts/selection-report.md, What <c>validate-report</c> checks; FR-037: "It exits 1 when its report fails
+    /// validation"): Given the row's file, When the command runs, Then it exits with the row's code: <c>valid</c>, the
+    /// valid report, 0 with nothing on stdout; <c>two-problems</c>, the valid report without Bepu's
+    /// <c>parallelEvidence</c> and with a <c>vectorPin</c> on <c>fixture</c>, 1 with exactly those two <c>path: problem</c>
+    /// lines in document order; <c>malformed</c>, truncated JSON, 1 with exactly one <c>$: is not valid JSON (…)</c> line;
+    /// <c>missing</c>, a path with no file, 2 with nothing on stdout and the path on stderr; <c>exactly-16-mib</c>, the valid
+    /// report padded with spaces to exactly 16 MiB, 0 (the limit admits it); and <c>over-16-mib</c>, one byte more, 2 with
+    /// nothing on stdout and the path on stderr, read no further than the limit (<c>BoundedRead.ReadAtMost</c>). A refusal
+    /// (exit 2) is the command's own, never 015's parse error, which also exits 2 naming the path.
+    /// </summary>
+    [Theory]
+    [InlineData("valid", 0)]
+    [InlineData("two-problems", 1)]
+    [InlineData("malformed", 1)]
+    [InlineData("missing", 2)]
+    [InlineData("exactly-16-mib", 0)]
+    [InlineData("over-16-mib", 2)]
+    public void ValidateReportExitCodes(string row, int expectedExit)
+    {
+        using var directory = TempDirectories.Create("selection-report-exit");
+        string path;
+        switch (row)
+        {
+            case "valid":
+                path = Write(directory, ValidReport());
+                break;
+            case "two-problems":
+                var report = ValidReport();
+                Remove(report, "candidates[0].parallelEvidence");
+                Set(report, "fixtures[0].vectorPin", VectorPin);
+                path = Write(directory, report);
+                break;
+            case "malformed":
+                path = WriteText(directory, "{\"formatVersion\": 1,");
+                break;
+            case "missing":
+                path = directory.Combine("report.json");
+                break;
+            case "exactly-16-mib":
+                path = WriteText(directory, Padded(ValidReport(), MaxReportBytes));
+                break;
+            case "over-16-mib":
+                path = WriteText(directory, Padded(ValidReport(), MaxReportBytes + 1));
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(row), row, "not a row of this theory");
+        }
+
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "select", "validate-report", path);
+
+        Assert.True(exit == expectedExit, $"{row}: validate-report exited {exit}, not {expectedExit}; stdout: {stdout}; stderr: {stderr}");
+        switch (row)
+        {
+            case "valid" or "exactly-16-mib":
+                Assert.Equal(string.Empty, stdout);
+                break;
+            case "two-problems":
+                Assert.Equal(
+                    $"candidates[0].parallelEvidence: is required\nfixtures[0].vectorPin: is \"{VectorPin}\"; must be null for fixture\n",
+                    stdout);
+                break;
+            case "malformed":
+                var line = Assert.Single(Lines(stdout));
+                Assert.StartsWith("$: is not valid JSON (", line, StringComparison.Ordinal);
+                Assert.EndsWith(")", line, StringComparison.Ordinal);
+                break;
+            default:
+                Assert.Equal(string.Empty, stdout);
+                Assert.Contains(path, stderr, StringComparison.Ordinal);
+
+                // The refusal is the command's own: 015's parser also exits 2 and names the path, as an argument it does not know.
+                Assert.DoesNotContain(UnknownArgument, stderr, StringComparison.Ordinal);
+                break;
+        }
+    }
+
+    /// <summary>
+    /// The valid report: three candidates and two fixtures with every member the contract's Fields table and example give
+    /// them in this slice (Phase 4), and two status inputs, all consistent with each other.
+    /// </summary>
+    private static JsonObject ValidReport() => new()
+    {
+        ["formatVersion"] = 1,
+        ["runnerClass"] = "vehicles-tests",
+        ["commit"] = "local",
+        ["ciRun"] = "local",
+        ["vehicleRulesRevision"] = 1,
+        ["selectionConfigFingerprint"] = SelectionConfigHash,
+        ["vehicleConfigFingerprint"] = VehicleConfigHash,
+        ["modes"] = new JsonArray("interp-prebuilt", "interp-relinked", "aot"),
+        ["fingerprint"] = new JsonObject
+        {
+            ["engines"] = new JsonArray(EngineFingerprint("bepu", BepuFingerprint), EngineFingerprint("jolt", JoltFingerprint), EngineFingerprint("rapier", RapierFingerprint)),
+            ["vehicleRulesRevision"] = 1,
+            ["vehicleConfig"] = VehicleConfigHash,
+            ["selectionConfig"] = SelectionConfigHash,
+            ["streams"] = new JsonArray(
+                StreamChecksum("simcore/vehicles/streams/bepu/brake-to-stop.mmrs", "1f2e3d4c5b6a7980"),
+                StreamChecksum("simcore/vehicles/streams/bepu/flat-accel-30hz.mmrs", "2a3b4c5d6e7f8091"),
+                StreamChecksum("simcore/vehicles/streams/fixture/flat-accel-30hz.mmrs", "3b4c5d6e7f8091a2")),
+        },
+        ["candidates"] = new JsonArray(Bepu(), Jolt(), Rapier()),
+        ["fixtures"] = new JsonArray(Fixture(), FixturePerturbed()),
+        ["fixtureInputs"] = new JsonArray(PerturbedInput(), LicenseInput()),
+    };
+
+    /// <summary>
+    /// Bepu: Diverged in <c>interp-prebuilt</c> (one build's record differed), Qualified in <c>interp-relinked</c>, NotBuilt in
+    /// <c>aot</c> (its AOT publish failed, so the mode's required builds did not run); its vector pin.
+    /// </summary>
+    private static JsonObject Bepu() => Entry(
+        "bepu",
+        "2.5.0-beta.33",
+        BepuFingerprint,
+        fitCheck: null,
+        builds: [HostBuild("interp-prebuilt", "Built", 64.5), HostBuild("interp-relinked", "Built", 70.25), HostBuild("aot", "BuildFailed", 15.5)],
+        license: License(Target("Pass", [], [], 2), Target("Pass", [], [], 2)),
+        checks: PassingChecks(),
+        lockEvidence: LockPassed(),
+        allocation: new JsonObject { ["bytesPer1000Steps"] = null, ["reason"] = "the allocation evidence run is not built yet" },
+        coverage: CoveragePassed(),
+        statuses:
+        [
+            Status(
+                "interp-prebuilt",
+                "Diverged",
+                [RecordDiverged("chromium-worker", "vseed-001", 40)],
+                [Result("node-interp", "Match", 14, 50), Result("node-interp-nojit", "Match", 14, 50), Result("chromium-worker", "Diverged", 14, 50)],
+                Resets("interp-prebuilt", "Match")),
+            Qualified("interp-relinked", 14, 50),
+            Status(
+                "aot",
+                "NotBuilt",
+                [
+                    Reason("BuildFailed", new JsonObject { ["build"] = "browser-host aot", ["step"] = "dotnet publish", ["lastLines"] = Lines50("mono-aot-cross output line") }),
+                    Reason("BuildNotRun", new JsonObject { ["build"] = "node-aot", ["reason"] = BepuAotFailed }),
+                    Reason("BuildNotRun", new JsonObject { ["build"] = "chromium-worker-aot", ["reason"] = BepuAotFailed }),
+                ],
+                NotRunResults("aot", BepuAotFailed),
+                NotRunResets("aot", BepuAotFailed)),
+        ],
+        parallelEvidence: NotMade(NotBuiltYet),
+        vectorPin: VectorPinEffect);
+
+    /// <summary>Jolt: Qualified in every mode, its native builds and hosts built, a boundary component, the evidence made.</summary>
+    private static JsonObject Jolt() => Entry(
+        "jolt",
+        "v5.7.0",
+        JoltFingerprint,
+        fitCheck: null,
+        builds:
+        [
+            NativeBuild("server", "Built", 41.25),
+            NativeBuild("browser-module", "Built", 38.0),
+            HostBuild("interp-prebuilt", "Built", 71.5),
+            HostBuild("interp-relinked", "Built", 73.0),
+            HostBuild("aot", "Built", 95.25),
+        ],
+        license: License(
+            Target(
+                "Pass",
+                [],
+                [new JsonObject { ["component"] = "libstdc++6", ["expression"] = "GPL-3.0-or-later WITH GCC-exception-3.1", ["evidence"] = "mapped by the core-only server process" }],
+                440),
+            Target("Pass", [], [], 211)),
+        checks: PassingChecks(),
+        lockEvidence: LockPassed(),
+        allocation: new JsonObject { ["bytesPer1000Steps"] = 0 },
+        coverage: CoveragePassed(),
+        statuses: [Qualified("interp-prebuilt", 14, 50), Qualified("interp-relinked", 14, 50), Qualified("aot", 14, 50)],
+        parallelEvidence: new JsonObject
+        {
+            ["documented"] = true,
+            ["citation"] = "Jolt Docs/Architecture.md, Deterministic Simulation",
+            ["made"] = true,
+            ["threads"] = new JsonArray(1, 4),
+            ["sameHashes"] = true,
+        },
+        vectorPin: null);
+
+    /// <summary>
+    /// Rapier: NotTested in every mode, <c>FitCheckFailed</c> <c>{criterion: "c"}</c> then <c>LicenseNotAllowed</c> for the
+    /// component criterion (c)'s scan blocked on both targets; no build, check or agreement ran.
+    /// </summary>
+    private static JsonObject Rapier() => Entry(
+        "rapier",
+        "0.36.1",
+        RapierFingerprint,
+        fitCheck: new JsonObject
+        {
+            ["order"] = new JsonArray("c", "b", "d", "f", "a", "e"),
+            ["criteria"] = new JsonObject
+            {
+                ["a"] = Criterion("fail", notEvaluated: true, "not evaluated: criterion (c) failed"),
+                ["b"] = Criterion("pass", notEvaluated: false, "rapier3d =0.36.1 with enhanced-determinism, simd8 off, no patch, every crate checksummed, every build command --locked"),
+                ["c"] = Criterion("fail", notEvaluated: false, "foldhash 0.2.0 is Zlib on server and browser"),
+                ["d"] = Criterion("pass", notEvaluated: false, "no shared file names the Rapier library, namespace or adapter types"),
+                ["e"] = Criterion("fail", notEvaluated: true, "not evaluated: criterion (c) failed"),
+                ["f"] = Criterion("pass", notEvaluated: false, "412 non-blank lines"),
+            },
+        },
+        builds:
+        [
+            NotRunBuild("server", null),
+            NotRunBuild("browser-module", null),
+            NotRunBuild("browser-host", "interp-prebuilt"),
+            NotRunBuild("browser-host", "interp-relinked"),
+            NotRunBuild("browser-host", "aot"),
+        ],
+        license: License(Target("Blocked", [Foldhash()], [], 49), Target("Blocked", [Foldhash()], [], 41)),
+        checks: NotRunChecks(RapierNotTested),
+        lockEvidence: null,
+        allocation: null,
+        coverage: null,
+        statuses: [.. Modes.Select(mode => (JsonNode)Status(
+            mode,
+            "NotTested",
+            [
+                Reason("FitCheckFailed", new JsonObject { ["criterion"] = "c" }),
+                Reason("LicenseNotAllowed", new JsonObject { ["component"] = "foldhash", ["version"] = "0.2.0", ["expression"] = "Zlib" }),
+            ],
+            NotRunResults(mode, "skipped: NotTested decides every mode"),
+            NotRunResets(mode, "skipped: NotTested decides every mode")))],
+        parallelEvidence: NotMade(RapierNotTested),
+        vectorPin: null);
+
+    /// <summary>The fixture with no fault: Qualified in every mode.</summary>
+    private static JsonObject Fixture() => Entry(
+        "fixture",
+        "fixture-1",
+        FixtureFingerprint,
+        fitCheck: null,
+        builds: [HostBuild("interp-prebuilt", "Built", 52.5), HostBuild("interp-relinked", "Built", 55.0), HostBuild("aot", "Built", 80.75)],
+        license: License(Target("Pass", [], [], 0), Target("Pass", [], [], 0)),
+        checks: PassingChecks(),
+        lockEvidence: LockPassed(),
+        allocation: new JsonObject { ["bytesPer1000Steps"] = 0 },
+        coverage: CoveragePassed(),
+        statuses: [Qualified("interp-prebuilt", 14, 50), Qualified("interp-relinked", 14, 50), Qualified("aot", 14, 50)],
+        parallelEvidence: NotMade("the fixture engine steps single-threaded and has no parallel phase"),
+        vectorPin: null);
+
+    /// <summary>
+    /// The fixture with <c>browser-perturb-step-15</c>: Diverged in every mode, <c>RecordDiverged</c> at step 15 of
+    /// <c>flat-accel-30hz</c> on every required build, naming <c>vehicles[0].position.x</c> (US2 scenario 9).
+    /// </summary>
+    private static JsonObject FixturePerturbed() => Entry(
+        "fixture-perturbed",
+        "fixture-1",
+        FixtureFingerprint,
+        fitCheck: null,
+        builds: [HostBuild("interp-prebuilt", "Built", 52.5), HostBuild("interp-relinked", "Built", 55.0), HostBuild("aot", "Built", 80.75)],
+        license: License(Target("Pass", [], [], 0), Target("Pass", [], [], 0)),
+        checks: PassingChecks(),
+        lockEvidence: LockPassed(),
+        allocation: new JsonObject { ["bytesPer1000Steps"] = 0 },
+        coverage: CoveragePassed(),
+        statuses: [.. Modes.Select(mode => (JsonNode)Perturbed(mode, 14, 50))],
+        parallelEvidence: NotMade("the fixture engine steps single-threaded and has no parallel phase"),
+        vectorPin: null);
+
+    /// <summary>The <c>browser-perturb-step-15</c> status input: Diverged in every mode, its agreement on <c>flat-accel-30hz</c> only.</summary>
+    private static JsonObject PerturbedInput() => new()
+    {
+        ["input"] = "browser-perturb-step-15",
+        ["statuses"] = new JsonArray([.. Modes.Select(mode => (JsonNode)Perturbed(mode, 1, 0))]),
+    };
+
+    /// <summary>
+    /// The <c>license-gpl-transitive</c> status input: LicenseBlocked in every mode, its agreement phase skipped, each
+    /// required build <c>NotRun</c> with the skip as its reason and no <c>BuildNotRun</c> (contracts/selection-report.md#statuses).
+    /// </summary>
+    private static JsonObject LicenseInput() => new()
+    {
+        ["input"] = "license-gpl-transitive",
+        ["statuses"] = new JsonArray([.. Modes.Select(mode => (JsonNode)Status(
+            mode,
+            "LicenseBlocked",
+            [Reason("LicenseNotAllowed", new JsonObject { ["component"] = "copyleft-dependency", ["version"] = "1.0.0", ["expression"] = "GPL-3.0-only" })],
+            NotRunResults(mode, "skipped: LicenseBlocked decides every mode"),
+            NotRunResets(mode, "skipped: LicenseBlocked decides every mode")))]),
+    };
+
+    /// <summary>A candidate's or fixture's entry, its members in the contract example's order.</summary>
+    private static JsonObject Entry(
+        string candidate,
+        string release,
+        string fingerprint,
+        JsonNode? fitCheck,
+        JsonNode[] builds,
+        JsonObject license,
+        JsonArray checks,
+        JsonNode? lockEvidence,
+        JsonNode? allocation,
+        JsonNode? coverage,
+        JsonNode[] statuses,
+        JsonObject parallelEvidence,
+        string? vectorPin) => new()
+        {
+            ["candidate"] = candidate,
+            ["identity"] = new JsonObject { ["engine"] = candidate.StartsWith("fixture", StringComparison.Ordinal) ? "fixture" : candidate, ["release"] = release, ["fingerprint"] = fingerprint },
+            ["fitCheck"] = fitCheck,
+            ["builds"] = new JsonArray(builds),
+            ["license"] = license,
+            ["checks"] = checks,
+            ["lock"] = lockEvidence,
+            ["allocation"] = allocation,
+            ["coverage"] = coverage,
+            ["statuses"] = new JsonArray(statuses),
+            ["parallelEvidence"] = parallelEvidence,
+            ["vectorPin"] = vectorPin,
+        };
+
+    private static JsonObject EngineFingerprint(string engine, string fingerprint) => new() { ["engine"] = engine, ["fingerprint"] = fingerprint };
+
+    private static JsonObject StreamChecksum(string path, string checksum) => new() { ["path"] = path, ["checksum"] = checksum };
+
+    /// <summary>A browser host's publish outcome in one mode (<c>builds[]</c>).</summary>
+    private static JsonObject HostBuild(string mode, string outcome, double seconds) => new()
+    {
+        ["target"] = "browser-host",
+        ["mode"] = mode,
+        ["outcome"] = outcome,
+        ["seconds"] = seconds,
+    };
+
+    /// <summary>A native build's outcome, which has no mode (<c>builds[]</c>).</summary>
+    private static JsonObject NativeBuild(string target, string outcome, double seconds) => new()
+    {
+        ["target"] = target,
+        ["mode"] = null,
+        ["outcome"] = outcome,
+        ["seconds"] = seconds,
+    };
+
+    /// <summary>A build that did not run: <c>BuildNotRun</c> with its reason and <c>seconds</c> null.</summary>
+    private static JsonObject NotRunBuild(string target, string? mode) => new()
+    {
+        ["target"] = target,
+        ["mode"] = mode,
+        ["outcome"] = "BuildNotRun",
+        ["seconds"] = null,
+        ["reason"] = RapierNotTested,
+    };
+
+    private static JsonObject License(JsonObject server, JsonObject browser) => new() { ["server"] = server, ["browser"] = browser };
+
+    /// <summary>One target's license result, in the shape of contracts/license-scan.md#output.</summary>
+    private static JsonObject Target(string verdict, JsonNode[] blocked, JsonNode[] boundary, int componentCount) => new()
+    {
+        ["verdict"] = verdict,
+        ["blocked"] = new JsonArray(blocked),
+        ["boundary"] = new JsonArray(boundary),
+        ["componentCount"] = componentCount,
+    };
+
+    private static JsonObject Foldhash() => new()
+    {
+        ["component"] = "foldhash",
+        ["version"] = "0.2.0",
+        ["expression"] = "Zlib",
+        ["reason"] = "LicenseNotAllowed",
+    };
+
+    private static JsonObject Criterion(string verdict, bool notEvaluated, string evidence) => new()
+    {
+        ["verdict"] = verdict,
+        ["notEvaluated"] = notEvaluated,
+        ["evidence"] = evidence,
+    };
+
+    /// <summary>One passing check per US1 scenario 1 to 12, in order.</summary>
+    private static JsonArray PassingChecks() => new JsonArray([.. PassingValues.Select(check => (JsonNode)new JsonObject
+    {
+        ["scenario"] = check.Scenario,
+        ["stream"] = check.Stream,
+        ["verdict"] = "Pass",
+        ["measured"] = Values(check.Measured),
+        ["bounds"] = Values(check.Bounds),
+    })]);
+
+    /// <summary>One check per US1 scenario 1 to 12 that did not run, each with <paramref name="reason"/>.</summary>
+    private static JsonArray NotRunChecks(string reason) => new JsonArray([.. Scenarios.Select(scenario => (JsonNode)new JsonObject
+    {
+        ["scenario"] = scenario,
+        ["stream"] = null,
+        ["verdict"] = "NotRun",
+        ["measured"] = new JsonObject(),
+        ["bounds"] = new JsonObject(),
+        ["reason"] = reason,
+    })]);
+
+    private static JsonObject Values((string Name, double Value)[] values)
+    {
+        var members = new JsonObject();
+        foreach (var (name, value) in values)
+        {
+            members[name] = value;
+        }
+
+        return members;
+    }
+
+    private static JsonObject LockPassed() => new()
+    {
+        ["verdict"] = "Pass",
+        ["counted"] = new JsonArray(),
+        ["linkedLockSymbols"] = new JsonArray(),
+        ["nativeAllocations"] = 0,
+    };
+
+    private static JsonObject CoveragePassed() => new() { ["verdict"] = "Pass", ["misses"] = new JsonArray() };
+
+    /// <summary>Parallel-phase evidence not documented and not made, with <paramref name="reason"/>.</summary>
+    private static JsonObject NotMade(string reason) => new()
+    {
+        ["documented"] = false,
+        ["citation"] = null,
+        ["made"] = false,
+        ["reason"] = reason,
+    };
+
+    /// <summary>A status in one mode.</summary>
+    private static JsonObject Status(string mode, string status, JsonNode[] reasons, JsonNode[] builds, JsonNode[] reset) => new()
+    {
+        ["mode"] = mode,
+        ["status"] = status,
+        ["reasons"] = new JsonArray(reasons),
+        ["builds"] = new JsonArray(builds),
+        ["reset"] = new JsonArray(reset),
+    };
+
+    /// <summary>A Qualified status: every required build Match on the given streams, every reset Match, no reason.</summary>
+    private static JsonObject Qualified(string mode, int named, int generated) => Status(
+        mode,
+        "Qualified",
+        [],
+        [.. RequiredBuilds[mode].Select(build => (JsonNode)Result(build, "Match", named, generated))],
+        Resets(mode, "Match"));
+
+    /// <summary>
+    /// The perturbed fixture's status in one mode: Diverged, <c>RecordDiverged</c> at step 15 of <c>flat-accel-30hz</c> on
+    /// every required build, the resets Match (the full runs are perturbed, the windows are not).
+    /// </summary>
+    private static JsonObject Perturbed(string mode, int named, int generated) => Status(
+        mode,
+        "Diverged",
+        [.. RequiredBuilds[mode].Select(build => (JsonNode)RecordDiverged(build, "flat-accel-30hz", 15))],
+        [.. RequiredBuilds[mode].Select(build => (JsonNode)Result(build, "Diverged", named, generated))],
+        Resets(mode, "Match"));
+
+    /// <summary>A required build's result that ran, with the streams compared on it (SC-001).</summary>
+    private static JsonObject Result(string build, string result, int named, int generated) => new()
+    {
+        ["build"] = build,
+        ["result"] = result,
+        ["streams"] = new JsonObject { ["named"] = named, ["generated"] = generated },
+    };
+
+    /// <summary>Every required build of <paramref name="mode"/> <c>NotRun</c> with <paramref name="reason"/>, no stream compared.</summary>
+    private static JsonNode[] NotRunResults(string mode, string reason) =>
+    [
+        .. RequiredBuilds[mode].Select(build => (JsonNode)new JsonObject
+        {
+            ["build"] = build,
+            ["result"] = "NotRun",
+            ["reason"] = reason,
+            ["streams"] = new JsonObject { ["named"] = 0, ["generated"] = 0 },
+        }),
+    ];
+
+    private static JsonNode[] Resets(string mode, string result) =>
+        [.. RequiredBuilds[mode].Select(build => (JsonNode)new JsonObject { ["build"] = build, ["result"] = result })];
+
+    private static JsonNode[] NotRunResets(string mode, string reason) =>
+        [.. RequiredBuilds[mode].Select(build => (JsonNode)new JsonObject { ["build"] = build, ["result"] = "NotRun", ["reason"] = reason })];
+
+    private static JsonObject Reason(string code, JsonObject details) => new() { ["code"] = code, ["details"] = details };
+
+    private static JsonObject RecordDiverged(string build, string stream, int step) => Reason(
+        "RecordDiverged",
+        new JsonObject { ["build"] = build, ["stream"] = stream, ["step"] = step, ["fields"] = new JsonArray("vehicles[0].position.x") });
+
+    /// <summary>Fifty numbered lines, as a failed build's <c>lastLines</c>.</summary>
+    private static JsonArray Lines50(string prefix) =>
+        new JsonArray([.. Enumerable.Range(71, 50).Select(n => (JsonNode)string.Create(CultureInfo.InvariantCulture, $"{prefix} {n} of 120"))]);
+
+    /// <summary>The node at <paramref name="path"/> (015's validator syntax).</summary>
+    /// <exception cref="ArgumentException">The path names no node of the report.</exception>
+    private static JsonNode Node(JsonNode root, string path)
+    {
+        var current = root;
+        foreach (var step in Steps(path))
+        {
+            current = Child(current, step, path);
+        }
+
+        return current;
+    }
+
+    /// <summary>Sets the member or element at <paramref name="path"/>, adding a member the object does not have.</summary>
+    private static void Set(JsonNode root, string path, JsonNode? value)
+    {
+        var steps = Steps(path);
+        var parent = root;
+        foreach (var step in steps.Take(steps.Count - 1))
+        {
+            parent = Child(parent, step, path);
+        }
+
+        if (steps[^1].Member is { } name)
+        {
+            parent.AsObject()[name] = value;
+        }
+        else
+        {
+            parent.AsArray()[steps[^1].Index] = value;
+        }
+    }
+
+    /// <summary>Removes the member or element at <paramref name="path"/>.</summary>
+    private static void Remove(JsonNode root, string path)
+    {
+        var steps = Steps(path);
+        var parent = root;
+        foreach (var step in steps.Take(steps.Count - 1))
+        {
+            parent = Child(parent, step, path);
+        }
+
+        if (steps[^1].Member is { } name)
+        {
+            if (!parent.AsObject().Remove(name))
+            {
+                throw new ArgumentException($"\"{path}\" is not a path in the report.", nameof(path));
+            }
+        }
+        else
+        {
+            parent.AsArray().RemoveAt(steps[^1].Index);
+        }
+    }
+
+    /// <summary>Swaps the elements <paramref name="i"/> and <paramref name="j"/> of the array at <paramref name="path"/>.</summary>
+    private static void Swap(JsonNode root, string path, int i, int j)
+    {
+        var array = Node(root, path).AsArray();
+        var first = array[i]!.DeepClone();
+        var second = array[j]!.DeepClone();
+        array[i] = second;
+        array[j] = first;
+    }
+
+    private static JsonNode Child(JsonNode node, PathStep step, string path) =>
+        (step.Member is { } name ? node.AsObject()[name] : node.AsArray()[step.Index])
+        ?? throw new ArgumentException($"\"{path}\" is not a path in the report.", nameof(path));
+
+    /// <summary>The steps of a path: each dot-separated member name, then its <c>[i]</c> indexes.</summary>
+    private static List<PathStep> Steps(string path)
+    {
+        var steps = new List<PathStep>();
+        foreach (var segment in path.Split('.'))
+        {
+            var bracket = segment.IndexOf('[', StringComparison.Ordinal);
+            steps.Add(new PathStep(bracket < 0 ? segment : segment[..bracket], 0));
+            while (bracket >= 0)
+            {
+                var close = segment.IndexOf(']', bracket);
+                steps.Add(new PathStep(null, int.Parse(segment[(bracket + 1)..close], NumberStyles.None, CultureInfo.InvariantCulture)));
+                bracket = segment.IndexOf('[', close);
+            }
+        }
+
+        return steps;
+    }
+
+    /// <summary>Writes <paramref name="report"/> as compact UTF-8 JSON with no byte order mark and returns its path.</summary>
+    private static string Write(TempDirectory directory, JsonNode report) => WriteText(directory, report.ToJsonString(Output));
+
+    private static string WriteText(TempDirectory directory, string text)
+    {
+        var path = directory.Combine("report.json");
+        File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return path;
+    }
+
+    /// <summary><paramref name="report"/>'s JSON followed by spaces, so the file is exactly <paramref name="bytes"/> bytes long.</summary>
+    private static string Padded(JsonNode report, int bytes)
+    {
+        var json = report.ToJsonString(Output);
+        var length = Encoding.UTF8.GetByteCount(json);
+        Assert.True(length < bytes, $"the valid report is {length} bytes, not under {bytes}");
+        return json + new string(' ', bytes - length);
+    }
+
+    private static string[] Lines(string text) => text.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>A <c>path: problem</c> line: a path with no space, a colon, a space and the problem.</summary>
+    [GeneratedRegex(@"^\S+: \S.*$", RegexOptions.CultureInvariant)]
+    private static partial Regex ProblemLine();
+
+    /// <summary>One step of a path: a member name, or an array index when <see cref="Member"/> is null.</summary>
+    private readonly record struct PathStep(string? Member, int Index);
+
+    /// <summary>A defect row: the change made to the valid report and the <c>path: problem</c> line it must give.</summary>
+    private sealed record Defect(Action<JsonNode> Mutate, string Line);
+
+    /// <summary>A passing check: its scenario, the stream its values come from, and its measured values and bounds by name.</summary>
+    private sealed record PassingCheck(string Scenario, string Stream, (string Name, double Value)[] Measured, (string Name, double Value)[] Bounds);
+}

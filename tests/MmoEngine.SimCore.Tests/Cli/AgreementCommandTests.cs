@@ -119,16 +119,22 @@ public sealed class AgreementCommandTests
 
     public static TheoryData<string> TablesMismatchCases => ["flipped-bit", "error-file"];
 
-    /// <summary>Rows (case, the NOT COMPARABLE line, with <c>&lt;work&gt;</c> standing for the work directory).</summary>
+    /// <summary>
+    /// Rows (case, the NOT COMPARABLE line, with <c>&lt;work&gt;</c> standing for the work directory). The unknown
+    /// manifest version is 3, one past the newest readable one, since 016 made manifest version 2 readable
+    /// (specs/016-vehicle-physics-selection/contracts/vehicles-cli.md#manifest-version-2, "Manifest version 1";
+    /// tasks.md T082a). A version 1 manifest naming recorded stream 2 keeps 015's line: each manifest is checked
+    /// against its own version's formats.
+    /// </summary>
     public static TheoryData<string, string> NotComparableWorkCases => new()
     {
         { "rules-revision", "NOT COMPARABLE work <work>: rules revision 2 in the work directory; this core implements rules revision 1" },
         { "recorded-stream-format", "NOT COMPARABLE work <work>: recorded stream format version 2 in the work directory; this reader supports version 1" },
-        { "manifest-format", "NOT COMPARABLE work <work>: manifest format version 2 in the work directory; this reader supports version 1" },
-        { "manifest-format-reshaped", "NOT COMPARABLE work <work>: manifest format version 2 in the work directory; this reader supports version 1" },
+        { "manifest-format", "NOT COMPARABLE work <work>: manifest format version 3 in the work directory; this reader supports versions 1 and 2" },
+        { "manifest-format-reshaped", "NOT COMPARABLE work <work>: manifest format version 3 in the work directory; this reader supports versions 1 and 2" },
         {
             "manifest-format-and-rules",
-            "NOT COMPARABLE work <work>: manifest format version 2 in the work directory; this reader supports version 1\n"
+            "NOT COMPARABLE work <work>: manifest format version 3 in the work directory; this reader supports versions 1 and 2\n"
                 + "NOT COMPARABLE work <work>: rules revision 2 in the work directory; this core implements rules revision 1"
         },
     };
@@ -843,20 +849,26 @@ public sealed class AgreementCommandTests
     /// node-interp build diverges on flat-run-30hz (one ulp at step 15) and whose node-interp-nojit and
     /// chromium-worker builds equal the server, and whose <c>manifest.json</c> has (<c>rules-revision</c>)
     /// <c>rulesRevision</c> 2, (<c>recorded-stream-format</c>) <c>formats.recordedStream</c> 2,
-    /// (<c>manifest-format</c>) <c>formatVersion</c> 2, or (<c>manifest-format-reshaped</c>) <c>formatVersion</c>
-    /// 2 with no <c>formats</c> member and a <c>rulesRevision</c> that is a string, a manifest of another format
+    /// (<c>manifest-format</c>) <c>formatVersion</c> 3, or (<c>manifest-format-reshaped</c>) <c>formatVersion</c>
+    /// 3 with no <c>formats</c> member and a <c>rulesRevision</c> that is a string, a manifest of another format
     /// version whose other versions are not where version 1 puts them, or (<c>manifest-format-and-rules</c>)
-    /// <c>formatVersion</c> 2 with no <c>formats</c> and <c>rulesRevision</c> 2, which is still compared, When
+    /// <c>formatVersion</c> 3 with no <c>formats</c> and <c>rulesRevision</c> 2, which is still compared, When
     /// <c>agreement compare</c> runs, Then it exits 2, stdout is exactly the lines of
     /// <paramref name="expectedLine"/> (one per difference, in the contract's order, each naming the work
     /// directory and both values), then <c>agreement: not comparable</c>, with no build line and no <c>DIVERGED</c> report, and no
     /// <c>report/</c> is written: a work directory from other rules is refused instead of reporting the
-    /// divergence it holds, and nothing is compared or written.
+    /// divergence it holds, and nothing is compared or written. The unknown manifest version is 3, not 2, because
+    /// 016 reads manifest versions 1 and 2 (specs/016-vehicle-physics-selection/contracts/vehicles-cli.md#manifest-version-2,
+    /// "Manifest version 1"; tasks.md T082a), so the line names both readable versions; the
+    /// <c>recorded-stream-format</c> row, a version 1 manifest naming recorded stream 2, keeps 015's
+    /// <c>this reader supports version 1</c>, because a manifest is checked against its own version's formats.
     /// </summary>
     [Theory]
     [MemberData(nameof(NotComparableWorkCases))]
     public void WorkDirectoryFromAnotherRulesRevisionIsNotComparable(string caseName, string expectedLine)
     {
+        // One past the newest manifest version the reader accepts (016: versions 1 and 2).
+        const int UnknownManifestVersion = 3;
         using var work = PreparePerturbed();
         var manifestPath = work.Combine(ManifestFile);
         var manifest = ReadJson(manifestPath);
@@ -869,15 +881,15 @@ public sealed class AgreementCommandTests
                 Child(manifest, "formats", ManifestFile)["recordedStream"] = 2;
                 break;
             case "manifest-format":
-                manifest["formatVersion"] = 2;
+                manifest["formatVersion"] = UnknownManifestVersion;
                 break;
             case "manifest-format-reshaped":
-                manifest["formatVersion"] = 2;
+                manifest["formatVersion"] = UnknownManifestVersion;
                 Assert.True(manifest.Remove("formats"), $"{ManifestFile} has no formats member to remove");
                 manifest["rulesRevision"] = "one";
                 break;
             case "manifest-format-and-rules":
-                manifest["formatVersion"] = 2;
+                manifest["formatVersion"] = UnknownManifestVersion;
                 Assert.True(manifest.Remove("formats"), $"{ManifestFile} has no formats member to remove");
                 manifest["rulesRevision"] = 2;
                 break;

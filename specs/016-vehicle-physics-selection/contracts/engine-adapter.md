@@ -260,7 +260,11 @@ host's engine factory (`new BatchStepper(32, factory)`) and to `StreamRunner`:
 `BatchStepper`'s changes: a vehicle configuration loaded with `LoadVehicleConfig` makes `Reset` read a
 version 2 state; `StepQueued` then applies each queued command to the first vehicle (lowest ID) and the
 neutral input to every other vehicle and character; its records use the version 2 record layout. With no
-vehicle configuration it behaves exactly as in 015.
+vehicle configuration it behaves exactly as in 015. The hosts call `LoadVehicleConfig` after `LoadConfig`, since the
+guard checks the block at the configuration's step rate; like every load call it discards the world, so after a
+refused block (`ConfigInvalid`, one `path: message` line per error) `StepQueued` returns `NotReady` until the next
+loads and `Reset`. `BatchStepper` owns the engine of each world it builds: it disposes the previous one when it builds
+a new world, and is `IDisposable` to dispose the last (Ownership above; `BatchStepperVehicleTests`).
 
 **The `fixture-perturbed` candidate** (fault `browser-perturb-step-15`, identity-preserving) is the
 fixture engine whose browser builds perturb `vehicles[0].position.x` by one ulp at step 15 of
@@ -288,7 +292,9 @@ Additive changes in `tools/agreement/` (research R15):
 | `web/worker.mjs` | keeps `addEventListener('message', …)` and never sets `self.onmessage` before importing `dotnet.js` |
 | `lib/measure-vehicles.mjs` (new) | the vehicle measurement: download, cold starts and step costs per candidate and mode ([selection-report.md](selection-report.md#measurements)) |
 
-A `.windows` file is, per window in order, `u32 startStep | u32 recordCount | records (layout 2)`.
+A `.windows` file is, per window in order, `u32 startStep | u32 recordCount | records (layout 2)`. The server's,
+`server/<stream>.windows`, is its records cut into windows of the stream's `windowSteps` from its initial step S₀ (start
+steps S₀, S₀ + W, …, the last window shorter when W does not divide the step count).
 
 ## Engine identity
 
