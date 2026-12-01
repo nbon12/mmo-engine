@@ -16,6 +16,14 @@ namespace MmoEngine.SimCore.Cli.Agreement;
 /// and is refused when opened; <c>collision-missing</c> pairs flat-run-30hz with
 /// <see cref="SmallCollisionFile"/>, whose checksum it does not name.
 /// </summary>
+/// <remarks>
+/// A manifest version 2 work directory (016, specs/016-vehicle-physics-selection/contracts/vehicles-cli.md#manifest-version-2,
+/// <c>refusals[]</c>) builds five refusals from the version 2 stream <c>flat-accel-30hz</c>, at the version 2 header's
+/// offsets: the same <c>unsupported-version</c> and <c>rules-revision</c>, <c>vehicle-rules-revision</c> (its
+/// <c>u32 vehicleRulesRevision</c> at offset 12 raised by one), <c>engine-identity</c> (its <c>u64 engineFingerprint</c>
+/// at offset 56 with the lowest bit flipped), each with its trailer rewritten, and <c>collision-missing</c>, refused at
+/// the version 2 <c>collisionChecksum</c>'s offset 84.
+/// </remarks>
 internal static class RefusalFixtures
 {
     /// <summary>The refusal of a stream in another format version.</summary>
@@ -33,9 +41,30 @@ internal static class RefusalFixtures
     /// <summary>What a build's refusal of <c>collision-missing</c> must contain.</summary>
     public const string CollisionMissingExpected = "collisionChecksum at offset 36";
 
+    /// <summary>The refusal of a version 2 stream recorded under another vehicle rules revision (016).</summary>
+    public const string VehicleRulesRevisionName = "vehicle-rules-revision";
+
+    /// <summary>The refusal of a version 2 stream recorded with another engine identity (016).</summary>
+    public const string EngineIdentityName = "engine-identity";
+
+    /// <summary>What a build's refusal of <c>vehicle-rules-revision</c> must contain.</summary>
+    public const string VehicleRulesRevisionExpected = "vehicleRulesRevision at offset 12";
+
+    /// <summary>What a build's refusal of <c>engine-identity</c> must contain.</summary>
+    public const string EngineIdentityExpected = "engine at offset 22";
+
+    /// <summary>What a build's refusal of a version 2 <c>collision-missing</c> must contain.</summary>
+    public const string CollisionMissingExpectedV2 = "collisionChecksum at offset 84";
+
     private const int VersionOffset = 4;
 
     private const int RulesRevisionOffset = 8;
+
+    /// <summary>The version 2 header's <c>u32 vehicleRulesRevision</c>.</summary>
+    private const int VehicleRulesRevisionOffset = 12;
+
+    /// <summary>The version 2 header's <c>u64 engineFingerprint</c>.</summary>
+    private const int EngineFingerprintOffset = 56;
 
     private const int TrailerLength = 8;
 
@@ -69,6 +98,35 @@ internal static class RefusalFixtures
     {
         var copy = stream.ToArray();
         BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(RulesRevisionOffset), SimCoreVersion.RulesRevision + 1u);
+        return Retrailered(copy);
+    }
+
+    /// <summary>
+    /// A copy of the version 2 <paramref name="stream"/> with its <c>u32 vehicleRulesRevision</c> at offset 12 one past
+    /// the core's and its trailer rewritten, so the file decodes and is refused when opened (016).
+    /// </summary>
+    public static byte[] VehicleRulesRevision(ReadOnlySpan<byte> stream)
+    {
+        var copy = stream.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(VehicleRulesRevisionOffset), SimCoreVersion.VehicleRulesRevision + 1u);
+        return Retrailered(copy);
+    }
+
+    /// <summary>
+    /// A copy of the version 2 <paramref name="stream"/> with the lowest bit of its <c>u64 engineFingerprint</c> at
+    /// offset 56 flipped and its trailer rewritten, so the file decodes and names another engine identity (016).
+    /// </summary>
+    public static byte[] EngineIdentity(ReadOnlySpan<byte> stream)
+    {
+        var copy = stream.ToArray();
+        var fingerprint = BinaryPrimitives.ReadUInt64LittleEndian(copy.AsSpan(EngineFingerprintOffset));
+        BinaryPrimitives.WriteUInt64LittleEndian(copy.AsSpan(EngineFingerprintOffset), fingerprint ^ 1UL);
+        return Retrailered(copy);
+    }
+
+    /// <summary><paramref name="copy"/> with its trailer rewritten as the XxHash64 (seed 0) of every byte before it.</summary>
+    private static byte[] Retrailered(byte[] copy)
+    {
         var body = copy.AsSpan(0, copy.Length - TrailerLength);
         BinaryPrimitives.WriteUInt64LittleEndian(copy.AsSpan(body.Length), XxHash64.HashToUInt64(body));
         return copy;

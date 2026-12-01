@@ -34,11 +34,22 @@ internal sealed class WorkDirectory
     /// <inheritdoc cref="BatchConfigFile"/>
     public const string BatchCommandsFile = "commands.bin";
 
+    /// <summary>A version 2 batchable stream's vehicle config block (016), which the runners pass to <c>LoadVehicleConfig</c>.</summary>
+    public const string BatchVehicleConfigFile = "vehicle-config.bin";
+
+    /// <summary>
+    /// The engine identity a vehicle work directory was prepared for (016, specs/016-vehicle-physics-selection/contracts/vehicles-cli.md#vehicle-work-directory):
+    /// <c>{ "engine", "release", "fingerprint" }</c>.
+    /// </summary>
+    public const string EngineIdentityFile = "engine/identity.json";
+
     private const string StreamExtension = ".mmrs";
 
     private const string RecordsExtension = ".records";
 
     private const string ErrorExtension = ".error.txt";
+
+    private const string WindowsExtension = ".windows";
 
     private const string TablesFileName = "tables.bin";
 
@@ -70,6 +81,15 @@ internal sealed class WorkDirectory
 
     /// <summary><c>&lt;build&gt;/&lt;stream&gt;.error.txt</c>, written instead of records when the build threw.</summary>
     public static string ErrorFile(string build, string stream) => build + "/" + stream + ErrorExtension;
+
+    /// <summary>
+    /// <c>&lt;build&gt;/&lt;stream&gt;.windows</c> (016), a build's windowed runs, or <c>server/…</c> for the server's records
+    /// cut into windows: per window in order, <c>u32 startStep | u32 recordCount | records (layout 2)</c>.
+    /// </summary>
+    public static string WindowsFile(string build, string stream) => build + "/" + stream + WindowsExtension;
+
+    /// <summary><c>&lt;build&gt;/&lt;stream&gt;.windows.error.txt</c> (016), written instead of windows when the build threw.</summary>
+    public static string WindowsErrorFile(string build, string stream) => build + "/" + stream + WindowsExtension + ErrorExtension;
 
     /// <summary><c>&lt;build&gt;/tables.bin</c>, a build's table results.</summary>
     public static string TablesFile(string build) => build + "/" + TablesFileName;

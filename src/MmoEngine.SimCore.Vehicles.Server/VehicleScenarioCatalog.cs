@@ -424,8 +424,8 @@ public sealed class VehicleScenario
             ? null
             : new ScenarioDefinition(Name, rate, _durationSeconds ?? throw new InvalidOperationException($"{Name} has characters and no fixed duration."), _characters)
                 .Build(config, world);
-        var spawned = Spawn(compiledVehicles, world);
-        var initialState = InitialState(characterPlan, weaponSlots, spawned);
+        var spawned = Spawn(_spawns, compiledVehicles, world);
+        var initialState = InitialState(Name, characterPlan, weaponSlots, spawned);
 
         var drive = _drive(new VehicleDriveSetup(compiledVehicles, rate));
         var count = spawned.Length;
@@ -589,17 +589,18 @@ public sealed class VehicleScenario
     }
 
     /// <summary>
-    /// The row's vehicles, upright at <c>SpawnCompression</c> with their four wheels in contact: each centre of
-    /// mass at the height where every wheel's ray meets the ground under it with that compression (the highest
-    /// such height where the ground is not level), moving at its speed along its forward axis, each wheel's spin
-    /// that speed over the wheel radius.
+    /// The vehicles of <paramref name="spawns"/>, upright at <c>SpawnCompression</c> with their four wheels in
+    /// contact: each centre of mass at the height where every wheel's ray meets the ground under it with that
+    /// compression (the highest such height where the ground is not level), moving at its speed along its forward
+    /// axis, each wheel's spin that speed over the wheel radius. <see cref="VehicleStreamGenerator"/> spawns its
+    /// vehicles the same way.
     /// </summary>
-    private VehicleState[] Spawn(CompiledVehicleConfig vehicles, CollisionWorld world)
+    internal static VehicleState[] Spawn(VehicleSpawn[] spawns, CompiledVehicleConfig vehicles, CollisionWorld world)
     {
-        var spawned = new VehicleState[_spawns.Length];
-        for (var i = 0; i < _spawns.Length; i++)
+        var spawned = new VehicleState[spawns.Length];
+        for (var i = 0; i < spawns.Length; i++)
         {
-            var spawn = _spawns[i];
+            var spawn = spawns[i];
             var (dx, dz, orientation) = Course.Orientation(spawn.Heading);
             var speed = spawn.AtTopSpeed ? vehicles.TopSpeed : spawn.Speed;
 
@@ -638,10 +639,11 @@ public sealed class VehicleScenario
     }
 
     /// <summary>
-    /// The canonical version 2 initial state at step 0: the characters' version 1 part as 015's scenario
-    /// definition builds it (none when <paramref name="characterPlan"/> is null), then the vehicles, no event.
+    /// The canonical version 2 initial state at step 0 of the stream <paramref name="name"/>: the characters'
+    /// version 1 part as 015's scenario definition builds it (none when <paramref name="characterPlan"/> is null),
+    /// then the vehicles, no event.
     /// </summary>
-    private byte[] InitialState(RecordedStream? characterPlan, int weaponSlots, VehicleState[] spawned)
+    internal static byte[] InitialState(string name, RecordedStream? characterPlan, int weaponSlots, VehicleState[] spawned)
     {
         CharacterState[] characters = [];
         WeaponState[] weapons = [];
@@ -676,7 +678,7 @@ public sealed class VehicleScenario
             out _);
         if (fault.Code != StepFaultCode.None || written != state.Length)
         {
-            throw new InvalidOperationException($"{Name}'s initial state does not serialise: {fault.Code} at {fault.Path}.");
+            throw new InvalidOperationException($"{name}'s initial state does not serialise: {fault.Code} at {fault.Path}.");
         }
 
         return state;
@@ -686,7 +688,7 @@ public sealed class VehicleScenario
     /// Reads every vehicle record of a committed canonical state version 2 into <paramref name="vehicles"/>, at the
     /// contract's offsets (contracts/vehicle-formats.md#vehicle-record-112-bytes), checking only its count.
     /// </summary>
-    private static void ReadVehicles(ReadOnlySpan<byte> state, VehicleState[] vehicles)
+    internal static void ReadVehicles(ReadOnlySpan<byte> state, VehicleState[] vehicles)
     {
         var p = StateSerializer.V1PartLength(state);
         var count = BinaryPrimitives.ReadUInt16LittleEndian(state[p..]);

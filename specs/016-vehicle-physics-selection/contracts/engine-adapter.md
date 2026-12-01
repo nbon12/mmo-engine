@@ -263,8 +263,13 @@ neutral input to every other vehicle and character; its records use the version 
 vehicle configuration it behaves exactly as in 015. The hosts call `LoadVehicleConfig` after `LoadConfig`, since the
 guard checks the block at the configuration's step rate; like every load call it discards the world, so after a
 refused block (`ConfigInvalid`, one `path: message` line per error) `StepQueued` returns `NotReady` until the next
-loads and `Reset`. `BatchStepper` owns the engine of each world it builds: it disposes the previous one when it builds
-a new world, and is `IDisposable` to dispose the last (Ownership above; `BatchStepperVehicleTests`).
+loads and `Reset`. `LoadConfig` discards a loaded vehicle configuration, which was checked at the previous rate, and
+`LoadVehicleConfig` returns `NotReady` (text length 0) when no configuration is loaded or the stepper has no engine
+factory. `BatchStepper` owns the engine of each world it builds: it disposes the previous one when it builds
+a new world (and the new one when that world's constructor refuses it), and is `IDisposable` to dispose the last
+(Ownership above; `BatchStepperVehicleTests`); after `Dispose` the load calls throw `ObjectDisposedException`. An
+engine that refuses `Load` or `Begin` makes `Reset` throw `InvalidOperationException`, as `SimWorld` does, leaving
+no world to step.
 
 **The `fixture-perturbed` candidate** (fault `browser-perturb-step-15`, identity-preserving) is the
 fixture engine whose browser builds perturb `vehicles[0].position.x` by one ulp at step 15 of

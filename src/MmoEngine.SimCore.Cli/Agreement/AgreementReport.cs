@@ -12,6 +12,12 @@ namespace MmoEngine.SimCore.Cli.Agreement;
 /// mismatching table row or the missing results' message; all written through <see cref="AtomicFile"/>. With
 /// <c>--summary</c>, a <c>## SimCore agreement</c> Markdown section is appended to the file in one write.
 /// </summary>
+/// <remarks>
+/// For a manifest version 2 work directory (016) a build may also diverge after a restart, its windows differing from
+/// the server's (<c>ResetDiverged</c>): its <c>RESET DIVERGED</c> line is printed after its first record report, if it
+/// has one, and written to <c>report/divergences/&lt;build&gt;/&lt;stream&gt;.windows.txt</c>, and <c>agreement.json</c> lists
+/// the build's reset divergences in <c>resetDiverged</c> beside <c>diverged</c>, which holds record divergences only.
+/// </remarks>
 internal static class AgreementReport
 {
     /// <summary>The report's own format version.</summary>
@@ -32,6 +38,9 @@ internal static class AgreementReport
     /// <summary><c>report/divergences/&lt;build&gt;/tables.txt</c>, relative to the work directory.</summary>
     public static string TablesPath(string build) => DivergencesFolder + "/" + build + "/tables.txt";
 
+    /// <summary><c>report/divergences/&lt;build&gt;/&lt;stream&gt;.windows.txt</c> (016), a reset divergence's line, relative to the work directory.</summary>
+    public static string ResetPath(string build, string stream) => DivergencesFolder + "/" + build + "/" + stream + ".windows.txt";
+
     /// <summary>
     /// The one line of a build's tables result for stdout and the summary when it did not match: the first
     /// mismatch line, or <c>tables: build &lt;b&gt;, results missing: &lt;message&gt;</c>.
@@ -46,13 +55,21 @@ internal static class AgreementReport
     }
 
     /// <summary>
-    /// A diverged build's first report: its first diverged stream's divergence report, or, when only its
-    /// tables diverged, its tables line.
+    /// A diverged build's first report: its first diverged stream's divergence report, followed (016) by its first
+    /// reset divergence's <c>RESET DIVERGED</c> line when it has one; or that line alone when its records matched; or,
+    /// when only its tables diverged, its tables line.
     /// </summary>
     public static string FirstReport(BuildComparison build)
     {
         ArgumentNullException.ThrowIfNull(build);
-        return build.Diverged.Count > 0 ? build.Diverged[0].Comparison.Report : TablesLine(build);
+        var reset = build.Resets.Count > 0 ? build.Resets[0].Line(build.Build) : null;
+        if (build.Diverged.Count > 0)
+        {
+            var report = build.Diverged[0].Comparison.Report;
+            return reset is null ? report : string.Concat(report, "\n", reset);
+        }
+
+        return reset ?? TablesLine(build);
     }
 
     /// <summary>
@@ -69,6 +86,11 @@ internal static class AgreementReport
             foreach (var diverged in build.Diverged)
             {
                 WriteText(work, diverged.ReportPath, diverged.Comparison.Report + "\n");
+            }
+
+            foreach (var reset in build.Resets)
+            {
+                WriteText(work, reset.ReportPath, reset.Line(build.Build) + "\n");
             }
 
             if (build.Tables is { Status: not TablesStatus.Match } tables)
@@ -128,10 +150,25 @@ internal static class AgreementReport
         stream.Flush(flushToDisk: true);
     }
 
-    /// <summary>The summary's first divergence: <c>&lt;stream&gt; at step &lt;k&gt;</c>, <c>tables</c> when only the tables diverged, or <c>none</c>.</summary>
-    private static string FirstDivergence(BuildComparison build) => build.Diverged.Count > 0
-        ? string.Create(CultureInfo.InvariantCulture, $"{build.Diverged[0].Stream} at step {build.Diverged[0].Comparison.FirstDivergentStep}")
-        : build.Status == BuildStatus.Diverged ? "tables" : "none";
+    /// <summary>
+    /// The summary's first divergence: <c>&lt;stream&gt; at step &lt;k&gt;</c>, <c>&lt;stream&gt; restart step &lt;r&gt; at step
+    /// &lt;s&gt;</c> when only its windows diverged (016), <c>tables</c> when only the tables diverged, or <c>none</c>.
+    /// </summary>
+    private static string FirstDivergence(BuildComparison build)
+    {
+        if (build.Diverged.Count > 0)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{build.Diverged[0].Stream} at step {build.Diverged[0].Comparison.FirstDivergentStep}");
+        }
+
+        if (build.Resets.Count > 0)
+        {
+            var reset = build.Resets[0];
+            return string.Create(CultureInfo.InvariantCulture, $"{reset.Stream} restart step {reset.RestartStep} at step {reset.FirstDifferingStep}");
+        }
+
+        return build.Status == BuildStatus.Diverged ? "tables" : "none";
+    }
 
     private static void WriteText(WorkDirectory work, string relative, string text)
     {
@@ -172,6 +209,22 @@ internal static class AgreementReport
                 }
 
                 writer.WriteEndArray();
+                if (result.Vehicle)
+                {
+                    writer.WriteStartArray("resetDiverged");
+                    foreach (var reset in build.Resets)
+                    {
+                        writer.WriteStartObject();
+                        writer.WriteString("stream", reset.Stream);
+                        writer.WriteNumber("restartStep", reset.RestartStep);
+                        writer.WriteNumber("firstDifferingStep", reset.FirstDifferingStep);
+                        writer.WriteString("report", reset.ReportPath);
+                        writer.WriteEndObject();
+                    }
+
+                    writer.WriteEndArray();
+                }
+
                 writer.WriteStartObject("tables");
                 writer.WriteString("status", tables.Status.ToString());
                 writer.WriteString("firstMismatch", tables.FirstMismatch);

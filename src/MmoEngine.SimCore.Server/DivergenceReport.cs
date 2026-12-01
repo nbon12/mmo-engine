@@ -59,12 +59,39 @@ public static class DivergenceReport
         string build,
         ReadOnlySpan<byte> serverRecords,
         ReadOnlySpan<byte> buildRecords,
-        IReadOnlyList<ulong> expectedHashes)
+        IReadOnlyList<ulong> expectedHashes) =>
+        CompareBuild(stream, build, serverRecords, buildRecords, expectedHashes, 1);
+
+    /// <summary>
+    /// <see cref="CompareBuild(string, string, ReadOnlySpan{byte}, ReadOnlySpan{byte}, IReadOnlyList{ulong})"/> over
+    /// records of <paramref name="recordLayout"/> (016, specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#api):
+    /// layout 1 is 015's <c>u32 step | u32 stateLength | state | u64 hash</c>, and layout 2 adds <c>u64 v1PartHash</c>
+    /// and holds canonical state version 2, whose fields, the vehicles' included, the report reads with the same
+    /// version (<see cref="StateFieldReader.Read(ReadOnlySpan{byte}, int)"/>), so a version 2 state is never read with
+    /// version 1 rules. In layout 2 the two records' <c>v1PartHash</c> are compared with their hashes, and when they
+    /// differ the report's hash line is followed by <c>  v1PartHash  server &lt;x16&gt;  &lt;build&gt; &lt;x16&gt;</c>.
+    /// The expected hashes are the stream's full state hashes.
+    /// </summary>
+    /// <exception cref="ArgumentNullException">A name or the expected hashes are null.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="recordLayout"/> is not 1 or 2.</exception>
+    /// <exception cref="ArgumentException">
+    /// The server's records are not whole records of the layout back to back, or their number is not the number of
+    /// expected hashes.
+    /// </exception>
+    public static StreamComparison CompareBuild(
+        string stream,
+        string build,
+        ReadOnlySpan<byte> serverRecords,
+        ReadOnlySpan<byte> buildRecords,
+        IReadOnlyList<ulong> expectedHashes,
+        int recordLayout)
     {
         ArgumentNullException.ThrowIfNull(stream);
         ArgumentNullException.ThrowIfNull(build);
         ArgumentNullException.ThrowIfNull(expectedHashes);
-        var (serverCount, serverRemaining) = CountRecords(serverRecords);
+        ArgumentOutOfRangeException.ThrowIfLessThan(recordLayout, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(recordLayout, 2);
+        var (serverCount, serverRemaining) = CountRecords(serverRecords, recordLayout);
         if (serverRemaining != 0 || serverCount != expectedHashes.Count)
         {
             throw new ArgumentException(
@@ -80,16 +107,17 @@ public static class DivergenceReport
         for (var i = 0; i < serverCount; i++)
         {
             // Every server record is whole: the count above walked them.
-            _ = StepRecord.TryRead(serverRecords[serverOffset..], out var step, out var serverState, out var serverHash, out var serverLength);
+            _ = StepRecord.TryRead(serverRecords[serverOffset..], recordLayout, out var step, out var serverState, out var serverHash, out var serverV1PartHash, out var serverLength);
             nextStep = unchecked(step + 1u);
-            if (!StepRecord.TryRead(buildRecords[buildOffset..], out var buildStep, out var buildState, out var buildHash, out var buildLength))
+            if (!StepRecord.TryRead(buildRecords[buildOffset..], recordLayout, out var buildStep, out var buildState, out var buildHash, out var buildV1PartHash, out var buildLength))
             {
                 return Diverged(Header(stream, build, step), HashLine("server", Hex(serverHash), build, Absent), step, serverHash, null);
             }
 
-            if (buildStep != step || buildHash != serverHash || !buildState.SequenceEqual(serverState))
+            if (buildStep != step || buildHash != serverHash || buildV1PartHash != serverV1PartHash || !buildState.SequenceEqual(serverState))
             {
-                return FieldDiff(stream, build, step, buildStep, serverState, buildState, serverHash, buildHash);
+                var v1PartHashes = buildV1PartHash != serverV1PartHash ? (serverV1PartHash, buildV1PartHash) : ((ulong, ulong)?)null;
+                return FieldDiff(stream, build, step, buildStep, serverState, buildState, serverHash, buildHash, recordLayout, v1PartHashes);
             }
 
             if (buildHash != expectedHashes[i])
@@ -110,7 +138,7 @@ public static class DivergenceReport
 
         if (buildOffset < buildRecords.Length)
         {
-            var whole = StepRecord.TryRead(buildRecords[buildOffset..], out var extraStep, out _, out var extraHash, out _);
+            var whole = StepRecord.TryRead(buildRecords[buildOffset..], recordLayout, out var extraStep, out _, out var extraHash, out _, out _);
             var step = whole ? extraStep : nextStep;
             var buildHash = whole ? extraHash : (ulong?)null;
             return Diverged(Header(stream, build, step), HashLine("server", Absent, build, whole ? Hex(extraHash) : Absent), step, null, buildHash);
@@ -174,10 +202,12 @@ public static class DivergenceReport
         ReadOnlySpan<byte> serverState,
         ReadOnlySpan<byte> buildState,
         ulong serverHash,
-        ulong buildHash)
+        ulong buildHash,
+        int stateVersion,
+        (ulong Server, ulong Build)? v1PartHashes)
     {
-        var server = StateFieldReader.Read(serverState);
-        var other = StateFieldReader.Read(buildState);
+        var server = StateFieldReader.Read(serverState, stateVersion);
+        var other = StateFieldReader.Read(buildState, stateVersion);
         var stop = server.Stop.CompareTo(other.Stop) <= 0 ? server.Stop : other.Stop;
         var fields = new List<string>();
         var (i, j) = (0, 0);
@@ -216,6 +246,11 @@ public static class DivergenceReport
         var report = new StringBuilder();
         report.Append(Header(stream, build, step)).Append('\n');
         report.Append(HashLine("server", Hex(serverHash), build, Hex(buildHash)));
+        if (v1PartHashes is { } partHashes)
+        {
+            report.Append("\n  v1PartHash  server ").Append(Hex(partHashes.Server)).Append("  ").Append(build).Append(' ').Append(Hex(partHashes.Build));
+        }
+
         if (buildStep != step)
         {
             report.Append(CultureInfo.InvariantCulture, $"\n  record step  server {step}  {build} {buildStep}");
@@ -238,12 +273,12 @@ public static class DivergenceReport
     private static StreamComparison Diverged(string header, string hashLine, uint step, ulong? serverHash, ulong? buildHash) =>
         new(StreamOutcome.Diverged, step, serverHash, buildHash, 0, null, string.Concat(header, "\n", hashLine));
 
-    /// <summary>The whole records back to back at the start of <paramref name="records"/>, and the bytes after them.</summary>
-    private static (int Count, int Remaining) CountRecords(ReadOnlySpan<byte> records)
+    /// <summary>The whole records of <paramref name="layout"/> back to back at the start of <paramref name="records"/>, and the bytes after them.</summary>
+    private static (int Count, int Remaining) CountRecords(ReadOnlySpan<byte> records, int layout)
     {
         var count = 0;
         var offset = 0;
-        while (StepRecord.TryRead(records[offset..], out _, out _, out _, out var length))
+        while (StepRecord.TryRead(records[offset..], layout, out _, out _, out _, out _, out var length))
         {
             count++;
             offset += length;

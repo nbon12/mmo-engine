@@ -71,9 +71,13 @@ public sealed class StateFieldReading
 /// <summary>
 /// Reads a canonical state field by field for the divergence report (FR-026,
 /// contracts/state-serialization.md#divergence-report): the header; each character with its own
-/// <c>weaponCount</c> weapons; the projectiles; and the six event lists, each its count and its records. It
-/// walks <see cref="StateSerializer.Layout"/>, so it cannot disagree with the writer, and checks no value,
-/// so a broken state from a buggy build is still read up to the first field that is not there whole.
+/// <c>weaponCount</c> weapons; the projectiles; and the six event lists, each its count and its records. A
+/// canonical state version 2 (016, specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#layout)
+/// continues with the vehicle part: <c>vehicleCount</c>; each vehicle's fields up to its wheels, its four wheels,
+/// then its <c>lastSequence</c>; and the two vehicle event lists. It walks <see cref="StateSerializer.Layout"/>,
+/// so it cannot disagree with the writer, and checks no value, so a broken state from a buggy build is still read
+/// up to the first field that is not there whole. A state carries no version of its own, so the caller names it
+/// (<see cref="Read(ReadOnlySpan{byte}, int)"/>); 015's <see cref="Read(ReadOnlySpan{byte})"/> reads version 1.
 /// </summary>
 /// <remarks>Server-only: it allocates a path per field and is never on the tick path.</remarks>
 public static class StateFieldReader
@@ -83,6 +87,9 @@ public static class StateFieldReader
 
     /// <summary>A character record's <c>weaponCount</c>, from the record's first byte.</summary>
     private const int WeaponCountOffset = 51;
+
+    /// <summary>A vehicle's wheels (016): front left, front right, rear left, rear right.</summary>
+    private const int VehicleWheelCount = 4;
 
     /// <summary>The event lists in layout order: each list's count kind, its record kind and its record length.</summary>
     private static readonly (StateRecordKind Count, StateRecordKind Record, int Length)[] EventLists =
@@ -95,16 +102,36 @@ public static class StateFieldReader
         (StateRecordKind.MovementOutcomeCount, StateRecordKind.MovementOutcome, StateSerializer.SmallEventLength),
     ];
 
+    /// <summary>The vehicle event lists in layout order (016): each list's count kind, its record kind and its record length.</summary>
+    private static readonly (StateRecordKind Count, StateRecordKind Record, int Length)[] VehicleEventLists =
+    [
+        (StateRecordKind.VehicleContactCount, StateRecordKind.VehicleContact, StateSerializer.VehicleContactLength),
+        (StateRecordKind.VehicleInputRejectionCount, StateRecordKind.VehicleInputRejection, StateSerializer.SmallEventLength),
+    ];
+
     /// <summary>The layout's rows of each record kind, in layout order, indexed by the kind's value.</summary>
     private static readonly StateField[][] RowsByKind = BuildRowsByKind();
 
     /// <summary>
-    /// Reads <paramref name="state"/> in layout order with no value checks: every field that is there whole,
-    /// with its path, type, bits and offset, and the offset of the first field that is not (or of the bytes
-    /// left after the last event list).
+    /// Reads <paramref name="state"/> as canonical state version 1, in layout order with no value checks: every
+    /// field that is there whole, with its path, type, bits and offset, and the offset of the first field that
+    /// is not (or of the bytes left after the last event list). It is <see cref="Read(ReadOnlySpan{byte}, int)"/>
+    /// with version 1.
     /// </summary>
-    public static StateFieldReading Read(ReadOnlySpan<byte> state)
+    public static StateFieldReading Read(ReadOnlySpan<byte> state) => Read(state, 1);
+
+    /// <summary>
+    /// Reads <paramref name="state"/> as canonical state version <paramref name="stateVersion"/> (016,
+    /// specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#api), in layout order with no value checks:
+    /// version 1 is 015's layout; version 2 reads the version 1 part, then <c>vehicleCount</c>, each vehicle (its
+    /// fields before its wheels, its four wheels in order, then its <c>lastSequence</c>) and the two vehicle event
+    /// lists, each its count and its records. Bytes left after the last list are unreadable from the first of them.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="stateVersion"/> is not 1 or 2.</exception>
+    public static StateFieldReading Read(ReadOnlySpan<byte> state, int stateVersion)
     {
+        ArgumentOutOfRangeException.ThrowIfLessThan(stateVersion, 1);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(stateVersion, 2);
         var walk = new Walk(state);
         if (!walk.Record(StateRecordKind.Header, StateFieldKey.HeaderGroup, 0, 0, 0))
         {
@@ -149,6 +176,70 @@ public static class StateFieldReader
         {
             var (countKind, recordKind, length) = EventLists[list];
             var group = StateFieldKey.FirstEventGroup + list;
+            if (!walk.Record(countKind, group, 0, 0, 0))
+            {
+                return walk.Result();
+            }
+
+            int count = BinaryPrimitives.ReadUInt16LittleEndian(state[walk.Offset..]);
+            walk.Advance(CountLength);
+            for (var k = 0; k < count; k++)
+            {
+                if (!walk.Record(recordKind, group, k + 1, 0, k))
+                {
+                    return walk.Result();
+                }
+
+                walk.Advance(length);
+            }
+        }
+
+        return stateVersion == 1 ? walk.Finish() : ReadVehiclePart(state, ref walk);
+    }
+
+    /// <summary>
+    /// The vehicle part of a version 2 state, from the walk's offset after the version 1 part's last event list:
+    /// <c>vehicleCount</c>; per vehicle, its fields before offset 56 (element <c>v</c>, sub 0), its wheels (sub
+    /// <c>w + 1</c>, each wheel's field named with element index <c>v × 4 + w</c>) and its fields from offset 56 on, the
+    /// <c>lastSequence</c> (sub 5), so the keys follow the bytes; then each vehicle event list.
+    /// </summary>
+    private static StateFieldReading ReadVehiclePart(ReadOnlySpan<byte> state, ref Walk walk)
+    {
+        if (!walk.Record(StateRecordKind.VehicleCount, StateFieldKey.VehicleCountGroup, 0, 0, 0))
+        {
+            return walk.Result();
+        }
+
+        int vehicleCount = BinaryPrimitives.ReadUInt16LittleEndian(state[walk.Offset..]);
+        walk.Advance(CountLength);
+        for (var v = 0; v < vehicleCount; v++)
+        {
+            if (!walk.Record(StateRecordKind.Vehicle, StateFieldKey.VehicleGroup, v, 0, v, below: StateSerializer.VehicleWheelsOffset))
+            {
+                return walk.Result();
+            }
+
+            for (var w = 0; w < VehicleWheelCount; w++)
+            {
+                var wheelOffset = StateSerializer.VehicleWheelsOffset + (w * StateSerializer.WheelLength);
+                if (!walk.Record(StateRecordKind.Wheel, StateFieldKey.VehicleGroup, v, w + 1, (v * VehicleWheelCount) + w, recordOffset: wheelOffset))
+                {
+                    return walk.Result();
+                }
+            }
+
+            if (!walk.Record(StateRecordKind.Vehicle, StateFieldKey.VehicleGroup, v, VehicleWheelCount + 1, v, atOrAbove: StateSerializer.VehicleWheelsOffset))
+            {
+                return walk.Result();
+            }
+
+            walk.Advance(StateSerializer.VehicleLength);
+        }
+
+        for (var list = 0; list < VehicleEventLists.Length; list++)
+        {
+            var (countKind, recordKind, length) = VehicleEventLists[list];
+            var group = StateFieldKey.FirstVehicleEventGroup + list;
             if (!walk.Record(countKind, group, 0, 0, 0))
             {
                 return walk.Result();
@@ -232,16 +323,23 @@ public static class StateFieldReader
         public void Advance(int length) => Offset += length;
 
         /// <summary>
-        /// Reads every field of a <paramref name="kind"/> record at <see cref="Offset"/>, keyed by
-        /// (<paramref name="group"/>, <paramref name="element"/>, <paramref name="sub"/>) and named with
-        /// <paramref name="elementIndex"/> and <paramref name="slot"/>. False, with the walk stopped at the
-        /// first field that is not there whole, when the record is cut short.
+        /// Reads every field of a <paramref name="kind"/> record at <see cref="Offset"/> + <paramref name="recordOffset"/>,
+        /// keyed by (<paramref name="group"/>, <paramref name="element"/>, <paramref name="sub"/>) and named with
+        /// <paramref name="elementIndex"/> and <paramref name="slot"/>; only the rows whose offset in the record is
+        /// at least <paramref name="atOrAbove"/> and below <paramref name="below"/>. False, with the walk stopped at
+        /// the first field that is not there whole, when the record is cut short.
         /// </summary>
-        public bool Record(StateRecordKind kind, int group, int element, int sub, int elementIndex, int slot = 0)
+        public bool Record(
+            StateRecordKind kind, int group, int element, int sub, int elementIndex, int slot = 0, int recordOffset = 0, int atOrAbove = 0, int below = int.MaxValue)
         {
             foreach (var field in RowsByKind[(int)kind])
             {
-                var offset = Offset + field.Offset;
+                if (field.Offset < atOrAbove || field.Offset >= below)
+                {
+                    continue;
+                }
+
+                var offset = Offset + recordOffset + field.Offset;
                 var key = new StateFieldKey(group, element, sub, field.Ordinal);
                 if (offset > _state.Length - field.Size)
                 {
@@ -268,9 +366,11 @@ public static class StateFieldReader
 
 /// <summary>
 /// A field's place in layout order, which matches list elements by index across two states: the part
-/// (the header, the characters with their weapons, the projectiles, then each event list), the element's
+/// (the header, the characters with their weapons, the projectiles, then each event list, and in a version 2
+/// state the vehicle count, the vehicles with their wheels and each vehicle event list), the element's
 /// position in its list (a count sorts before its list's records), the weapon slot + 1 (0 for a
-/// character's own fields), and the field's ordinal.
+/// character's own fields) or, for a vehicle, 0 for its fields before its wheels, the wheel + 1, and 5 for its
+/// <c>lastSequence</c>, and the field's ordinal.
 /// </summary>
 internal readonly record struct StateFieldKey(int Group, int Element, int Sub, int Ordinal) : IComparable<StateFieldKey>
 {
@@ -278,6 +378,15 @@ internal readonly record struct StateFieldKey(int Group, int Element, int Sub, i
     public const int CharacterGroup = 1;
     public const int ProjectileGroup = 2;
     public const int FirstEventGroup = 3;
+
+    /// <summary>After 015's six event lists (groups 3 to 8): the version 2 state's <c>vehicleCount</c>.</summary>
+    public const int VehicleCountGroup = 9;
+
+    /// <summary>The vehicles with their wheels.</summary>
+    public const int VehicleGroup = 10;
+
+    /// <summary>The first of the two vehicle event lists.</summary>
+    public const int FirstVehicleEventGroup = 11;
 
     /// <summary>After every field: the stop of a state read to its end.</summary>
     public static StateFieldKey End { get; } = new(int.MaxValue, int.MaxValue, int.MaxValue, int.MaxValue);

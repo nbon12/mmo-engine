@@ -1620,3 +1620,31 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   rest is `StatusInputsLandInFixtureInputs`. `vehicles decide` (T101, Phase 5) validates the report first, and the shared
   run's report validates only once Rapier's entry carries its fit check (T119, Phase 8), so that half cannot pass at
   Phase 4's checkpoint. T119 now makes it pass, Phase 4's checkpoint names it as the exception, and Phase 8's runs it.
+- T090: `BatchStepper`'s vehicle path fills what the contract left open. `LoadConfig` discards a loaded vehicle
+  configuration, since the guard checked it at the previous configuration's rate; `LoadVehicleConfig` returns
+  `NotReady` with no text when no configuration is loaded or the stepper has no engine factory; the stepper disposes
+  the previous world's engine when it builds the next world, and the new one when the world's constructor refuses it;
+  `Dispose` unloads everything and later load calls throw `ObjectDisposedException`; and an engine that refuses `Load`
+  or `Begin` makes `Reset` throw `InvalidOperationException`, as `SimWorld` does, since 015's return codes have none
+  for it and the fixture and Bepu never refuse. engine-adapter.md#browser-hosts says so.
+- T091: T091 depends on T092's generator (every `prepare --engine` writes `vseed-<nnn>`), but the work order puts
+  T092 after it, so T091 adds `VehicleStreamGenerator` (`NameFor`, `RateFor`, `Build`) to data-model.md's "lanes, then
+  roam" design and T083's API, sharing `VehicleScenario`'s spawn, initial-state and state-reading helpers. On the
+  fixture it reproduces T047a's measurements (every path at least 60.9 m, 5 to 17 contact events per seed, 32 seeds
+  with a vehicle's four wheels out of contact, all four rejections). T092 keeps `CoverageCheck`, its wiring into
+  `VehicleChecks`, `vehicles checks --seeds` and T083's tests. `prepare --engine` generates the seeds in parallel,
+  each with its own engine instances, and reports them in seed order.
+- T091: a manifest of an unknown version compares only its `rulesRevision`, not its `formats`: 015's rows
+  (`manifest-format-and-rules`) still need the rules revision line, and T081's `manifest-version-3` row, a version 2
+  manifest relabelled 3, must give the one manifest line, which comparing its formats with either version's would
+  break. 015's simcore-cli.md and vehicles-cli.md say so. For a version 2 manifest the NotComparable lines run rules
+  revision, vehicle rules revision, the five formats, then the engine; `--require` is parsed after them, since a
+  version 2 work directory's builds come from its manifest's modes, while a version 1 work directory keeps 015's
+  order, `--require` first.
+- T091: a reset divergence's `RESET DIVERGED` line is printed after the build's first record report, if it has one,
+  and is also written to `report/divergences/<build>/<stream>.windows.txt`; `agreement.json` gains `resetDiverged[]`
+  for version 2 work directories only, so version 1's report is 015's byte for byte; a build whose records match but
+  whose windows differ is listed `<build>: diverged after a restart in <n> of <m> streams; first: …`; a build with no
+  `.windows` file, or its error file, diverges at the first window; and `--compare v1-part` compares the windows over
+  the version 1 part too and cannot run on a version 1 work directory. It projects each layout 2 record to a layout 1
+  record of its version 1 part and `v1PartHash` and uses 015's `CompareBuild`, so its report is 015's over that part.

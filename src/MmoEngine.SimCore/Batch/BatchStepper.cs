@@ -6,7 +6,9 @@ using System.Text.Unicode;
 using MmoEngine.SimCore.Collision;
 using MmoEngine.SimCore.Config;
 using MmoEngine.SimCore.Formats;
+using MmoEngine.SimCore.Hashing;
 using MmoEngine.SimCore.Inputs;
+using MmoEngine.SimCore.Vehicles;
 using MmoEngine.SimCore.World;
 
 namespace MmoEngine.SimCore.Batch;
@@ -34,8 +36,25 @@ namespace MmoEngine.SimCore.Batch;
 /// the same commands stepped one call at a time (US2 scenario 6), because both are this one loop over
 /// <see cref="SimWorld.Step"/>.
 /// </para>
+/// <para>
+/// With vehicles (016, specs/016-vehicle-physics-selection/contracts/engine-adapter.md#browser-hosts): a stepper
+/// built with an engine factory and given a vehicle configuration with <see cref="LoadVehicleConfig"/> (after
+/// <see cref="LoadConfig"/>, whose step rate the guard checks the block at) builds a world with vehicles, so
+/// <see cref="Reset"/> reads a version 2 state and <see cref="StepQueued"/> applies each queued command to the
+/// first vehicle (the lowest ID), the neutral input to every other vehicle and character, and writes version 2
+/// records (<c>u32 step | u32 stateLength | state | u64 hash | u64 v1PartHash</c>). With no vehicle configuration
+/// it behaves exactly as in 015, and never calls the factory. <see cref="LoadConfig"/> discards a loaded vehicle
+/// configuration, since that was checked at the previous configuration's rate.
+/// </para>
+/// <para>
+/// The stepper owns the engine of each world it builds (contracts/engine-adapter.md#interface, Ownership): it
+/// creates one with the factory when it builds a world with vehicles, disposes the previous one when it builds a
+/// new world (and the new one when that world's constructor refuses it), and disposes the last in
+/// <see cref="Dispose"/>. An engine that refuses <c>Load</c> or <c>Begin</c> makes <see cref="Reset"/> throw
+/// <see cref="InvalidOperationException"/>, as <see cref="SimWorld"/> does, and leaves no world to step.
+/// </para>
 /// </remarks>
-public sealed class BatchStepper
+public sealed class BatchStepper : IDisposable
 {
     /// <summary>The largest command capacity.</summary>
     public const int MaxCommandCapacity = 256;
@@ -60,9 +79,17 @@ public sealed class BatchStepper
 
     private readonly byte[] _commands;
     private readonly CharacterCommand[] _command;
+    private readonly VehicleCommand[] _vehicleCommand;
+    private readonly IVehicleEngineFactory? _engines;
     private byte[] _report;
     private CollisionWorld? _collision;
     private CompiledConfig? _config;
+    private CompiledVehicleConfig? _vehicleConfig;
+
+    // The engine of the last world built with vehicles, which the stepper owns: disposed when the next world is
+    // built, and by Dispose. Null when the last world built has no vehicles, or none was built.
+    private IVehicleEngine? _engine;
+    private bool _disposed;
 
     // The world built for the current collision world and configuration, kept across Resets so a Reset
     // after the first allocates none of its buffers; every load call drops it. _world is the same object
@@ -73,17 +100,21 @@ public sealed class BatchStepper
     /// <summary>
     /// A stepper with room for <paramref name="commandCapacity"/> queued commands. It allocates the
     /// <c>commandCapacity × 17</c>-byte command buffer, which is never reallocated, a 65,536-byte report
-    /// buffer, and the one-element command it hands the world. Nothing is loaded.
+    /// buffer, and the one-element commands it hands the world. Nothing is loaded. With
+    /// <paramref name="engines"/> (016), <see cref="LoadVehicleConfig"/> can load a vehicle configuration and the
+    /// stepper creates one engine per world it builds with vehicles; without, it is 015's stepper.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="commandCapacity"/> is outside [1, 256].</exception>
-    public BatchStepper(int commandCapacity)
+    public BatchStepper(int commandCapacity, IVehicleEngineFactory? engines = null)
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(commandCapacity, 1);
         ArgumentOutOfRangeException.ThrowIfGreaterThan(commandCapacity, MaxCommandCapacity);
         CommandCapacity = commandCapacity;
+        _engines = engines;
         _commands = new byte[commandCapacity * InputCodec.EncodedSize];
         _report = new byte[MinimumReportLength];
         _command = new CharacterCommand[1];
+        _vehicleCommand = new VehicleCommand[1];
     }
 
     /// <summary>The most commands one <see cref="StepQueued"/> call steps.</summary>
@@ -103,8 +134,10 @@ public sealed class BatchStepper
     /// <see cref="LoadResult.Ok"/>, or <see cref="LoadResult.FormatRefused"/> with the format error's
     /// message, and then no collision world is loaded. Either way the world is discarded.
     /// </summary>
+    /// <exception cref="ObjectDisposedException">The stepper was disposed.</exception>
     public LoadResult LoadCollision(ReadOnlySpan<byte> collisionFile)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         _world = null;
         _built = null;
         _collision = null;
@@ -130,13 +163,17 @@ public sealed class BatchStepper
     /// rule-table order joined by <c>\n</c>, or <see cref="LoadResult.Ok"/>; after a refusal no
     /// configuration is loaded. On <see cref="LoadResult.Ok"/> the report buffer grows to
     /// <c>max(65,536, 8 + CommandCapacity × MaxStepRecordLength + 12 + 1,024)</c> when that is larger than
-    /// it is. Either way the world is discarded.
+    /// it is. Either way the world is discarded, and so is a loaded vehicle configuration (016), which was
+    /// checked at the previous configuration's step rate: <see cref="LoadVehicleConfig"/> follows this call.
     /// </summary>
+    /// <exception cref="ObjectDisposedException">The stepper was disposed.</exception>
     public LoadResult LoadConfig(ReadOnlySpan<byte> configBlock)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         _world = null;
         _built = null;
         _config = null;
+        _vehicleConfig = null;
         SimConfig decoded;
         try
         {
@@ -160,6 +197,55 @@ public sealed class BatchStepper
     }
 
     /// <summary>
+    /// The browser guard for vehicles (016, specs/016-vehicle-physics-selection/contracts/vehicle-config.md#where-the-guard-runs):
+    /// decodes the standalone vehicle config block (<see cref="VehicleConfigBlock.Decode(ReadOnlySpan{byte})"/>),
+    /// runs <see cref="VehicleConfigGuard.Check"/> at the loaded configuration's step rate and compiles it, so the
+    /// next <see cref="Reset"/> builds a world with vehicles and reads a version 2 state. Returns
+    /// <see cref="LoadResult.NotReady"/> with text length 0 when the stepper has no engine factory or no
+    /// configuration is loaded (the guard needs its rate), <see cref="LoadResult.FormatRefused"/> with the decode
+    /// error's message, <see cref="LoadResult.ConfigInvalid"/> with every guard error as a <c>path: message</c>
+    /// line in rule-table then relation order joined by <c>\n</c>, as <see cref="LoadConfig"/> reports its own, or
+    /// <see cref="LoadResult.Ok"/>; after anything but <see cref="LoadResult.Ok"/> no vehicle configuration is
+    /// loaded. On <see cref="LoadResult.Ok"/> the report buffer grows to
+    /// <c>max(65,536, 8 + CommandCapacity × MaxStepRecordLengthV2(maxVehicles) + 12 + 1,024)</c> when that is
+    /// larger than it is. Either way the world is discarded.
+    /// </summary>
+    /// <exception cref="ObjectDisposedException">The stepper was disposed.</exception>
+    public LoadResult LoadVehicleConfig(ReadOnlySpan<byte> vehicleConfigBlock)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _world = null;
+        _built = null;
+        _vehicleConfig = null;
+        var config = _config;
+        if (_engines is null || config is null)
+        {
+            return Reported(LoadResult.NotReady, string.Empty);
+        }
+
+        VehicleConfig decoded;
+        try
+        {
+            decoded = VehicleConfigBlock.Decode(vehicleConfigBlock);
+        }
+        catch (CoreFormatException refusal)
+        {
+            return Reported(LoadResult.FormatRefused, refusal.Message);
+        }
+
+        var errors = VehicleConfigGuard.Check(decoded, config.StepRateHz);
+        if (errors.Count != 0)
+        {
+            return Reported(LoadResult.ConfigInvalid, Lines(errors));
+        }
+
+        var vehicleConfig = CompiledVehicleConfig.Create(decoded, config.StepRateHz);
+        GrowReport(config.MaxStepRecordLengthV2(vehicleConfig.MaxVehicles));
+        _vehicleConfig = vehicleConfig;
+        return Accepted();
+    }
+
+    /// <summary>
     /// Creates the world at <paramref name="initialState"/>, a canonical state with no events, with
     /// <paramref name="matchSalt"/>: <see cref="SimWorld.Reset(ReadOnlySpan{byte}, ulong)"/> on the
     /// <see cref="SimWorld"/> over the loaded collision world and configuration. That world is constructed
@@ -167,17 +253,22 @@ public sealed class BatchStepper
     /// state and a new world would allocate every buffer again. Returns <see cref="LoadResult.NotReady"/>
     /// with text length 0 unless both are loaded, <see cref="LoadResult.FormatRefused"/> with the reset's
     /// message when the state is malformed or does not fit the configuration, or
-    /// <see cref="LoadResult.Ok"/>. Only <see cref="LoadResult.Ok"/> leaves a world to step.
+    /// <see cref="LoadResult.Ok"/>. Only <see cref="LoadResult.Ok"/> leaves a world to step. With a vehicle
+    /// configuration loaded (016) the world has vehicles, steps an engine the stepper creates with its factory
+    /// (disposing the previous world's), and reads a version 2 state.
     /// </summary>
+    /// <exception cref="ObjectDisposedException">The stepper was disposed.</exception>
+    /// <exception cref="InvalidOperationException">The engine refused <c>Load</c> or <c>Begin</c>; no world is left to step.</exception>
     public LoadResult Reset(ReadOnlySpan<byte> initialState, ulong matchSalt)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         _world = null;
         if (_collision is null || _config is null)
         {
             return Reported(LoadResult.NotReady, string.Empty);
         }
 
-        var world = _built ??= new SimWorld(_config, _collision);
+        var world = _built ??= Build(_config, _collision);
         try
         {
             world.Reset(initialState, matchSalt);
@@ -192,13 +283,71 @@ public sealed class BatchStepper
     }
 
     /// <summary>
+    /// Disposes the engine of the last world built (contracts/engine-adapter.md#interface, Ownership) and unloads
+    /// everything, so <see cref="StepQueued"/> returns <see cref="StepError.NotReady"/> and the load calls throw
+    /// <see cref="ObjectDisposedException"/>. A second call does nothing.
+    /// </summary>
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        _world = null;
+        _built = null;
+        _collision = null;
+        _config = null;
+        _vehicleConfig = null;
+        ReleaseEngine();
+    }
+
+    /// <summary>
+    /// The world for the loaded collision world and configuration: 015's, or with a vehicle configuration loaded
+    /// a world with vehicles over a new engine from the factory. The previous world's engine is disposed first,
+    /// and the new one if the world's constructor refuses it (its <c>Load</c>), before the exception leaves.
+    /// </summary>
+    private SimWorld Build(CompiledConfig config, CollisionWorld collision)
+    {
+        ReleaseEngine();
+        var vehicleConfig = _vehicleConfig;
+        if (vehicleConfig is null || _engines is null)
+        {
+            return new SimWorld(config, collision);
+        }
+
+        var engine = _engines.Create();
+        try
+        {
+            var world = new SimWorld(config, collision, vehicleConfig, engine);
+            _engine = engine;
+            return world;
+        }
+        catch
+        {
+            engine.Dispose();
+            throw;
+        }
+    }
+
+    /// <summary>Disposes the engine the stepper owns, if any.</summary>
+    private void ReleaseEngine()
+    {
+        var engine = _engine;
+        _engine = null;
+        engine?.Dispose();
+    }
+
+    /// <summary>
     /// Steps the world once for each of the first <paramref name="count"/> queued commands, in order
     /// (contracts/wasm-api.md#batchstepper). A count outside [0, <see cref="CommandCapacity"/>] returns
     /// <see cref="StepError.CountOutOfRange"/>, checked first; no world returns
     /// <see cref="StepError.NotReady"/>; both write a zero header and run no step. Otherwise each command is
     /// decoded (<see cref="InputCodec.TryDecode"/>) and applied to the state's first character, every other
     /// character getting the neutral input, and each committed step's record is written after the 8-byte
-    /// header. A command that does not decode stops the batch with <see cref="StepError.CommandRefused"/>, and
+    /// header. A world with vehicles (016) applies each command to the first vehicle (the lowest ID) instead,
+    /// every other vehicle and every character getting the neutral input, and writes version 2 records. A command that does not decode stops the batch with <see cref="StepError.CommandRefused"/>, and
     /// a step fault with <see cref="StepError.StepFault"/>; the stop entry follows the records. Returns the
     /// number of steps that committed.
     /// </summary>
@@ -207,7 +356,8 @@ public sealed class BatchStepper
     /// <summary>
     /// <see cref="StepQueued"/> with <paramref name="bits"/> written into one field of the next state when
     /// command <paramref name="commandIndex"/> steps, through <see cref="SimWorld.StepWithInjectedBits"/>:
-    /// the tests' way to reach the stop path with a fault no command produces. It shares the same loop.
+    /// the tests' way to reach the stop path with a fault no command produces. It shares the same loop, and
+    /// injects only into a world without vehicles: a world with vehicles steps its queued commands unchanged.
     /// </summary>
     /// <exception cref="ArgumentOutOfRangeException">The field is not a character, weapon or projectile field of a present element.</exception>
     internal int StepQueuedWithInjectedBits(int count, int commandIndex, int fieldOrdinal, int elementIndex, uint bits) =>
@@ -231,7 +381,9 @@ public sealed class BatchStepper
         }
 
         // The report buffer holds CommandCapacity records of the configured maximum length after the header,
-        // and the world's state never exceeds that maximum, so every committed record fits.
+        // and the world's state never exceeds that maximum, so every committed record fits. A world with vehicles
+        // (state version 2) drives its first vehicle and writes layout 2 records.
+        var layoutTwo = world.StateVersion == 2;
         var offset = ReportHeaderLength;
         for (var i = 0; i < count; i++)
         {
@@ -241,16 +393,37 @@ public sealed class BatchStepper
                 return Stopped(i, offset, StepError.CommandRefused, unchecked(world.CurrentStep + 1u), error.ToString());
             }
 
-            _command[0] = new CharacterCommand(0, command);
-            var stepped = i == injectAt
-                ? world.StepWithInjectedBits(_command, fieldOrdinal, elementIndex, bits)
-                : world.Step(_command);
+            StepReport stepped;
+            if (layoutTwo)
+            {
+                _vehicleCommand[0] = new VehicleCommand(0, command);
+                stepped = world.Step([], _vehicleCommand);
+            }
+            else
+            {
+                _command[0] = new CharacterCommand(0, command);
+                stepped = i == injectAt
+                    ? world.StepWithInjectedBits(_command, fieldOrdinal, elementIndex, bits)
+                    : world.Step(_command);
+            }
+
             if (stepped.Fault.Code != StepFaultCode.None)
             {
                 return Stopped(i, offset, StepError.StepFault, unchecked(world.CurrentStep + 1u), StepFaultException.Describe(stepped.Fault));
             }
 
-            StepRecord.Write(stepped.Step, stepped.State, stepped.Hash, report[offset..], out var written);
+            int written;
+            if (layoutTwo)
+            {
+                var state = stepped.State;
+                var v1PartHash = StateHash.Compute(state[..StateSerializer.V1PartLength(state)]);
+                StepRecord.Write(stepped.Step, state, stepped.Hash, v1PartHash, report[offset..], out written);
+            }
+            else
+            {
+                StepRecord.Write(stepped.Step, stepped.State, stepped.Hash, report[offset..], out written);
+            }
+
             offset += written;
         }
 

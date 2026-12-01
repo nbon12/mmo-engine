@@ -358,12 +358,15 @@ the manifest, `formatVersion` first. A missing or non-integer `formatVersion` is
 cannot run`). In a manifest of the current format version, 1, the other two must be there too. A
 manifest of another format version may be shaped differently, so its `rulesRevision` and each
 `formats` member are compared only when present and a whole number in range, and are otherwise
-skipped. The check prints one `NOT COMPARABLE work <work>: <detail>` line per difference, in this order:
-`manifest format version <m> in the work directory; this reader supports version <c>`,
+skipped (016 changes this rule, below). The check prints one `NOT COMPARABLE work <work>: <detail>` line per difference, in this order:
+`manifest format version <m> in the work directory; this reader supports versions 1 and 2`,
 `rules revision <m> in the work directory; this core implements rules revision <c>`, then
 `<input command | collision data | recorded stream> format version <m> in the work directory; this
 reader supports version <c>`. The last line is then `agreement: not comparable`, and nothing is
-compared or written. Every other exit 2 before the comparison ends with
+compared or written. 016 adds manifest version 2, a vehicle work directory's, so the manifest line names
+both readable versions, and the rule for a manifest of another version is 016's: only its `rulesRevision`
+is compared, and its `formats` are not read, since no format set belongs to an unknown version
+([016's manifest version 2](../../016-vehicle-physics-selection/contracts/vehicles-cli.md#manifest-version-2)). Every other exit 2 before the comparison ends with
 `agreement: cannot run: <reason>`, the reason naming the unknown `--require` build, the manifest, or the
 missing or refused file by its work-directory path. After the comparison, the reason is a required
 build that did not run, or the report that cannot be written, which wins when both hold.
@@ -621,6 +624,10 @@ Playwright spec asserts `inWorker` and `crossOriginIsolated`
 | `webkit-worker` | dedicated Worker in WebKit | `agreement` | no: `NotRun` when Playwright cannot install it, or the job's optional-browser deadline leaves no time to install or run it |
 | `node-interp-relinked` | Node, interpreted build relinked with the `wasm-tools` workload | `measure` | passed by the job when the relinked build was produced |
 | `node-aot` | Node, ahead-of-time build | `measure` | passed by the job when the AOT build was produced |
+
+016 adds `node-interp-relinked-nojit`, `chromium-worker-relinked` and `chromium-worker-aot` for manifest
+version 2 work directories only, by mode, and a version 1 work directory still reports exactly this
+table's seven builds ([016's build names](../../016-vehicle-physics-selection/contracts/vehicles-cli.md#build-names)).
 
 The runners are in [wasm-api.md](wasm-api.md#agreement-runners).
 
