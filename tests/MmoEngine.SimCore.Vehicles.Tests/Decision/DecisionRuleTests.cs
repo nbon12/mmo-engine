@@ -392,8 +392,8 @@ public sealed partial class DecisionRuleTests
         var folder = RepoPaths.Combine("simcore", "vehicles", "fixtures", "decision");
         Assert.True(Directory.Exists(folder), $"{folder} does not exist");
         var files = Directory.GetFiles(folder).Select(file => Path.GetFileName(file) ?? string.Empty).Order(StringComparer.Ordinal).ToArray();
-        var reports = files.Where(file => file.EndsWith(ReportSuffix, StringComparison.Ordinal)).Select(file => file[..^ReportSuffix.Length]).ToArray();
-        var expected = files.Where(file => file.EndsWith(ExpectedSuffix, StringComparison.Ordinal)).Select(file => file[..^ExpectedSuffix.Length]).ToArray();
+        var reports = files.Where(file => file.EndsWith(ReportSuffix, StringComparison.Ordinal)).Select(file => file[..^ReportSuffix.Length]).Order(StringComparer.Ordinal).ToArray();
+        var expected = files.Where(file => file.EndsWith(ExpectedSuffix, StringComparison.Ordinal)).Select(file => file[..^ExpectedSuffix.Length]).Order(StringComparer.Ordinal).ToArray();
         var named = CaseNames.Order(StringComparer.Ordinal).ToArray();
 
         Assert.Equal(named, reports);
@@ -760,8 +760,9 @@ public sealed partial class DecisionRuleTests
             var at = statement.IndexOf(mode, from, StringComparison.Ordinal);
             Assert.True(at >= 0, $"{name}: gate9.statement does not name the BitExact mode {mode} (in mode order): {statement}");
             var after = at + mode.Length;
-            var end = i + 1 < bitExact.Length ? statement.IndexOf(bitExact[i + 1].Mode, after, StringComparison.Ordinal) : statement.Length;
-            Assert.True(end >= 0, $"{name}: gate9.statement does not name the BitExact mode {bitExact[i + 1].Mode} after {mode}: {statement}");
+            var next = i + 1 < bitExact.Length ? bitExact[i + 1].Mode : null;
+            var end = next is null ? statement.Length : statement.IndexOf(next, after, StringComparison.Ordinal);
+            Assert.True(end >= 0, $"{name}: gate9.statement does not name the BitExact mode {next} after {mode}: {statement}");
             Assert.True(
                 statement.IndexOf(bitExact[i].Winner!, after, end - after, StringComparison.Ordinal) >= 0,
                 $"{name}: gate9.statement does not give {mode}'s winner {bitExact[i].Winner} with it: {statement}");

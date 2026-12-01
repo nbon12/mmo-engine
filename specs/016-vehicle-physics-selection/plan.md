@@ -1856,3 +1856,35 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `SelectionRunInputTests.TheDecisionNeverReadsFixtureInputs`; that test runs the whole selection over the status inputs
   and passes only from T119, so Phase 5's checkpoint could not pass. The filter now names the `Decision` folder's
   namespace, `FullyQualifiedName~Vehicles.Tests.Decision.`, beside `VehiclesDecideCommand`.
+- T101: the band now travels in the report. The contract said `decide` takes `decision.tieBand` from the selection
+  configuration and also that it never reads the repository, and `VehiclesDecideCommandTests` and
+  `DecisionRecordEvidenceTests` run it in process, away from the repository root. So the selection run writes the
+  configuration's band as the report's top-level `tieBand` (after `vehicleConfigFingerprint`), `SelectionReport`,
+  `SelectionReportWriter` and `SelectionRun` carry it, `validate-report` requires it as a number from 0 to 1 (three new
+  `SelectionReportValidatorTests` defect rows), and `decide` reads the band from the report alone, which keeps "the same
+  report gives the same record". selection-report.md, decision-record.md and data-model.md say so.
+- T101: the rule settles what the contract left open. Bepu's NonExact branch needs at least one divergence result in the
+  mode, every one `WithinBounds`: a mode with none measured (the slice-1 report has no `divergence[]` until T113) has
+  nothing within bounds, so it is None. Two or more Qualified candidates where one has no cost c, or a cost-tied set of
+  two or more where one has no Brotli bytes d, is a report the rule cannot decide: exit 1 with `path: problem` lines and
+  nothing written, as for a report that fails validation; a lone qualifier wins without its numbers (the fixture
+  self-check's `decide --fixtures` on a slice-1 report, which has no `browser[]` yet). `decidingNumbers[].divergence` is
+  `{position, orientation, linearVelocity}`, each the largest `max` among the candidate's results in the mode.
+  `tieBreak` is `lowest cost`, `fewest Brotli bytes` or `order bepu, jolt, rapier`; the steps state each threshold as
+  the exact decimal with no trailing zero and end with `<winner> wins`, `bepu wins with NonExact` or `no winner`. With
+  `--fixtures` the pair takes the candidates' place everywhere but `evidence.bepuVectorPin`, and the NonExact branch,
+  Bepu's, does not apply.
+- T101: the 28 fixture reports are committed data in the contract's report shape, `server`, `browser[]` and
+  `divergence[]` included, though the validator reads those only from T106 and T113 (which must keep the fixtures valid
+  when they add their rules). Each `<case>.expected.json` is what `simcore vehicles decide --report <case>.report.json
+  --out <case>.expected.json` wrote, and `DecisionRuleTests` checks it against its own reference of the rule.
+- T096 (T101's green run): two assertions of `DecisionRuleTests` were wrong and are fixed. `AssertGate9` built its
+  failure message with `bitExact[i + 1]` eagerly, so it threw `IndexOutOfRangeException` on the last BitExact mode of
+  every record; and `TheFixtureFolderHoldsExactlyTheNamedCases` sorted the file names before removing their suffixes, so
+  `brotli-100-110.01` came before `brotli-100-110`; it now sorts the case names.
+- T102: `gate-plan`'s `gate` is `NonExact` when any mode is NonExact, else `BitExact` when any mode is BitExact, else
+  `None`; the line has one leg per mode with a winner, so a record mixing BitExact and NonExact modes runs the NonExact
+  gate (the provisional one) on every leg. `gate-plan` refuses a named record that is missing or any invalid record with
+  exit 2, as `check-stale` does. A record is valid when it is an object with `formatVersion` 1, `outcomes[]` (a known mode
+  and outcome, a winner exactly when the outcome is not None), `provisional` null or an object with a boolean `flag`, and
+  a `fingerprint` of the report's shape (`CommittedDecisionRecord`).

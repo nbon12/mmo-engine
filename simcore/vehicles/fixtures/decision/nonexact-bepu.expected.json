@@ -1,0 +1,390 @@
+{
+  "formatVersion": 1,
+  "decision": "Vehicle physics engine",
+  "gate": 9,
+  "rule": "specs/016-vehicle-physics-selection/spec.md#FR-026",
+  "outcomes": [
+    {
+      "mode": "interp-prebuilt",
+      "outcome": "NonExact",
+      "winner": "bepu"
+    },
+    {
+      "mode": "interp-relinked",
+      "outcome": "NonExact",
+      "winner": "bepu"
+    },
+    {
+      "mode": "aot",
+      "outcome": "NonExact",
+      "winner": "bepu"
+    }
+  ],
+  "conditional": false,
+  "conditionalOn": null,
+  "reasoning": [
+    {
+      "mode": "interp-prebuilt",
+      "branch": "nonExactBepu",
+      "qualified": [],
+      "lowestCost": null,
+      "costTied": null,
+      "lowestBrotli": null,
+      "brotliTied": null,
+      "tieBreak": null,
+      "steps": [
+        "no candidate is Qualified",
+        "bepu is Diverged: each of its reasons is RecordDiverged or ResetDiverged, so it passed every server-side check",
+        "every divergence result of bepu in interp-prebuilt is WithinBounds",
+        "bepu wins with NonExact"
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "branch": "nonExactBepu",
+      "qualified": [],
+      "lowestCost": null,
+      "costTied": null,
+      "lowestBrotli": null,
+      "brotliTied": null,
+      "tieBreak": null,
+      "steps": [
+        "no candidate is Qualified",
+        "bepu is Diverged: each of its reasons is RecordDiverged or ResetDiverged, so it passed every server-side check",
+        "every divergence result of bepu in interp-relinked is WithinBounds",
+        "bepu wins with NonExact"
+      ]
+    },
+    {
+      "mode": "aot",
+      "branch": "nonExactBepu",
+      "qualified": [],
+      "lowestCost": null,
+      "costTied": null,
+      "lowestBrotli": null,
+      "brotliTied": null,
+      "tieBreak": null,
+      "steps": [
+        "no candidate is Qualified",
+        "bepu is Diverged: each of its reasons is RecordDiverged or ResetDiverged, so it passed every server-side check",
+        "every divergence result of bepu in aot is WithinBounds",
+        "bepu wins with NonExact"
+      ]
+    }
+  ],
+  "candidates": [
+    {
+      "candidate": "bepu",
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "Diverged",
+          "reasons": [
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "chromium-worker",
+                "stream": "vseed-007",
+                "step": 40,
+                "fields": [
+                  "vehicles[2].position.x",
+                  "vehicles[2].orientation.w"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "Diverged",
+          "reasons": [
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "chromium-worker-relinked",
+                "stream": "vseed-007",
+                "step": 40,
+                "fields": [
+                  "vehicles[2].position.x",
+                  "vehicles[2].orientation.w"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "Diverged",
+          "reasons": [
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "chromium-worker-aot",
+                "stream": "vseed-007",
+                "step": 40,
+                "fields": [
+                  "vehicles[2].position.x",
+                  "vehicles[2].orientation.w"
+                ]
+              }
+            },
+            {
+              "code": "ResetDiverged",
+              "details": {
+                "build": "chromium-worker-aot",
+                "stream": "flat-accel-30hz",
+                "restartStep": 90,
+                "firstDifferingStep": 93
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "candidate": "jolt",
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "Failed",
+          "reasons": [
+            {
+              "code": "BehaviorCheckFailed",
+              "details": {
+                "scenario": "US1.2",
+                "measured": 1.375,
+                "bound": 1.2
+              }
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "Failed",
+          "reasons": [
+            {
+              "code": "BehaviorCheckFailed",
+              "details": {
+                "scenario": "US1.2",
+                "measured": 1.375,
+                "bound": 1.2
+              }
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "Failed",
+          "reasons": [
+            {
+              "code": "BehaviorCheckFailed",
+              "details": {
+                "scenario": "US1.2",
+                "measured": 1.375,
+                "bound": 1.2
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "candidate": "rapier",
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "decidingNumbers": [
+    {
+      "mode": "interp-prebuilt",
+      "candidate": "bepu",
+      "meanMicros": 45.000,
+      "brotliBytes": 470000,
+      "divergence": {
+        "position": 0.0125,
+        "orientation": 0.25,
+        "linearVelocity": 0.0625
+      }
+    },
+    {
+      "mode": "interp-prebuilt",
+      "candidate": "jolt",
+      "meanMicros": 47.500,
+      "brotliBytes": 401000,
+      "divergence": null
+    },
+    {
+      "mode": "interp-relinked",
+      "candidate": "bepu",
+      "meanMicros": 45.000,
+      "brotliBytes": 470000,
+      "divergence": {
+        "position": 0.0125,
+        "orientation": 0.25,
+        "linearVelocity": 0.0625
+      }
+    },
+    {
+      "mode": "interp-relinked",
+      "candidate": "jolt",
+      "meanMicros": 47.500,
+      "brotliBytes": 401000,
+      "divergence": null
+    },
+    {
+      "mode": "aot",
+      "candidate": "bepu",
+      "meanMicros": 45.000,
+      "brotliBytes": 470000,
+      "divergence": {
+        "position": 0.0125,
+        "orientation": 0.25,
+        "linearVelocity": 0.0625
+      }
+    },
+    {
+      "mode": "aot",
+      "candidate": "jolt",
+      "meanMicros": 47.500,
+      "brotliBytes": 401000,
+      "divergence": null
+    }
+  ],
+  "provenance": {
+    "runnerClass": "gha-ubuntu-latest-x64",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "ciRun": "45066104551",
+    "engines": [
+      {
+        "engine": "bepu",
+        "release": "2.5.0-beta.33",
+        "fingerprint": "eb60ee52c10d1405"
+      },
+      {
+        "engine": "jolt",
+        "release": "v5.7.0",
+        "fingerprint": "c0ffee0123456789"
+      },
+      {
+        "engine": "rapier",
+        "release": "0.36.1",
+        "fingerprint": "5a1e0f3c9d2b4e67"
+      }
+    ]
+  },
+  "fingerprint": {
+    "engines": [
+      {
+        "engine": "bepu",
+        "fingerprint": "eb60ee52c10d1405"
+      },
+      {
+        "engine": "jolt",
+        "fingerprint": "c0ffee0123456789"
+      },
+      {
+        "engine": "rapier",
+        "fingerprint": "5a1e0f3c9d2b4e67"
+      }
+    ],
+    "vehicleRulesRevision": 1,
+    "vehicleConfig": "9a0b1c2d3e4f5061",
+    "selectionConfig": "3c1f0e9a7b2d4856",
+    "streams": [
+      {
+        "path": "simcore/vehicles/streams/bepu/brake-to-stop.mmrs",
+        "checksum": "1f2e3d4c5b6a7980"
+      },
+      {
+        "path": "simcore/vehicles/streams/bepu/flat-accel-30hz.mmrs",
+        "checksum": "2a3b4c5d6e7f8091"
+      },
+      {
+        "path": "simcore/vehicles/streams/fixture/flat-accel-30hz.mmrs",
+        "checksum": "3b4c5d6e7f8091a2"
+      },
+      {
+        "path": "simcore/vehicles/streams/jolt/flat-accel-30hz.mmrs",
+        "checksum": "4c5d6e7f8091a2b3"
+      }
+    ]
+  },
+  "evidence": {
+    "winnerLoadsExactlyOnServer": [
+      {
+        "candidate": "bepu",
+        "serverResetEquivalent": true
+      }
+    ],
+    "parallelPhases": [
+      {
+        "candidate": "bepu",
+        "documented": false,
+        "citation": null,
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      },
+      {
+        "candidate": "jolt",
+        "documented": false,
+        "citation": null,
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      },
+      {
+        "candidate": "rapier",
+        "documented": true,
+        "citation": "research.md R27: Rapier documents bitwise-identical results for any thread-pool size with enhanced-determinism and parallel",
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      }
+    ],
+    "bepuVectorPin": "DOTNET_PreferredVectorBitWidth=128: every vector in the server process is 128 bits wide, the core's and every other library's included (research R8)"
+  },
+  "provisional": {
+    "flag": true,
+    "condition": "vehicle correction distances under the 014 network profiles (harness/profiles/*.json) are not measured against stated bounds",
+    "givesUp": "bit-exact agreement for every world that contains vehicles, including after vehicle–character interaction lands"
+  },
+  "gate9": {
+    "vehicleExitCriterionMet": false,
+    "statement": "NonExact in interp-prebuilt with bepu, interp-relinked with bepu and aot with bepu: a NonExact mode does not by itself meet gate 9's vehicle exit criterion, and the record is provisional. No mode is BitExact, so gate 9's vehicle exit criterion is not met."
+  },
+  "amendmentCandidates": []
+}

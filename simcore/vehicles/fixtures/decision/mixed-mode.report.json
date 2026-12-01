@@ -1,0 +1,3319 @@
+{
+  "formatVersion": 1,
+  "runnerClass": "gha-ubuntu-latest-x64",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "ciRun": "45066104551",
+  "vehicleRulesRevision": 1,
+  "selectionConfigFingerprint": "3c1f0e9a7b2d4856",
+  "vehicleConfigFingerprint": "9a0b1c2d3e4f5061",
+  "tieBand": 0.1,
+  "modes": [
+    "interp-prebuilt",
+    "interp-relinked",
+    "aot"
+  ],
+  "fingerprint": {
+    "engines": [
+      {
+        "engine": "bepu",
+        "fingerprint": "eb60ee52c10d1405"
+      },
+      {
+        "engine": "jolt",
+        "fingerprint": "c0ffee0123456789"
+      },
+      {
+        "engine": "rapier",
+        "fingerprint": "5a1e0f3c9d2b4e67"
+      }
+    ],
+    "vehicleRulesRevision": 1,
+    "vehicleConfig": "9a0b1c2d3e4f5061",
+    "selectionConfig": "3c1f0e9a7b2d4856",
+    "streams": [
+      {
+        "path": "simcore/vehicles/streams/bepu/brake-to-stop.mmrs",
+        "checksum": "1f2e3d4c5b6a7980"
+      },
+      {
+        "path": "simcore/vehicles/streams/bepu/flat-accel-30hz.mmrs",
+        "checksum": "2a3b4c5d6e7f8091"
+      },
+      {
+        "path": "simcore/vehicles/streams/fixture/flat-accel-30hz.mmrs",
+        "checksum": "3b4c5d6e7f8091a2"
+      },
+      {
+        "path": "simcore/vehicles/streams/jolt/flat-accel-30hz.mmrs",
+        "checksum": "4c5d6e7f8091a2b3"
+      }
+    ]
+  },
+  "candidates": [
+    {
+      "candidate": "bepu",
+      "identity": {
+        "engine": "bepu",
+        "release": "2.5.0-beta.33",
+        "fingerprint": "eb60ee52c10d1405"
+      },
+      "fitCheck": null,
+      "builds": [
+        {
+          "target": "browser-host",
+          "mode": "interp-prebuilt",
+          "outcome": "Built",
+          "seconds": 64.5
+        },
+        {
+          "target": "browser-host",
+          "mode": "interp-relinked",
+          "outcome": "Built",
+          "seconds": 70.25
+        },
+        {
+          "target": "browser-host",
+          "mode": "aot",
+          "outcome": "Built",
+          "seconds": 95.75
+        }
+      ],
+      "license": {
+        "server": {
+          "verdict": "Pass",
+          "blocked": [],
+          "boundary": [],
+          "componentCount": 44
+        },
+        "browser": {
+          "verdict": "Pass",
+          "blocked": [],
+          "boundary": [],
+          "componentCount": 37
+        }
+      },
+      "checks": [
+        {
+          "scenario": "US1.1",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "fractionOfTopSpeed": 0.998,
+            "overshootFraction": 0.0,
+            "maxTiltDeg": 1.5,
+            "wheelsInContact": 4
+          },
+          "bounds": {
+            "minFractionOfTopSpeed": 0.95,
+            "maxOvershootFraction": 0.02,
+            "maxTiltDeg": 10,
+            "minWheelsInContact": 4
+          }
+        },
+        {
+          "scenario": "US1.2",
+          "stream": "brake-to-stop",
+          "verdict": "Pass",
+          "measured": {
+            "distanceFraction": 1.0625,
+            "speedAtRest": 0.0,
+            "maxTiltDeg": 2.25
+          },
+          "bounds": {
+            "maxDistanceFraction": 1.2,
+            "restSpeed": 0.1,
+            "maxTiltDeg": 10
+          }
+        },
+        {
+          "scenario": "US1.3",
+          "stream": "turning-circle",
+          "verdict": "Pass",
+          "measured": {
+            "headingChangeDeg": 362.5,
+            "headingReversals": 0,
+            "maxSpeedError": 0.125,
+            "radiusError": 0.0625
+          },
+          "bounds": {
+            "minHeadingChangeDeg": 360,
+            "maxHeadingReversals": 0,
+            "speedBand": 0.5,
+            "maxRadiusError": 0.35
+          }
+        },
+        {
+          "scenario": "US1.4",
+          "stream": "rolling-terrain",
+          "verdict": "Pass",
+          "measured": {
+            "maxPenetration": 0.00390625,
+            "finalTiltDeg": 3.5
+          },
+          "bounds": {
+            "contactTolerance": 0.03,
+            "maxTiltDeg": 10
+          }
+        },
+        {
+          "scenario": "US1.5",
+          "stream": "ramp-jump",
+          "verdict": "Pass",
+          "measured": {
+            "lipAirborneOffsetSteps": 2,
+            "landingPenetration": 0.0078125,
+            "settleSteps": 12,
+            "landingPastLipMetres": 6.5,
+            "airbornePhases": 1,
+            "landings": 1
+          },
+          "bounds": {
+            "lipAirborneWithinSteps": 4,
+            "contactTolerance": 0.03,
+            "maxSettleSteps": 60,
+            "minAirbornePhases": 1,
+            "minLandings": 1
+          }
+        },
+        {
+          "scenario": "US1.6",
+          "stream": "collide-head-on",
+          "verdict": "Pass",
+          "measured": {
+            "contactEventOffsetSteps": 0,
+            "maxPenetration": 0.0078125,
+            "closingSpeedFraction": 0.0,
+            "contactPairs": 1
+          },
+          "bounds": {
+            "contactEventOffsetSteps": 0,
+            "contactTolerance": 0.03,
+            "maxClosingSpeedFraction": 0.1,
+            "minContactPairs": 1
+          }
+        },
+        {
+          "scenario": "US1.7",
+          "stream": "thin-wall",
+          "verdict": "Pass",
+          "measured": {
+            "maxPastFarFace": 0.0
+          },
+          "bounds": {
+            "maxPastFarFace": 0
+          }
+        },
+        {
+          "scenario": "US1.8",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0,
+            "processes": 2
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.9",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.10",
+          "stream": "rejected-commands",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.11",
+          "stream": "rejected-commands",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.12",
+          "stream": "steady-8",
+          "verdict": "Pass",
+          "measured": {
+            "lockCalls": 0
+          },
+          "bounds": {
+            "maxLockCalls": 0
+          }
+        }
+      ],
+      "lock": {
+        "verdict": "Pass",
+        "counted": [],
+        "linkedLockSymbols": [],
+        "nativeAllocations": 0
+      },
+      "allocation": {
+        "bytesPer1000Steps": 0
+      },
+      "coverage": {
+        "verdict": "Pass",
+        "misses": []
+      },
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "Diverged",
+          "reasons": [
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "chromium-worker",
+                "stream": "vseed-007",
+                "step": 40,
+                "fields": [
+                  "vehicles[2].position.x",
+                  "vehicles[2].orientation.w"
+                ]
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-interp",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "node-interp-nojit",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-interp",
+              "result": "Match"
+            },
+            {
+              "build": "node-interp-nojit",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker",
+              "result": "Match"
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "Diverged",
+          "reasons": [
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "chromium-worker-relinked",
+                "stream": "vseed-007",
+                "step": 40,
+                "fields": [
+                  "vehicles[2].position.x",
+                  "vehicles[2].orientation.w"
+                ]
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-interp-relinked",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "node-interp-relinked-nojit",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker-relinked",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-interp-relinked",
+              "result": "Match"
+            },
+            {
+              "build": "node-interp-relinked-nojit",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker-relinked",
+              "result": "Match"
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "Diverged",
+          "reasons": [
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "chromium-worker-aot",
+                "stream": "vseed-007",
+                "step": 40,
+                "fields": [
+                  "vehicles[2].position.x",
+                  "vehicles[2].orientation.w"
+                ]
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-aot",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker-aot",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-aot",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker-aot",
+              "result": "Match"
+            }
+          ]
+        }
+      ],
+      "divergence": [
+        {
+          "mode": "interp-prebuilt",
+          "build": "node-interp",
+          "stream": "flat-accel-30hz",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "interp-prebuilt",
+          "build": "node-interp",
+          "stream": "vseed-007",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "interp-prebuilt",
+          "build": "node-interp-nojit",
+          "stream": "flat-accel-30hz",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "interp-prebuilt",
+          "build": "node-interp-nojit",
+          "stream": "vseed-007",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "interp-prebuilt",
+          "build": "chromium-worker",
+          "stream": "flat-accel-30hz",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "interp-prebuilt",
+          "build": "chromium-worker",
+          "stream": "vseed-007",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0625,
+            "p99": 0.03125,
+            "step": 44,
+            "vehicle": 2
+          },
+          "orientation": {
+            "max": 0.75,
+            "p99": 0.375,
+            "step": 44,
+            "vehicle": 2
+          },
+          "linearVelocity": {
+            "max": 0.125,
+            "p99": 0.0625,
+            "step": 45,
+            "vehicle": 2
+          },
+          "verdict": "BeyondBounds"
+        },
+        {
+          "mode": "interp-relinked",
+          "build": "node-interp-relinked",
+          "stream": "flat-accel-30hz",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "interp-relinked",
+          "build": "node-interp-relinked",
+          "stream": "vseed-007",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "interp-relinked",
+          "build": "node-interp-relinked-nojit",
+          "stream": "flat-accel-30hz",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "interp-relinked",
+          "build": "node-interp-relinked-nojit",
+          "stream": "vseed-007",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "interp-relinked",
+          "build": "chromium-worker-relinked",
+          "stream": "flat-accel-30hz",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "interp-relinked",
+          "build": "chromium-worker-relinked",
+          "stream": "vseed-007",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0625,
+            "p99": 0.03125,
+            "step": 44,
+            "vehicle": 2
+          },
+          "orientation": {
+            "max": 0.75,
+            "p99": 0.375,
+            "step": 44,
+            "vehicle": 2
+          },
+          "linearVelocity": {
+            "max": 0.125,
+            "p99": 0.0625,
+            "step": 45,
+            "vehicle": 2
+          },
+          "verdict": "BeyondBounds"
+        },
+        {
+          "mode": "aot",
+          "build": "node-aot",
+          "stream": "flat-accel-30hz",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "aot",
+          "build": "node-aot",
+          "stream": "vseed-007",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "aot",
+          "build": "chromium-worker-aot",
+          "stream": "flat-accel-30hz",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "orientation": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "linearVelocity": {
+            "max": 0.0,
+            "p99": 0.0,
+            "step": null,
+            "vehicle": null
+          },
+          "verdict": "WithinBounds"
+        },
+        {
+          "mode": "aot",
+          "build": "chromium-worker-aot",
+          "stream": "vseed-007",
+          "windowSteps": 15,
+          "position": {
+            "max": 0.0125,
+            "p99": 0.0078125,
+            "step": 41,
+            "vehicle": 2
+          },
+          "orientation": {
+            "max": 0.25,
+            "p99": 0.125,
+            "step": 41,
+            "vehicle": 2
+          },
+          "linearVelocity": {
+            "max": 0.0625,
+            "p99": 0.03125,
+            "step": 42,
+            "vehicle": 2
+          },
+          "verdict": "WithinBounds"
+        }
+      ],
+      "server": {
+        "label": "measurement",
+        "vehicleCounts": [
+          {
+            "vehicles": 1,
+            "worldStep": {
+              "meanNs": 9800,
+              "p99Ns": 14700
+            },
+            "vehicleStep": {
+              "meanNs": 9800,
+              "p99Ns": 14700
+            }
+          },
+          {
+            "vehicles": 16,
+            "worldStep": {
+              "meanNs": 61250,
+              "p99Ns": 91875
+            },
+            "vehicleStep": {
+              "meanNs": 3828,
+              "p99Ns": 5742
+            }
+          },
+          {
+            "vehicles": 64,
+            "worldStep": {
+              "meanNs": 228500,
+              "p99Ns": 342750
+            },
+            "vehicleStep": {
+              "meanNs": 3570,
+              "p99Ns": 5355
+            }
+          },
+          {
+            "vehicles": 256,
+            "worldStep": {
+              "meanNs": 905000,
+              "p99Ns": 1357500
+            },
+            "vehicleStep": {
+              "meanNs": 3535,
+              "p99Ns": 5302
+            }
+          }
+        ],
+        "vectorPin": "DOTNET_PreferredVectorBitWidth=128"
+      },
+      "browser": [
+        {
+          "mode": "interp-prebuilt",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 1892345,
+            "brotliBytes": 470000,
+            "gzipBytes": 611000
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 45.000,
+              "p99Micros": 84.375
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 427.500,
+              "p99Micros": 801.562
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 1406.250,
+              "p99Micros": 2636.719
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 39.375,
+              "p99Micros": 73.828
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 374.062,
+              "p99Micros": 701.367
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 1230.469,
+              "p99Micros": 2307.129
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 1892345,
+            "brotliBytes": 470000,
+            "gzipBytes": 611000
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 45.000,
+              "p99Micros": 84.375
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 427.500,
+              "p99Micros": 801.562
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 1406.250,
+              "p99Micros": 2636.719
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 39.375,
+              "p99Micros": 73.828
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 374.062,
+              "p99Micros": 701.367
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 1230.469,
+              "p99Micros": 2307.129
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 1892345,
+            "brotliBytes": 470000,
+            "gzipBytes": 611000
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 45.000,
+              "p99Micros": 84.375
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 427.500,
+              "p99Micros": 801.562
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 1406.250,
+              "p99Micros": 2636.719
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 39.375,
+              "p99Micros": 73.828
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 374.062,
+              "p99Micros": 701.367
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 1230.469,
+              "p99Micros": 2307.129
+            }
+          ]
+        }
+      ],
+      "parallelEvidence": {
+        "documented": false,
+        "citation": null,
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      },
+      "vectorPin": "DOTNET_PreferredVectorBitWidth=128: every vector in the server process is 128 bits wide, the core's and every other library's included (research R8)"
+    },
+    {
+      "candidate": "jolt",
+      "identity": {
+        "engine": "jolt",
+        "release": "v5.7.0",
+        "fingerprint": "c0ffee0123456789"
+      },
+      "fitCheck": null,
+      "builds": [
+        {
+          "target": "server",
+          "mode": null,
+          "outcome": "Built",
+          "seconds": 41.25
+        },
+        {
+          "target": "browser-module",
+          "mode": null,
+          "outcome": "Built",
+          "seconds": 38.0
+        },
+        {
+          "target": "browser-host",
+          "mode": "interp-prebuilt",
+          "outcome": "Built",
+          "seconds": 64.5
+        },
+        {
+          "target": "browser-host",
+          "mode": "interp-relinked",
+          "outcome": "Built",
+          "seconds": 70.25
+        },
+        {
+          "target": "browser-host",
+          "mode": "aot",
+          "outcome": "Built",
+          "seconds": 95.75
+        }
+      ],
+      "license": {
+        "server": {
+          "verdict": "Pass",
+          "blocked": [],
+          "boundary": [],
+          "componentCount": 44
+        },
+        "browser": {
+          "verdict": "Pass",
+          "blocked": [],
+          "boundary": [],
+          "componentCount": 37
+        }
+      },
+      "checks": [
+        {
+          "scenario": "US1.1",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "fractionOfTopSpeed": 0.998,
+            "overshootFraction": 0.0,
+            "maxTiltDeg": 1.5,
+            "wheelsInContact": 4
+          },
+          "bounds": {
+            "minFractionOfTopSpeed": 0.95,
+            "maxOvershootFraction": 0.02,
+            "maxTiltDeg": 10,
+            "minWheelsInContact": 4
+          }
+        },
+        {
+          "scenario": "US1.2",
+          "stream": "brake-to-stop",
+          "verdict": "Fail",
+          "measured": {
+            "distanceFraction": 1.375,
+            "speedAtRest": 0.0,
+            "maxTiltDeg": 2.25
+          },
+          "bounds": {
+            "maxDistanceFraction": 1.2,
+            "restSpeed": 0.1,
+            "maxTiltDeg": 10
+          }
+        },
+        {
+          "scenario": "US1.3",
+          "stream": "turning-circle",
+          "verdict": "Pass",
+          "measured": {
+            "headingChangeDeg": 362.5,
+            "headingReversals": 0,
+            "maxSpeedError": 0.125,
+            "radiusError": 0.0625
+          },
+          "bounds": {
+            "minHeadingChangeDeg": 360,
+            "maxHeadingReversals": 0,
+            "speedBand": 0.5,
+            "maxRadiusError": 0.35
+          }
+        },
+        {
+          "scenario": "US1.4",
+          "stream": "rolling-terrain",
+          "verdict": "Pass",
+          "measured": {
+            "maxPenetration": 0.00390625,
+            "finalTiltDeg": 3.5
+          },
+          "bounds": {
+            "contactTolerance": 0.03,
+            "maxTiltDeg": 10
+          }
+        },
+        {
+          "scenario": "US1.5",
+          "stream": "ramp-jump",
+          "verdict": "Pass",
+          "measured": {
+            "lipAirborneOffsetSteps": 2,
+            "landingPenetration": 0.0078125,
+            "settleSteps": 12,
+            "landingPastLipMetres": 6.5,
+            "airbornePhases": 1,
+            "landings": 1
+          },
+          "bounds": {
+            "lipAirborneWithinSteps": 4,
+            "contactTolerance": 0.03,
+            "maxSettleSteps": 60,
+            "minAirbornePhases": 1,
+            "minLandings": 1
+          }
+        },
+        {
+          "scenario": "US1.6",
+          "stream": "collide-head-on",
+          "verdict": "Pass",
+          "measured": {
+            "contactEventOffsetSteps": 0,
+            "maxPenetration": 0.0078125,
+            "closingSpeedFraction": 0.0,
+            "contactPairs": 1
+          },
+          "bounds": {
+            "contactEventOffsetSteps": 0,
+            "contactTolerance": 0.03,
+            "maxClosingSpeedFraction": 0.1,
+            "minContactPairs": 1
+          }
+        },
+        {
+          "scenario": "US1.7",
+          "stream": "thin-wall",
+          "verdict": "Pass",
+          "measured": {
+            "maxPastFarFace": 0.0
+          },
+          "bounds": {
+            "maxPastFarFace": 0
+          }
+        },
+        {
+          "scenario": "US1.8",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0,
+            "processes": 2
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.9",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.10",
+          "stream": "rejected-commands",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.11",
+          "stream": "rejected-commands",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.12",
+          "stream": "steady-8",
+          "verdict": "Pass",
+          "measured": {
+            "lockCalls": 0
+          },
+          "bounds": {
+            "maxLockCalls": 0
+          }
+        }
+      ],
+      "lock": {
+        "verdict": "Pass",
+        "counted": [],
+        "linkedLockSymbols": [],
+        "nativeAllocations": 0
+      },
+      "allocation": {
+        "bytesPer1000Steps": 0
+      },
+      "coverage": {
+        "verdict": "Pass",
+        "misses": []
+      },
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "Failed",
+          "reasons": [
+            {
+              "code": "BehaviorCheckFailed",
+              "details": {
+                "scenario": "US1.2",
+                "measured": 1.375,
+                "bound": 1.2
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-interp",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "node-interp-nojit",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-interp",
+              "result": "Match"
+            },
+            {
+              "build": "node-interp-nojit",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker",
+              "result": "Match"
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "Failed",
+          "reasons": [
+            {
+              "code": "BehaviorCheckFailed",
+              "details": {
+                "scenario": "US1.2",
+                "measured": 1.375,
+                "bound": 1.2
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-interp-relinked",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "node-interp-relinked-nojit",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker-relinked",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-interp-relinked",
+              "result": "Match"
+            },
+            {
+              "build": "node-interp-relinked-nojit",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker-relinked",
+              "result": "Match"
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "Failed",
+          "reasons": [
+            {
+              "code": "BehaviorCheckFailed",
+              "details": {
+                "scenario": "US1.2",
+                "measured": 1.375,
+                "bound": 1.2
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-aot",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker-aot",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-aot",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker-aot",
+              "result": "Match"
+            }
+          ]
+        }
+      ],
+      "divergence": [],
+      "server": {
+        "label": "measurement",
+        "vehicleCounts": [
+          {
+            "vehicles": 1,
+            "worldStep": {
+              "meanNs": 9800,
+              "p99Ns": 14700
+            },
+            "vehicleStep": {
+              "meanNs": 9800,
+              "p99Ns": 14700
+            }
+          },
+          {
+            "vehicles": 16,
+            "worldStep": {
+              "meanNs": 61250,
+              "p99Ns": 91875
+            },
+            "vehicleStep": {
+              "meanNs": 3828,
+              "p99Ns": 5742
+            }
+          },
+          {
+            "vehicles": 64,
+            "worldStep": {
+              "meanNs": 228500,
+              "p99Ns": 342750
+            },
+            "vehicleStep": {
+              "meanNs": 3570,
+              "p99Ns": 5355
+            }
+          },
+          {
+            "vehicles": 256,
+            "worldStep": {
+              "meanNs": 905000,
+              "p99Ns": 1357500
+            },
+            "vehicleStep": {
+              "meanNs": 3535,
+              "p99Ns": 5302
+            }
+          }
+        ]
+      },
+      "browser": [
+        {
+          "mode": "interp-prebuilt",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 1616345,
+            "brotliBytes": 401000,
+            "gzipBytes": 521300
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 47.500,
+              "p99Micros": 89.062
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 451.250,
+              "p99Micros": 846.094
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 1484.375,
+              "p99Micros": 2783.203
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 41.562,
+              "p99Micros": 77.930
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 394.844,
+              "p99Micros": 740.332
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 1298.828,
+              "p99Micros": 2435.303
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 1616345,
+            "brotliBytes": 401000,
+            "gzipBytes": 521300
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 47.500,
+              "p99Micros": 89.062
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 451.250,
+              "p99Micros": 846.094
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 1484.375,
+              "p99Micros": 2783.203
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 41.562,
+              "p99Micros": 77.930
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 394.844,
+              "p99Micros": 740.332
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 1298.828,
+              "p99Micros": 2435.303
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 1616345,
+            "brotliBytes": 401000,
+            "gzipBytes": 521300
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 47.500,
+              "p99Micros": 89.062
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 451.250,
+              "p99Micros": 846.094
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 1484.375,
+              "p99Micros": 2783.203
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 41.562,
+              "p99Micros": 77.930
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 394.844,
+              "p99Micros": 740.332
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 1298.828,
+              "p99Micros": 2435.303
+            }
+          ]
+        }
+      ],
+      "parallelEvidence": {
+        "documented": false,
+        "citation": null,
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      },
+      "vectorPin": null
+    },
+    {
+      "candidate": "rapier",
+      "identity": {
+        "engine": "rapier",
+        "release": "0.36.1",
+        "fingerprint": "5a1e0f3c9d2b4e67"
+      },
+      "fitCheck": {
+        "order": [
+          "c",
+          "b",
+          "d",
+          "f",
+          "a",
+          "e"
+        ],
+        "criteria": {
+          "a": {
+            "verdict": "pass",
+            "notEvaluated": false,
+            "evidence": "the shim builds against the crates.io API with no patch and exports every IVehicleEngine operation"
+          },
+          "b": {
+            "verdict": "pass",
+            "notEvaluated": false,
+            "evidence": "rapier3d =0.36.1 with enhanced-determinism, simd8 off, no patch, every crate checksummed, every build command --locked"
+          },
+          "c": {
+            "verdict": "pass",
+            "notEvaluated": false,
+            "evidence": "every component of both targets is allowed"
+          },
+          "d": {
+            "verdict": "pass",
+            "notEvaluated": false,
+            "evidence": "no shared file names the Rapier library, namespace or adapter types"
+          },
+          "e": {
+            "verdict": "pass",
+            "notEvaluated": false,
+            "evidence": "every build within its bound, and flat-accel-30hz ran to completion on both builds"
+          },
+          "f": {
+            "verdict": "fail",
+            "notEvaluated": false,
+            "evidence": "1612 non-blank lines, more than the bound"
+          }
+        }
+      },
+      "builds": [
+        {
+          "target": "server",
+          "mode": null,
+          "outcome": "BuildNotRun",
+          "seconds": null,
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "target": "browser-module",
+          "mode": null,
+          "outcome": "BuildNotRun",
+          "seconds": null,
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "target": "browser-host",
+          "mode": "interp-prebuilt",
+          "outcome": "BuildNotRun",
+          "seconds": null,
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "target": "browser-host",
+          "mode": "interp-relinked",
+          "outcome": "BuildNotRun",
+          "seconds": null,
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "target": "browser-host",
+          "mode": "aot",
+          "outcome": "BuildNotRun",
+          "seconds": null,
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        }
+      ],
+      "license": {
+        "server": {
+          "verdict": "Pass",
+          "blocked": [],
+          "boundary": [],
+          "componentCount": 44
+        },
+        "browser": {
+          "verdict": "Pass",
+          "blocked": [],
+          "boundary": [],
+          "componentCount": 37
+        }
+      },
+      "checks": [
+        {
+          "scenario": "US1.1",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.2",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.3",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.4",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.5",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.6",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.7",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.8",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.9",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.10",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.11",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        },
+        {
+          "scenario": "US1.12",
+          "stream": null,
+          "verdict": "NotRun",
+          "measured": {},
+          "bounds": {},
+          "reason": "rapier is NotTested in every mode: its fit check failed"
+        }
+      ],
+      "lock": null,
+      "allocation": null,
+      "coverage": null,
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-interp",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode",
+              "streams": {
+                "named": 0,
+                "generated": 0
+              }
+            },
+            {
+              "build": "node-interp-nojit",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode",
+              "streams": {
+                "named": 0,
+                "generated": 0
+              }
+            },
+            {
+              "build": "chromium-worker",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode",
+              "streams": {
+                "named": 0,
+                "generated": 0
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-interp",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode"
+            },
+            {
+              "build": "node-interp-nojit",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode"
+            },
+            {
+              "build": "chromium-worker",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode"
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-interp-relinked",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode",
+              "streams": {
+                "named": 0,
+                "generated": 0
+              }
+            },
+            {
+              "build": "node-interp-relinked-nojit",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode",
+              "streams": {
+                "named": 0,
+                "generated": 0
+              }
+            },
+            {
+              "build": "chromium-worker-relinked",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode",
+              "streams": {
+                "named": 0,
+                "generated": 0
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-interp-relinked",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode"
+            },
+            {
+              "build": "node-interp-relinked-nojit",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode"
+            },
+            {
+              "build": "chromium-worker-relinked",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode"
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-aot",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode",
+              "streams": {
+                "named": 0,
+                "generated": 0
+              }
+            },
+            {
+              "build": "chromium-worker-aot",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode",
+              "streams": {
+                "named": 0,
+                "generated": 0
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-aot",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode"
+            },
+            {
+              "build": "chromium-worker-aot",
+              "result": "NotRun",
+              "reason": "skipped: NotTested decides every mode"
+            }
+          ]
+        }
+      ],
+      "divergence": [],
+      "server": null,
+      "browser": [
+        {
+          "mode": "interp-prebuilt",
+          "produced": false,
+          "reason": "rapier is NotTested in every mode: its fit check failed",
+          "download": null,
+          "startup": null,
+          "stepCost": []
+        },
+        {
+          "mode": "interp-relinked",
+          "produced": false,
+          "reason": "rapier is NotTested in every mode: its fit check failed",
+          "download": null,
+          "startup": null,
+          "stepCost": []
+        },
+        {
+          "mode": "aot",
+          "produced": false,
+          "reason": "rapier is NotTested in every mode: its fit check failed",
+          "download": null,
+          "startup": null,
+          "stepCost": []
+        }
+      ],
+      "parallelEvidence": {
+        "documented": true,
+        "citation": "research.md R27: Rapier documents bitwise-identical results for any thread-pool size with enhanced-determinism and parallel",
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      },
+      "vectorPin": null
+    }
+  ],
+  "fixtures": [
+    {
+      "candidate": "fixture",
+      "identity": {
+        "engine": "fixture",
+        "release": "fixture-1",
+        "fingerprint": "0f1e2d3c4b5a6978"
+      },
+      "fitCheck": null,
+      "builds": [
+        {
+          "target": "browser-host",
+          "mode": "interp-prebuilt",
+          "outcome": "Built",
+          "seconds": 64.5
+        },
+        {
+          "target": "browser-host",
+          "mode": "interp-relinked",
+          "outcome": "Built",
+          "seconds": 70.25
+        },
+        {
+          "target": "browser-host",
+          "mode": "aot",
+          "outcome": "Built",
+          "seconds": 95.75
+        }
+      ],
+      "license": {
+        "server": {
+          "verdict": "Pass",
+          "blocked": [],
+          "boundary": [],
+          "componentCount": 44
+        },
+        "browser": {
+          "verdict": "Pass",
+          "blocked": [],
+          "boundary": [],
+          "componentCount": 37
+        }
+      },
+      "checks": [
+        {
+          "scenario": "US1.1",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "fractionOfTopSpeed": 0.998,
+            "overshootFraction": 0.0,
+            "maxTiltDeg": 1.5,
+            "wheelsInContact": 4
+          },
+          "bounds": {
+            "minFractionOfTopSpeed": 0.95,
+            "maxOvershootFraction": 0.02,
+            "maxTiltDeg": 10,
+            "minWheelsInContact": 4
+          }
+        },
+        {
+          "scenario": "US1.2",
+          "stream": "brake-to-stop",
+          "verdict": "Pass",
+          "measured": {
+            "distanceFraction": 1.0625,
+            "speedAtRest": 0.0,
+            "maxTiltDeg": 2.25
+          },
+          "bounds": {
+            "maxDistanceFraction": 1.2,
+            "restSpeed": 0.1,
+            "maxTiltDeg": 10
+          }
+        },
+        {
+          "scenario": "US1.3",
+          "stream": "turning-circle",
+          "verdict": "Pass",
+          "measured": {
+            "headingChangeDeg": 362.5,
+            "headingReversals": 0,
+            "maxSpeedError": 0.125,
+            "radiusError": 0.0625
+          },
+          "bounds": {
+            "minHeadingChangeDeg": 360,
+            "maxHeadingReversals": 0,
+            "speedBand": 0.5,
+            "maxRadiusError": 0.35
+          }
+        },
+        {
+          "scenario": "US1.4",
+          "stream": "rolling-terrain",
+          "verdict": "Pass",
+          "measured": {
+            "maxPenetration": 0.00390625,
+            "finalTiltDeg": 3.5
+          },
+          "bounds": {
+            "contactTolerance": 0.03,
+            "maxTiltDeg": 10
+          }
+        },
+        {
+          "scenario": "US1.5",
+          "stream": "ramp-jump",
+          "verdict": "Pass",
+          "measured": {
+            "lipAirborneOffsetSteps": 2,
+            "landingPenetration": 0.0078125,
+            "settleSteps": 12,
+            "landingPastLipMetres": 6.5,
+            "airbornePhases": 1,
+            "landings": 1
+          },
+          "bounds": {
+            "lipAirborneWithinSteps": 4,
+            "contactTolerance": 0.03,
+            "maxSettleSteps": 60,
+            "minAirbornePhases": 1,
+            "minLandings": 1
+          }
+        },
+        {
+          "scenario": "US1.6",
+          "stream": "collide-head-on",
+          "verdict": "Pass",
+          "measured": {
+            "contactEventOffsetSteps": 0,
+            "maxPenetration": 0.0078125,
+            "closingSpeedFraction": 0.0,
+            "contactPairs": 1
+          },
+          "bounds": {
+            "contactEventOffsetSteps": 0,
+            "contactTolerance": 0.03,
+            "maxClosingSpeedFraction": 0.1,
+            "minContactPairs": 1
+          }
+        },
+        {
+          "scenario": "US1.7",
+          "stream": "thin-wall",
+          "verdict": "Pass",
+          "measured": {
+            "maxPastFarFace": 0.0
+          },
+          "bounds": {
+            "maxPastFarFace": 0
+          }
+        },
+        {
+          "scenario": "US1.8",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0,
+            "processes": 2
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.9",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.10",
+          "stream": "rejected-commands",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.11",
+          "stream": "rejected-commands",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.12",
+          "stream": "steady-8",
+          "verdict": "Pass",
+          "measured": {
+            "lockCalls": 0
+          },
+          "bounds": {
+            "maxLockCalls": 0
+          }
+        }
+      ],
+      "lock": {
+        "verdict": "Pass",
+        "counted": [],
+        "linkedLockSymbols": [],
+        "nativeAllocations": 0
+      },
+      "allocation": {
+        "bytesPer1000Steps": 0
+      },
+      "coverage": {
+        "verdict": "Pass",
+        "misses": []
+      },
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "Qualified",
+          "reasons": [],
+          "builds": [
+            {
+              "build": "node-interp",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "node-interp-nojit",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-interp",
+              "result": "Match"
+            },
+            {
+              "build": "node-interp-nojit",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker",
+              "result": "Match"
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "Qualified",
+          "reasons": [],
+          "builds": [
+            {
+              "build": "node-interp-relinked",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "node-interp-relinked-nojit",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker-relinked",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-interp-relinked",
+              "result": "Match"
+            },
+            {
+              "build": "node-interp-relinked-nojit",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker-relinked",
+              "result": "Match"
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "Qualified",
+          "reasons": [],
+          "builds": [
+            {
+              "build": "node-aot",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker-aot",
+              "result": "Match",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-aot",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker-aot",
+              "result": "Match"
+            }
+          ]
+        }
+      ],
+      "divergence": [],
+      "server": {
+        "label": "measurement",
+        "vehicleCounts": [
+          {
+            "vehicles": 1,
+            "worldStep": {
+              "meanNs": 9800,
+              "p99Ns": 14700
+            },
+            "vehicleStep": {
+              "meanNs": 9800,
+              "p99Ns": 14700
+            }
+          },
+          {
+            "vehicles": 16,
+            "worldStep": {
+              "meanNs": 61250,
+              "p99Ns": 91875
+            },
+            "vehicleStep": {
+              "meanNs": 3828,
+              "p99Ns": 5742
+            }
+          },
+          {
+            "vehicles": 64,
+            "worldStep": {
+              "meanNs": 228500,
+              "p99Ns": 342750
+            },
+            "vehicleStep": {
+              "meanNs": 3570,
+              "p99Ns": 5355
+            }
+          },
+          {
+            "vehicles": 256,
+            "worldStep": {
+              "meanNs": 905000,
+              "p99Ns": 1357500
+            },
+            "vehicleStep": {
+              "meanNs": 3535,
+              "p99Ns": 5302
+            }
+          }
+        ]
+      },
+      "browser": [
+        {
+          "mode": "interp-prebuilt",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 612345,
+            "brotliBytes": 150000,
+            "gzipBytes": 195000
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 12.500,
+              "p99Micros": 23.438
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 118.750,
+              "p99Micros": 222.656
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 390.625,
+              "p99Micros": 732.422
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 10.938,
+              "p99Micros": 20.508
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 103.906,
+              "p99Micros": 194.824
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 341.797,
+              "p99Micros": 640.869
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 612345,
+            "brotliBytes": 150000,
+            "gzipBytes": 195000
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 12.500,
+              "p99Micros": 23.438
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 118.750,
+              "p99Micros": 222.656
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 390.625,
+              "p99Micros": 732.422
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 10.938,
+              "p99Micros": 20.508
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 103.906,
+              "p99Micros": 194.824
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 341.797,
+              "p99Micros": 640.869
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 612345,
+            "brotliBytes": 150000,
+            "gzipBytes": 195000
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 12.500,
+              "p99Micros": 23.438
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 118.750,
+              "p99Micros": 222.656
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 390.625,
+              "p99Micros": 732.422
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 10.938,
+              "p99Micros": 20.508
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 103.906,
+              "p99Micros": 194.824
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 341.797,
+              "p99Micros": 640.869
+            }
+          ]
+        }
+      ],
+      "parallelEvidence": {
+        "documented": false,
+        "citation": null,
+        "made": false,
+        "reason": "the fixture engine steps single-threaded and has no parallel phase"
+      },
+      "vectorPin": null
+    },
+    {
+      "candidate": "fixture-perturbed",
+      "identity": {
+        "engine": "fixture",
+        "release": "fixture-1",
+        "fingerprint": "0f1e2d3c4b5a6978"
+      },
+      "fitCheck": null,
+      "builds": [
+        {
+          "target": "browser-host",
+          "mode": "interp-prebuilt",
+          "outcome": "Built",
+          "seconds": 64.5
+        },
+        {
+          "target": "browser-host",
+          "mode": "interp-relinked",
+          "outcome": "Built",
+          "seconds": 70.25
+        },
+        {
+          "target": "browser-host",
+          "mode": "aot",
+          "outcome": "Built",
+          "seconds": 95.75
+        }
+      ],
+      "license": {
+        "server": {
+          "verdict": "Pass",
+          "blocked": [],
+          "boundary": [],
+          "componentCount": 44
+        },
+        "browser": {
+          "verdict": "Pass",
+          "blocked": [],
+          "boundary": [],
+          "componentCount": 37
+        }
+      },
+      "checks": [
+        {
+          "scenario": "US1.1",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "fractionOfTopSpeed": 0.998,
+            "overshootFraction": 0.0,
+            "maxTiltDeg": 1.5,
+            "wheelsInContact": 4
+          },
+          "bounds": {
+            "minFractionOfTopSpeed": 0.95,
+            "maxOvershootFraction": 0.02,
+            "maxTiltDeg": 10,
+            "minWheelsInContact": 4
+          }
+        },
+        {
+          "scenario": "US1.2",
+          "stream": "brake-to-stop",
+          "verdict": "Pass",
+          "measured": {
+            "distanceFraction": 1.0625,
+            "speedAtRest": 0.0,
+            "maxTiltDeg": 2.25
+          },
+          "bounds": {
+            "maxDistanceFraction": 1.2,
+            "restSpeed": 0.1,
+            "maxTiltDeg": 10
+          }
+        },
+        {
+          "scenario": "US1.3",
+          "stream": "turning-circle",
+          "verdict": "Pass",
+          "measured": {
+            "headingChangeDeg": 362.5,
+            "headingReversals": 0,
+            "maxSpeedError": 0.125,
+            "radiusError": 0.0625
+          },
+          "bounds": {
+            "minHeadingChangeDeg": 360,
+            "maxHeadingReversals": 0,
+            "speedBand": 0.5,
+            "maxRadiusError": 0.35
+          }
+        },
+        {
+          "scenario": "US1.4",
+          "stream": "rolling-terrain",
+          "verdict": "Pass",
+          "measured": {
+            "maxPenetration": 0.00390625,
+            "finalTiltDeg": 3.5
+          },
+          "bounds": {
+            "contactTolerance": 0.03,
+            "maxTiltDeg": 10
+          }
+        },
+        {
+          "scenario": "US1.5",
+          "stream": "ramp-jump",
+          "verdict": "Pass",
+          "measured": {
+            "lipAirborneOffsetSteps": 2,
+            "landingPenetration": 0.0078125,
+            "settleSteps": 12,
+            "landingPastLipMetres": 6.5,
+            "airbornePhases": 1,
+            "landings": 1
+          },
+          "bounds": {
+            "lipAirborneWithinSteps": 4,
+            "contactTolerance": 0.03,
+            "maxSettleSteps": 60,
+            "minAirbornePhases": 1,
+            "minLandings": 1
+          }
+        },
+        {
+          "scenario": "US1.6",
+          "stream": "collide-head-on",
+          "verdict": "Pass",
+          "measured": {
+            "contactEventOffsetSteps": 0,
+            "maxPenetration": 0.0078125,
+            "closingSpeedFraction": 0.0,
+            "contactPairs": 1
+          },
+          "bounds": {
+            "contactEventOffsetSteps": 0,
+            "contactTolerance": 0.03,
+            "maxClosingSpeedFraction": 0.1,
+            "minContactPairs": 1
+          }
+        },
+        {
+          "scenario": "US1.7",
+          "stream": "thin-wall",
+          "verdict": "Pass",
+          "measured": {
+            "maxPastFarFace": 0.0
+          },
+          "bounds": {
+            "maxPastFarFace": 0
+          }
+        },
+        {
+          "scenario": "US1.8",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0,
+            "processes": 2
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.9",
+          "stream": "flat-accel-30hz",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.10",
+          "stream": "rejected-commands",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.11",
+          "stream": "rejected-commands",
+          "verdict": "Pass",
+          "measured": {
+            "differingSteps": 0
+          },
+          "bounds": {
+            "maxDifferingSteps": 0
+          }
+        },
+        {
+          "scenario": "US1.12",
+          "stream": "steady-8",
+          "verdict": "Pass",
+          "measured": {
+            "lockCalls": 0
+          },
+          "bounds": {
+            "maxLockCalls": 0
+          }
+        }
+      ],
+      "lock": {
+        "verdict": "Pass",
+        "counted": [],
+        "linkedLockSymbols": [],
+        "nativeAllocations": 0
+      },
+      "allocation": {
+        "bytesPer1000Steps": 0
+      },
+      "coverage": {
+        "verdict": "Pass",
+        "misses": []
+      },
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "Diverged",
+          "reasons": [
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "node-interp",
+                "stream": "flat-accel-30hz",
+                "step": 15,
+                "fields": [
+                  "vehicles[0].position.x"
+                ]
+              }
+            },
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "node-interp-nojit",
+                "stream": "flat-accel-30hz",
+                "step": 15,
+                "fields": [
+                  "vehicles[0].position.x"
+                ]
+              }
+            },
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "chromium-worker",
+                "stream": "flat-accel-30hz",
+                "step": 15,
+                "fields": [
+                  "vehicles[0].position.x"
+                ]
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-interp",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "node-interp-nojit",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-interp",
+              "result": "Match"
+            },
+            {
+              "build": "node-interp-nojit",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker",
+              "result": "Match"
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "Diverged",
+          "reasons": [
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "node-interp-relinked",
+                "stream": "flat-accel-30hz",
+                "step": 15,
+                "fields": [
+                  "vehicles[0].position.x"
+                ]
+              }
+            },
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "node-interp-relinked-nojit",
+                "stream": "flat-accel-30hz",
+                "step": 15,
+                "fields": [
+                  "vehicles[0].position.x"
+                ]
+              }
+            },
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "chromium-worker-relinked",
+                "stream": "flat-accel-30hz",
+                "step": 15,
+                "fields": [
+                  "vehicles[0].position.x"
+                ]
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-interp-relinked",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "node-interp-relinked-nojit",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker-relinked",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-interp-relinked",
+              "result": "Match"
+            },
+            {
+              "build": "node-interp-relinked-nojit",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker-relinked",
+              "result": "Match"
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "Diverged",
+          "reasons": [
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "node-aot",
+                "stream": "flat-accel-30hz",
+                "step": 15,
+                "fields": [
+                  "vehicles[0].position.x"
+                ]
+              }
+            },
+            {
+              "code": "RecordDiverged",
+              "details": {
+                "build": "chromium-worker-aot",
+                "stream": "flat-accel-30hz",
+                "step": 15,
+                "fields": [
+                  "vehicles[0].position.x"
+                ]
+              }
+            }
+          ],
+          "builds": [
+            {
+              "build": "node-aot",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            },
+            {
+              "build": "chromium-worker-aot",
+              "result": "Diverged",
+              "streams": {
+                "named": 14,
+                "generated": 50
+              }
+            }
+          ],
+          "reset": [
+            {
+              "build": "node-aot",
+              "result": "Match"
+            },
+            {
+              "build": "chromium-worker-aot",
+              "result": "Match"
+            }
+          ]
+        }
+      ],
+      "divergence": [],
+      "server": {
+        "label": "measurement",
+        "vehicleCounts": [
+          {
+            "vehicles": 1,
+            "worldStep": {
+              "meanNs": 9800,
+              "p99Ns": 14700
+            },
+            "vehicleStep": {
+              "meanNs": 9800,
+              "p99Ns": 14700
+            }
+          },
+          {
+            "vehicles": 16,
+            "worldStep": {
+              "meanNs": 61250,
+              "p99Ns": 91875
+            },
+            "vehicleStep": {
+              "meanNs": 3828,
+              "p99Ns": 5742
+            }
+          },
+          {
+            "vehicles": 64,
+            "worldStep": {
+              "meanNs": 228500,
+              "p99Ns": 342750
+            },
+            "vehicleStep": {
+              "meanNs": 3570,
+              "p99Ns": 5355
+            }
+          },
+          {
+            "vehicles": 256,
+            "worldStep": {
+              "meanNs": 905000,
+              "p99Ns": 1357500
+            },
+            "vehicleStep": {
+              "meanNs": 3535,
+              "p99Ns": 5302
+            }
+          }
+        ]
+      },
+      "browser": [
+        {
+          "mode": "interp-prebuilt",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 612345,
+            "brotliBytes": 150000,
+            "gzipBytes": 195000
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 12.625,
+              "p99Micros": 23.672
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 119.938,
+              "p99Micros": 224.883
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 394.531,
+              "p99Micros": 739.746
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 11.047,
+              "p99Micros": 20.713
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 104.945,
+              "p99Micros": 196.772
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 345.215,
+              "p99Micros": 647.278
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 612345,
+            "brotliBytes": 150000,
+            "gzipBytes": 195000
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 12.625,
+              "p99Micros": 23.672
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 119.938,
+              "p99Micros": 224.883
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 394.531,
+              "p99Micros": 739.746
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 11.047,
+              "p99Micros": 20.713
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 104.945,
+              "p99Micros": 196.772
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 345.215,
+              "p99Micros": 647.278
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "produced": true,
+          "reason": null,
+          "download": {
+            "rawBytes": 612345,
+            "brotliBytes": 150000,
+            "gzipBytes": 195000
+          },
+          "startup": {
+            "coldStarts": 10,
+            "totalMs": {
+              "median": 210.4,
+              "p90": 233.1
+            }
+          },
+          "stepCost": [
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 1,
+              "meanMicros": 12.625,
+              "p99Micros": 23.672
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 16,
+              "meanMicros": 119.938,
+              "p99Micros": 224.883
+            },
+            {
+              "runtime": "chromium-worker",
+              "vehicles": 64,
+              "meanMicros": 394.531,
+              "p99Micros": 739.746
+            },
+            {
+              "runtime": "node",
+              "vehicles": 1,
+              "meanMicros": 11.047,
+              "p99Micros": 20.713
+            },
+            {
+              "runtime": "node",
+              "vehicles": 16,
+              "meanMicros": 104.945,
+              "p99Micros": 196.772
+            },
+            {
+              "runtime": "node",
+              "vehicles": 64,
+              "meanMicros": 345.215,
+              "p99Micros": 647.278
+            }
+          ]
+        }
+      ],
+      "parallelEvidence": {
+        "documented": false,
+        "citation": null,
+        "made": false,
+        "reason": "the fixture engine steps single-threaded and has no parallel phase"
+      },
+      "vectorPin": null
+    }
+  ],
+  "fixtureInputs": []
+}

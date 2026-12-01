@@ -1,0 +1,544 @@
+{
+  "formatVersion": 1,
+  "decision": "Vehicle physics engine",
+  "gate": 9,
+  "rule": "specs/016-vehicle-physics-selection/spec.md#FR-026",
+  "outcomes": [
+    {
+      "mode": "interp-prebuilt",
+      "outcome": "BitExact",
+      "winner": "bepu"
+    },
+    {
+      "mode": "interp-relinked",
+      "outcome": "BitExact",
+      "winner": "bepu"
+    },
+    {
+      "mode": "aot",
+      "outcome": "BitExact",
+      "winner": "jolt"
+    }
+  ],
+  "conditional": true,
+  "conditionalOn": "gate 9's WebAssembly build-mode decision",
+  "reasoning": [
+    {
+      "mode": "interp-prebuilt",
+      "branch": "qualified",
+      "qualified": [
+        "bepu"
+      ],
+      "lowestCost": {
+        "candidate": "bepu",
+        "meanMicros": 48.500
+      },
+      "costTied": [
+        "bepu"
+      ],
+      "lowestBrotli": null,
+      "brotliTied": null,
+      "tieBreak": null,
+      "steps": [
+        "Qualified: bepu",
+        "lowest cost bepu 48.500 µs; ties up to 53.35 µs: bepu",
+        "bepu wins"
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "branch": "qualified",
+      "qualified": [
+        "bepu"
+      ],
+      "lowestCost": {
+        "candidate": "bepu",
+        "meanMicros": 48.500
+      },
+      "costTied": [
+        "bepu"
+      ],
+      "lowestBrotli": null,
+      "brotliTied": null,
+      "tieBreak": null,
+      "steps": [
+        "Qualified: bepu",
+        "lowest cost bepu 48.500 µs; ties up to 53.35 µs: bepu",
+        "bepu wins"
+      ]
+    },
+    {
+      "mode": "aot",
+      "branch": "qualified",
+      "qualified": [
+        "jolt"
+      ],
+      "lowestCost": {
+        "candidate": "jolt",
+        "meanMicros": 52.750
+      },
+      "costTied": [
+        "jolt"
+      ],
+      "lowestBrotli": null,
+      "brotliTied": null,
+      "tieBreak": null,
+      "steps": [
+        "Qualified: jolt",
+        "lowest cost jolt 52.750 µs; ties up to 58.025 µs: jolt",
+        "jolt wins"
+      ]
+    }
+  ],
+  "candidates": [
+    {
+      "candidate": "bepu",
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "Qualified",
+          "reasons": []
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "Qualified",
+          "reasons": []
+        },
+        {
+          "mode": "aot",
+          "status": "NotBuilt",
+          "reasons": [
+            {
+              "code": "BuildFailed",
+              "details": {
+                "build": "browser-host aot",
+                "step": "dotnet publish",
+                "lastLines": [
+                  "publish output line 15 of 64",
+                  "publish output line 16 of 64",
+                  "publish output line 17 of 64",
+                  "publish output line 18 of 64",
+                  "publish output line 19 of 64",
+                  "publish output line 20 of 64",
+                  "publish output line 21 of 64",
+                  "publish output line 22 of 64",
+                  "publish output line 23 of 64",
+                  "publish output line 24 of 64",
+                  "publish output line 25 of 64",
+                  "publish output line 26 of 64",
+                  "publish output line 27 of 64",
+                  "publish output line 28 of 64",
+                  "publish output line 29 of 64",
+                  "publish output line 30 of 64",
+                  "publish output line 31 of 64",
+                  "publish output line 32 of 64",
+                  "publish output line 33 of 64",
+                  "publish output line 34 of 64",
+                  "publish output line 35 of 64",
+                  "publish output line 36 of 64",
+                  "publish output line 37 of 64",
+                  "publish output line 38 of 64",
+                  "publish output line 39 of 64",
+                  "publish output line 40 of 64",
+                  "publish output line 41 of 64",
+                  "publish output line 42 of 64",
+                  "publish output line 43 of 64",
+                  "publish output line 44 of 64",
+                  "publish output line 45 of 64",
+                  "publish output line 46 of 64",
+                  "publish output line 47 of 64",
+                  "publish output line 48 of 64",
+                  "publish output line 49 of 64",
+                  "publish output line 50 of 64",
+                  "publish output line 51 of 64",
+                  "publish output line 52 of 64",
+                  "publish output line 53 of 64",
+                  "publish output line 54 of 64",
+                  "publish output line 55 of 64",
+                  "publish output line 56 of 64",
+                  "publish output line 57 of 64",
+                  "publish output line 58 of 64",
+                  "publish output line 59 of 64",
+                  "publish output line 60 of 64",
+                  "publish output line 61 of 64",
+                  "publish output line 62 of 64",
+                  "publish output line 63 of 64",
+                  "publish output line 64 of 64"
+                ]
+              }
+            },
+            {
+              "code": "BuildNotRun",
+              "details": {
+                "build": "node-aot",
+                "reason": "its browser-host aot build failed"
+              }
+            },
+            {
+              "code": "BuildNotRun",
+              "details": {
+                "build": "chromium-worker-aot",
+                "reason": "its browser-host aot build failed"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "candidate": "jolt",
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "NotBuilt",
+          "reasons": [
+            {
+              "code": "BuildFailed",
+              "details": {
+                "build": "browser-host interp-prebuilt",
+                "step": "dotnet publish",
+                "lastLines": [
+                  "publish output line 15 of 64",
+                  "publish output line 16 of 64",
+                  "publish output line 17 of 64",
+                  "publish output line 18 of 64",
+                  "publish output line 19 of 64",
+                  "publish output line 20 of 64",
+                  "publish output line 21 of 64",
+                  "publish output line 22 of 64",
+                  "publish output line 23 of 64",
+                  "publish output line 24 of 64",
+                  "publish output line 25 of 64",
+                  "publish output line 26 of 64",
+                  "publish output line 27 of 64",
+                  "publish output line 28 of 64",
+                  "publish output line 29 of 64",
+                  "publish output line 30 of 64",
+                  "publish output line 31 of 64",
+                  "publish output line 32 of 64",
+                  "publish output line 33 of 64",
+                  "publish output line 34 of 64",
+                  "publish output line 35 of 64",
+                  "publish output line 36 of 64",
+                  "publish output line 37 of 64",
+                  "publish output line 38 of 64",
+                  "publish output line 39 of 64",
+                  "publish output line 40 of 64",
+                  "publish output line 41 of 64",
+                  "publish output line 42 of 64",
+                  "publish output line 43 of 64",
+                  "publish output line 44 of 64",
+                  "publish output line 45 of 64",
+                  "publish output line 46 of 64",
+                  "publish output line 47 of 64",
+                  "publish output line 48 of 64",
+                  "publish output line 49 of 64",
+                  "publish output line 50 of 64",
+                  "publish output line 51 of 64",
+                  "publish output line 52 of 64",
+                  "publish output line 53 of 64",
+                  "publish output line 54 of 64",
+                  "publish output line 55 of 64",
+                  "publish output line 56 of 64",
+                  "publish output line 57 of 64",
+                  "publish output line 58 of 64",
+                  "publish output line 59 of 64",
+                  "publish output line 60 of 64",
+                  "publish output line 61 of 64",
+                  "publish output line 62 of 64",
+                  "publish output line 63 of 64",
+                  "publish output line 64 of 64"
+                ]
+              }
+            },
+            {
+              "code": "BuildNotRun",
+              "details": {
+                "build": "node-interp",
+                "reason": "its browser-host interp-prebuilt build failed"
+              }
+            },
+            {
+              "code": "BuildNotRun",
+              "details": {
+                "build": "node-interp-nojit",
+                "reason": "its browser-host interp-prebuilt build failed"
+              }
+            },
+            {
+              "code": "BuildNotRun",
+              "details": {
+                "build": "chromium-worker",
+                "reason": "its browser-host interp-prebuilt build failed"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "NotBuilt",
+          "reasons": [
+            {
+              "code": "BuildFailed",
+              "details": {
+                "build": "browser-host interp-relinked",
+                "step": "dotnet publish",
+                "lastLines": [
+                  "publish output line 15 of 64",
+                  "publish output line 16 of 64",
+                  "publish output line 17 of 64",
+                  "publish output line 18 of 64",
+                  "publish output line 19 of 64",
+                  "publish output line 20 of 64",
+                  "publish output line 21 of 64",
+                  "publish output line 22 of 64",
+                  "publish output line 23 of 64",
+                  "publish output line 24 of 64",
+                  "publish output line 25 of 64",
+                  "publish output line 26 of 64",
+                  "publish output line 27 of 64",
+                  "publish output line 28 of 64",
+                  "publish output line 29 of 64",
+                  "publish output line 30 of 64",
+                  "publish output line 31 of 64",
+                  "publish output line 32 of 64",
+                  "publish output line 33 of 64",
+                  "publish output line 34 of 64",
+                  "publish output line 35 of 64",
+                  "publish output line 36 of 64",
+                  "publish output line 37 of 64",
+                  "publish output line 38 of 64",
+                  "publish output line 39 of 64",
+                  "publish output line 40 of 64",
+                  "publish output line 41 of 64",
+                  "publish output line 42 of 64",
+                  "publish output line 43 of 64",
+                  "publish output line 44 of 64",
+                  "publish output line 45 of 64",
+                  "publish output line 46 of 64",
+                  "publish output line 47 of 64",
+                  "publish output line 48 of 64",
+                  "publish output line 49 of 64",
+                  "publish output line 50 of 64",
+                  "publish output line 51 of 64",
+                  "publish output line 52 of 64",
+                  "publish output line 53 of 64",
+                  "publish output line 54 of 64",
+                  "publish output line 55 of 64",
+                  "publish output line 56 of 64",
+                  "publish output line 57 of 64",
+                  "publish output line 58 of 64",
+                  "publish output line 59 of 64",
+                  "publish output line 60 of 64",
+                  "publish output line 61 of 64",
+                  "publish output line 62 of 64",
+                  "publish output line 63 of 64",
+                  "publish output line 64 of 64"
+                ]
+              }
+            },
+            {
+              "code": "BuildNotRun",
+              "details": {
+                "build": "node-interp-relinked",
+                "reason": "its browser-host interp-relinked build failed"
+              }
+            },
+            {
+              "code": "BuildNotRun",
+              "details": {
+                "build": "node-interp-relinked-nojit",
+                "reason": "its browser-host interp-relinked build failed"
+              }
+            },
+            {
+              "code": "BuildNotRun",
+              "details": {
+                "build": "chromium-worker-relinked",
+                "reason": "its browser-host interp-relinked build failed"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "Qualified",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "candidate": "rapier",
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "decidingNumbers": [
+    {
+      "mode": "interp-prebuilt",
+      "candidate": "bepu",
+      "meanMicros": 48.500,
+      "brotliBytes": 505000,
+      "divergence": {
+        "position": 0.0,
+        "orientation": 0.0,
+        "linearVelocity": 0.0
+      }
+    },
+    {
+      "mode": "interp-relinked",
+      "candidate": "bepu",
+      "meanMicros": 48.500,
+      "brotliBytes": 505000,
+      "divergence": {
+        "position": 0.0,
+        "orientation": 0.0,
+        "linearVelocity": 0.0
+      }
+    },
+    {
+      "mode": "aot",
+      "candidate": "jolt",
+      "meanMicros": 52.750,
+      "brotliBytes": 401000,
+      "divergence": null
+    }
+  ],
+  "provenance": {
+    "runnerClass": "gha-ubuntu-latest-x64",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "ciRun": "45066104551",
+    "engines": [
+      {
+        "engine": "bepu",
+        "release": "2.5.0-beta.33",
+        "fingerprint": "eb60ee52c10d1405"
+      },
+      {
+        "engine": "jolt",
+        "release": "v5.7.0",
+        "fingerprint": "c0ffee0123456789"
+      },
+      {
+        "engine": "rapier",
+        "release": "0.36.1",
+        "fingerprint": "5a1e0f3c9d2b4e67"
+      }
+    ]
+  },
+  "fingerprint": {
+    "engines": [
+      {
+        "engine": "bepu",
+        "fingerprint": "eb60ee52c10d1405"
+      },
+      {
+        "engine": "jolt",
+        "fingerprint": "c0ffee0123456789"
+      },
+      {
+        "engine": "rapier",
+        "fingerprint": "5a1e0f3c9d2b4e67"
+      }
+    ],
+    "vehicleRulesRevision": 1,
+    "vehicleConfig": "9a0b1c2d3e4f5061",
+    "selectionConfig": "3c1f0e9a7b2d4856",
+    "streams": [
+      {
+        "path": "simcore/vehicles/streams/bepu/brake-to-stop.mmrs",
+        "checksum": "1f2e3d4c5b6a7980"
+      },
+      {
+        "path": "simcore/vehicles/streams/bepu/flat-accel-30hz.mmrs",
+        "checksum": "2a3b4c5d6e7f8091"
+      },
+      {
+        "path": "simcore/vehicles/streams/fixture/flat-accel-30hz.mmrs",
+        "checksum": "3b4c5d6e7f8091a2"
+      },
+      {
+        "path": "simcore/vehicles/streams/jolt/flat-accel-30hz.mmrs",
+        "checksum": "4c5d6e7f8091a2b3"
+      }
+    ]
+  },
+  "evidence": {
+    "winnerLoadsExactlyOnServer": [
+      {
+        "candidate": "bepu",
+        "serverResetEquivalent": true
+      },
+      {
+        "candidate": "jolt",
+        "serverResetEquivalent": true
+      }
+    ],
+    "parallelPhases": [
+      {
+        "candidate": "bepu",
+        "documented": false,
+        "citation": null,
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      },
+      {
+        "candidate": "jolt",
+        "documented": false,
+        "citation": null,
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      },
+      {
+        "candidate": "rapier",
+        "documented": true,
+        "citation": "research.md R27: Rapier documents bitwise-identical results for any thread-pool size with enhanced-determinism and parallel",
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      }
+    ],
+    "bepuVectorPin": "DOTNET_PreferredVectorBitWidth=128: every vector in the server process is 128 bits wide, the core's and every other library's included (research R8)"
+  },
+  "provisional": null,
+  "gate9": {
+    "vehicleExitCriterionMet": true,
+    "statement": "BitExact in interp-prebuilt with bepu, interp-relinked with bepu and aot with jolt. Every mode is BitExact, so gate 9's vehicle exit criterion is met whichever build mode gate 9 picks."
+  },
+  "amendmentCandidates": []
+}

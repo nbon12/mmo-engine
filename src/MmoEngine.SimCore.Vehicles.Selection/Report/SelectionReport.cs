@@ -11,7 +11,8 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// </summary>
 /// <remarks>
 /// The top-level <c>vehicleRulesRevision</c>, <c>selectionConfigFingerprint</c> and <c>vehicleConfigFingerprint</c> are the
-/// fingerprint's own values, so they always agree with it. A candidate whose engine is the fixture goes to
+/// fingerprint's own values, so they always agree with it; <c>tieBand</c> is the band of the selection configuration that
+/// fingerprint covers. A candidate whose engine is the fixture goes to
 /// <c>fixtures</c>, every other to <c>candidates</c>, each in the run's order.
 /// </remarks>
 public sealed class SelectionReport
@@ -33,6 +34,13 @@ public sealed class SelectionReport
 
     /// <summary>The input fingerprint the run computed before its first phase.</summary>
     public required InputFingerprint Fingerprint { get; init; }
+
+    /// <summary>
+    /// The selection configuration's <c>decision.tieBand</c> when the run started, read as a <see cref="decimal"/>: the
+    /// band <c>vehicles decide</c> applies, so the decision reads it from the report and never from the repository
+    /// (specs/016-vehicle-physics-selection/contracts/decision-record.md#the-rule-per-mode).
+    /// </summary>
+    public required decimal TieBand { get; init; }
 
     /// <summary>Every candidate and fixture result, in the run's order.</summary>
     public required IReadOnlyList<CandidateResult> Results { get; init; }

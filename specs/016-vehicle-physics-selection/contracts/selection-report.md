@@ -185,6 +185,7 @@ identity.
   "vehicleRulesRevision": 1,
   "selectionConfigFingerprint": "3c1f0e9a7b2d4856",
   "vehicleConfigFingerprint": "9a0b1c2d3e4f5061",
+  "tieBand": 0.1,
   "modes": ["interp-prebuilt", "interp-relinked", "aot"],
   "fingerprint": {
     "engines": [ { "engine": "bepu", "fingerprint": "…" }, { "engine": "jolt", "fingerprint": "c0ffee0123456789" }, { "engine": "rapier", "fingerprint": "…" } ],
@@ -274,6 +275,7 @@ tasks.md T183a's run (`made`, `threads` and `sameHashes`); its `documented` is r
 | `formatVersion` | 1 |
 | `runnerClass` | `MMO_RUNNER_CLASS`; the run refuses to start without it (exit 2) |
 | `commit`, `ciRun` | `GITHUB_SHA` and `GITHUB_RUN_ID`, or `local` for both outside CI |
+| `tieBand` | the selection configuration's `decision.tieBand` when the run started, a number from 0 to 1, read as `System.Decimal`: the band `vehicles decide` applies, so the decision reads it from the report and never from the repository ([decision-record.md](decision-record.md#the-rule-per-mode)) |
 | `modes` | exactly the three modes, in this order |
 | `candidates` | exactly `bepu`, `jolt`, `rapier`, in this order (the order Bepu, Jolt, Rapier of FR-026) |
 | `fixtures` | exactly `fixture` and `fixture-perturbed`, the same shape as a candidate |
@@ -401,6 +403,7 @@ report with every divergence result is larger than a measurement report. It chec
 - a non-negative `seconds` on every `builds[]` entry that ran, and null on one that did not;
 - `fingerprint` present, consistent with the top-level fingerprints and each candidate's identity, its
   streams in path order;
+- `tieBand` present, a number from 0 to 1 (`tieBand: is <value>; must be a number from 0 to 1`);
 - `fixtureInputs[]` in name order, each with one status per mode;
 - no absolute path and no clock time in any string.
 

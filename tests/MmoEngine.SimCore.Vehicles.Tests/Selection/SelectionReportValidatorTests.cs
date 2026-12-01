@@ -269,6 +269,11 @@ public sealed partial class SelectionReportValidatorTests
             r => Swap(r, "fingerprint.streams", 0, 1),
             "fingerprint.streams: simcore/vehicles/streams/bepu/flat-accel-30hz.mmrs comes before simcore/vehicles/streams/bepu/brake-to-stop.mmrs"),
 
+        // The tie band the decision applies, from 0 to 1 as the selection configuration allows it (plan.md, the T101 decision).
+        ["no-tie-band"] = new(r => Remove(r, "tieBand"), "tieBand: is required"),
+        ["tie-band-above-one"] = new(r => Set(r, "tieBand", 1.5m), "tieBand: is 1.5; must be a number from 0 to 1"),
+        ["tie-band-not-a-number"] = new(r => Set(r, "tieBand", "0.1"), "tieBand: is \"0.1\"; must be a number from 0 to 1"),
+
         // fixtureInputs[] in name order, each with one status per mode.
         ["fixture-inputs-out-of-name-order"] = new(r => Swap(r, "fixtureInputs", 0, 1), "fixtureInputs: license-gpl-transitive comes before browser-perturb-step-15"),
         ["fixture-input-mode-missing"] = new(r => Remove(r, "fixtureInputs[0].statuses[1]"), "fixtureInputs[0].statuses: has no interp-relinked status"),
@@ -505,6 +510,7 @@ public sealed partial class SelectionReportValidatorTests
         ["vehicleRulesRevision"] = 1,
         ["selectionConfigFingerprint"] = SelectionConfigHash,
         ["vehicleConfigFingerprint"] = VehicleConfigHash,
+        ["tieBand"] = 0.1m,
         ["modes"] = new JsonArray("interp-prebuilt", "interp-relinked", "aot"),
         ["fingerprint"] = new JsonObject
         {

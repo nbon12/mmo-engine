@@ -11,8 +11,9 @@ record, `simcore/vehicles/selection/decision.json`, is gate 9's decision for "Ve
 Inputs, for mode m: each real candidate's status in m (the fixtures and `fixtureInputs` never take part), its deciding cost
 c = `browser[m].stepCost[chromium-worker, vehicles 1].meanMicros`, its added Brotli bytes
 d = `browser[m].download.brotliBytes`, and, for Bepu, its divergence verdicts in m. Values are
-`System.Decimal`; band = `decision.tieBand` from the selection configuration. x **ties** with L when
-x ≤ (1 + band) × L.
+`System.Decimal`; band = the report's `tieBand`, the selection configuration's `decision.tieBand` when the run
+started ([selection-report.md](selection-report.md#fields)), so `decide` reads the band from the report and never from the
+repository. x **ties** with L when x ≤ (1 + band) × L.
 
 1. **Qualified candidates exist.** Q = the Qualified candidates.
    1. L_c = min c over Q. T_c = { q ∈ Q : c_q ties with L_c }.
@@ -24,10 +25,18 @@ x ≤ (1 + band) × L.
 2. **Otherwise, NonExact Bepu**, when both hold: Bepu's status in m is Diverged (so every reason is
    `RecordDiverged` or `ResetDiverged`, and every server-side check passed, server reset equivalence
    included), and every divergence result of Bepu in m, on every stream and required build, is
-   `WithinBounds`. Bepu wins with outcome **NonExact**, and the record is provisional.
+   `WithinBounds`, and there is at least one such result (a mode with no divergence result measured has nothing within
+   bounds). Bepu wins with outcome **NonExact**, and the record is provisional.
 3. **Otherwise** the outcome is **None**, with no winner.
 
 `conditional` is true when the outcome or the winner differs between any two modes.
+
+A report the rule cannot decide fails as a report that fails validation does (exit 1, its `path: problem` lines, nothing
+written): two or more Qualified candidates in a mode where one has no c (`candidates[i].browser: has no <mode> stepCost
+meanMicros for chromium-worker at 1 vehicle, which the decision rule compares between Qualified candidates`), or a
+cost-tied set of two or more where one has no d (`candidates[i].browser: has no <mode> download.brotliBytes, which the
+decision rule compares between cost-tied candidates`). The rule never guesses a value a measurement did not give; a lone
+qualifier wins without its numbers.
 
 ## Record
 
@@ -98,9 +107,9 @@ The values are placeholders that show the shape. Rules:
 | --- | --- |
 | `outcomes[]` | one per mode, in the report's mode order |
 | `conditional`, `conditionalOn` | when true, `conditionalOn` is `"gate 9's WebAssembly build-mode decision"` |
-| `reasoning[]` | one per mode: `branch` (`qualified`, `nonExactBepu` or `none`), every set the rule formed and the threshold it used, and `steps`, one sentence per comparison, in the rule's order, never empty, one of them naming the winner when there is one. `lowestCost` is `{candidate, meanMicros}` and `lowestBrotli` `{candidate, brotliBytes}`, the values as the report writes them; `lowestBrotli` and `brotliTied` are null when `costTied` has one member; `tieBreak` is non-null exactly when rule step 1.4 decides, and names the comparison that decided (the lower cost, the fewer Brotli bytes, or the order Bepu, Jolt, Rapier). The `nonExactBepu` and `none` branches form no set: `qualified` is `[]`, and `lowestCost`, `costTied`, `lowestBrotli`, `brotliTied` and `tieBreak` are null |
+| `reasoning[]` | one per mode: `branch` (`qualified`, `nonExactBepu` or `none`), every set the rule formed, and `steps`, one sentence per comparison, in the rule's order, never empty, the last naming the winner (`<winner> wins`, `bepu wins with NonExact`) or saying `no winner`. The steps state each threshold the rule used (`lowest cost jolt 41.250 µs; ties up to 45.375 µs: jolt`, `fewest Brotli bytes jolt 402113; ties up to 442324.3: bepu, jolt`), the values as the report writes them and each threshold as the exact decimal with no trailing zero. `lowestCost` is `{candidate, meanMicros}` and `lowestBrotli` `{candidate, brotliBytes}`, the values as the report writes them; `lowestBrotli` and `brotliTied` are null when `costTied` has one member; `tieBreak` is non-null exactly when rule step 1.4 decides, and names the comparison that decided: `lowest cost`, `fewest Brotli bytes`, or `order bepu, jolt, rapier`. The `nonExactBepu` and `none` branches form no set: `qualified` is `[]`, and `lowestCost`, `costTied`, `lowestBrotli`, `brotliTied` and `tieBreak` are null |
 | `candidates[]` | every real candidate, every mode, every reason |
-| `decidingNumbers[]` | per mode, every candidate that had a cost, Brotli bytes or divergence maxima, once: `{mode, candidate, meanMicros, brotliBytes, divergence}`, the report's values, null where it has none |
+| `decidingNumbers[]` | per mode, every candidate that had a cost, Brotli bytes or divergence maxima, once, in the report's candidate order: `{mode, candidate, meanMicros, brotliBytes, divergence}`, the report's values, null where it has none; `divergence` is `{position, orientation, linearVelocity}`, each the largest `max` among the candidate's divergence results in the mode, as the report writes it |
 | `provenance` | from the report: its `runnerClass`, `commit` and `ciRun`, and `engines`, each real candidate's `identity` in the report's order |
 | `fingerprint` | the report's `fingerprint`, copied member for member ([selection-report.md](selection-report.md#fields)): the inputs below, as the selection run computed them from the repository when it started. `decide` never recomputes it or reads the repository, so the same report gives the same record |
 | `evidence.winnerLoadsExactlyOnServer` | from each winner's US1 scenario 10 check in the report: each distinct winner once, as exactly `{candidate, serverResetEquivalent}`, true when that check's verdict is `Pass`; empty when every mode is None; Phase 2's merge and split callbacks need it |
@@ -119,9 +128,14 @@ error or an unreadable input (FR-037). The report is read as `vehicles select va
 JSON fails validation (exit 1, stdout exactly the validator's lines), while a file that is missing, a directory, or
 larger than the limit is an unreadable input: exit 2, a `vehicles decide: <path>: …` line on stderr, nothing on
 stdout. On exit 1 or 2 nothing is written: no record, no staged file, and a record already at `--out` keeps its bytes.
-`--report` and `--out` are required, and an empty path is 015's empty-path usage error. Output: one line per mode, `<mode>: <outcome> <winner|->`, then
+`--report` and `--out` are required, and an empty path is 015's empty-path usage error; an `--out` that cannot be written
+is `vehicles decide: --out <file>: the file cannot be written (…)` on stderr, exit 2. Output: one line per mode,
+`<mode>: <outcome> <winner|->`, then
 `decision: <conditional|unconditional>; provisional: <yes|no>`. With `--fixtures`, it decides over the
-report's fixture pair instead of the real candidates, which the selection's fixture self-check uses.
+report's fixture pair instead of the real candidates, which the selection's fixture self-check uses: the pair in its order
+(`fixture`, `fixture-perturbed`) takes the candidates' place in the rule, `candidates[]`, `decidingNumbers[]`,
+`provenance.engines`, `evidence.parallelPhases` and `amendmentCandidates[]`, and the NonExact branch, which is Bepu's,
+does not apply (a mode without a qualifier is None); `evidence.bepuVectorPin` is still Bepu's.
 
 ## Staleness check
 
@@ -147,7 +161,10 @@ engines in the record's order, the revision, the two configurations, then the st
 `gate-plan`'s `NoRecord` (the slice-2 pull request runs the gate jobs before its record is committed). A
 record named with `--record` that does not exist, or any record that fails to parse or validate (no `fingerprint`, a
 `formatVersion` other than 1), exits 2, prints no `decision record:` or `stale:` line, and names the record's file; a
-named record that is missing never falls back to the default path.
+named record that is missing never falls back to the default path. A record validates when it is a JSON object with
+`formatVersion` 1, `outcomes[]` (each mode one of the three, each outcome `BitExact`, `NonExact` or `None`, a winner
+exactly when the outcome is not None), `provisional` null or an object with a boolean `flag` (and `condition` when it is
+true), and a `fingerprint` of the shape above.
 
 ## Gate plan
 
@@ -155,8 +172,10 @@ named record that is missing never falls back to the default path.
 `{"gate":"BitExact"|"NonExact"|"None","legs":[{"mode":"interp-prebuilt","engine":"jolt","require":"node-interp,node-interp-nojit,chromium-worker"}],"provisional":false}`.
 With no committed record it prints `{"gate":"NoRecord","legs":[],"provisional":false}`. A conditional
 record yields each mode's own winner in its leg (FR-029). The line has no whitespace, its members in that order, and
-ends with a line feed; it exits 0. One leg per mode with a winner, in the record's mode order (none when every mode is
-None), each `require` that mode's required builds (FR-018): `interp-prebuilt`
+ends with a line feed; it exits 0. `gate` is `NonExact` when any mode is NonExact (the record is provisional and its legs
+run the NonExact gate), else `BitExact` when any mode is BitExact, else `None`. A record named with `--record` that does
+not exist, or a record that fails to parse or validate, exits 2 as `check-stale` does. One leg per mode with a winner,
+in the record's mode order (none when every mode is None), each `require` that mode's required builds (FR-018): `interp-prebuilt`
 `node-interp,node-interp-nojit,chromium-worker`, `interp-relinked`
 `node-interp-relinked,node-interp-relinked-nojit,chromium-worker-relinked`, `aot` `node-aot,chromium-worker-aot`.
 `provisional` is the record's `provisional.flag`, false when it is null.

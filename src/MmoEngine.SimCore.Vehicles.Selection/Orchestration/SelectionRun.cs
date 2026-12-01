@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Vehicles.Fixture;
+using MmoEngine.SimCore.Vehicles.Selection.Config;
 using MmoEngine.SimCore.Vehicles.Selection.Locks;
 using MmoEngine.SimCore.Vehicles.Selection.Report;
 using MmoEngine.SimCore.Vehicles.Server;
@@ -262,11 +263,13 @@ public static partial class SelectionRun
 
         // Before the first phase: the report's fingerprint, the identities, the license inputs and the status inputs.
         InputFingerprint fingerprint;
+        decimal tieBand;
         StatusInput[] inputs;
         LicenseInputs? licenseInputs = null;
         try
         {
             fingerprint = InputFingerprint.Compute(root);
+            tieBand = TieBand(root);
             inputs = options.StatusInputs is null ? [] : StatusInputs.Load(options.StatusInputs, root);
             if ((options.Phases & SelectionPhases.License) != 0)
             {
@@ -326,6 +329,7 @@ public static partial class SelectionRun
             Commit = Environment.GetEnvironmentVariable("GITHUB_SHA") is { Length: > 0 } sha ? sha : SelectionReport.Local,
             CiRun = Environment.GetEnvironmentVariable("GITHUB_RUN_ID") is { Length: > 0 } run ? run : SelectionReport.Local,
             Fingerprint = fingerprint,
+            TieBand = tieBand,
             Results = candidates,
             FixtureInputs = inputResults,
         };
@@ -450,6 +454,23 @@ public static partial class SelectionRun
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// The committed selection configuration's <c>decision.tieBand</c>, which the report carries so that <c>vehicles decide</c>
+    /// applies the band the run's configuration held and never reads the repository.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The selection configuration does not validate; the message names it.</exception>
+    private static decimal TieBand(string root)
+    {
+        var load = SelectionConfigValidator.Load(Path.Combine(root, Path.Combine(InputFingerprint.SelectionConfigPath.Split('/'))));
+        if (load.Config?.Decision is not { } decision)
+        {
+            var problem = load.Errors.Count > 0 ? $"{load.Errors[0].Path}: {load.Errors[0].Message}" : "it does not validate";
+            throw new InvalidDataException($"{InputFingerprint.SelectionConfigPath}: {problem}");
+        }
+
+        return decision.TieBand;
     }
 
     /// <summary>Each engine's fingerprint from its committed pin file with no fault, null when it has none.</summary>

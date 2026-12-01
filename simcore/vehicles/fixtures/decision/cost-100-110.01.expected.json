@@ -1,0 +1,332 @@
+{
+  "formatVersion": 1,
+  "decision": "Vehicle physics engine",
+  "gate": 9,
+  "rule": "specs/016-vehicle-physics-selection/spec.md#FR-026",
+  "outcomes": [
+    {
+      "mode": "interp-prebuilt",
+      "outcome": "BitExact",
+      "winner": "bepu"
+    },
+    {
+      "mode": "interp-relinked",
+      "outcome": "BitExact",
+      "winner": "bepu"
+    },
+    {
+      "mode": "aot",
+      "outcome": "BitExact",
+      "winner": "bepu"
+    }
+  ],
+  "conditional": false,
+  "conditionalOn": null,
+  "reasoning": [
+    {
+      "mode": "interp-prebuilt",
+      "branch": "qualified",
+      "qualified": [
+        "bepu",
+        "jolt"
+      ],
+      "lowestCost": {
+        "candidate": "bepu",
+        "meanMicros": 100.000
+      },
+      "costTied": [
+        "bepu"
+      ],
+      "lowestBrotli": null,
+      "brotliTied": null,
+      "tieBreak": null,
+      "steps": [
+        "Qualified: bepu, jolt",
+        "lowest cost bepu 100.000 µs; ties up to 110 µs: bepu",
+        "bepu wins"
+      ]
+    },
+    {
+      "mode": "interp-relinked",
+      "branch": "qualified",
+      "qualified": [
+        "bepu",
+        "jolt"
+      ],
+      "lowestCost": {
+        "candidate": "bepu",
+        "meanMicros": 100.000
+      },
+      "costTied": [
+        "bepu"
+      ],
+      "lowestBrotli": null,
+      "brotliTied": null,
+      "tieBreak": null,
+      "steps": [
+        "Qualified: bepu, jolt",
+        "lowest cost bepu 100.000 µs; ties up to 110 µs: bepu",
+        "bepu wins"
+      ]
+    },
+    {
+      "mode": "aot",
+      "branch": "qualified",
+      "qualified": [
+        "bepu",
+        "jolt"
+      ],
+      "lowestCost": {
+        "candidate": "bepu",
+        "meanMicros": 100.000
+      },
+      "costTied": [
+        "bepu"
+      ],
+      "lowestBrotli": null,
+      "brotliTied": null,
+      "tieBreak": null,
+      "steps": [
+        "Qualified: bepu, jolt",
+        "lowest cost bepu 100.000 µs; ties up to 110 µs: bepu",
+        "bepu wins"
+      ]
+    }
+  ],
+  "candidates": [
+    {
+      "candidate": "bepu",
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "Qualified",
+          "reasons": []
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "Qualified",
+          "reasons": []
+        },
+        {
+          "mode": "aot",
+          "status": "Qualified",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "candidate": "jolt",
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "Qualified",
+          "reasons": []
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "Qualified",
+          "reasons": []
+        },
+        {
+          "mode": "aot",
+          "status": "Qualified",
+          "reasons": []
+        }
+      ]
+    },
+    {
+      "candidate": "rapier",
+      "statuses": [
+        {
+          "mode": "interp-prebuilt",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "interp-relinked",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ]
+        },
+        {
+          "mode": "aot",
+          "status": "NotTested",
+          "reasons": [
+            {
+              "code": "FitCheckFailed",
+              "details": {
+                "criterion": "f"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "decidingNumbers": [
+    {
+      "mode": "interp-prebuilt",
+      "candidate": "bepu",
+      "meanMicros": 100.000,
+      "brotliBytes": 520000,
+      "divergence": {
+        "position": 0.0,
+        "orientation": 0.0,
+        "linearVelocity": 0.0
+      }
+    },
+    {
+      "mode": "interp-prebuilt",
+      "candidate": "jolt",
+      "meanMicros": 110.010,
+      "brotliBytes": 400000,
+      "divergence": null
+    },
+    {
+      "mode": "interp-relinked",
+      "candidate": "bepu",
+      "meanMicros": 100.000,
+      "brotliBytes": 520000,
+      "divergence": {
+        "position": 0.0,
+        "orientation": 0.0,
+        "linearVelocity": 0.0
+      }
+    },
+    {
+      "mode": "interp-relinked",
+      "candidate": "jolt",
+      "meanMicros": 110.010,
+      "brotliBytes": 400000,
+      "divergence": null
+    },
+    {
+      "mode": "aot",
+      "candidate": "bepu",
+      "meanMicros": 100.000,
+      "brotliBytes": 520000,
+      "divergence": {
+        "position": 0.0,
+        "orientation": 0.0,
+        "linearVelocity": 0.0
+      }
+    },
+    {
+      "mode": "aot",
+      "candidate": "jolt",
+      "meanMicros": 110.010,
+      "brotliBytes": 400000,
+      "divergence": null
+    }
+  ],
+  "provenance": {
+    "runnerClass": "gha-ubuntu-latest-x64",
+    "commit": "0123456789abcdef0123456789abcdef01234567",
+    "ciRun": "45066104551",
+    "engines": [
+      {
+        "engine": "bepu",
+        "release": "2.5.0-beta.33",
+        "fingerprint": "eb60ee52c10d1405"
+      },
+      {
+        "engine": "jolt",
+        "release": "v5.7.0",
+        "fingerprint": "c0ffee0123456789"
+      },
+      {
+        "engine": "rapier",
+        "release": "0.36.1",
+        "fingerprint": "5a1e0f3c9d2b4e67"
+      }
+    ]
+  },
+  "fingerprint": {
+    "engines": [
+      {
+        "engine": "bepu",
+        "fingerprint": "eb60ee52c10d1405"
+      },
+      {
+        "engine": "jolt",
+        "fingerprint": "c0ffee0123456789"
+      },
+      {
+        "engine": "rapier",
+        "fingerprint": "5a1e0f3c9d2b4e67"
+      }
+    ],
+    "vehicleRulesRevision": 1,
+    "vehicleConfig": "9a0b1c2d3e4f5061",
+    "selectionConfig": "3c1f0e9a7b2d4856",
+    "streams": [
+      {
+        "path": "simcore/vehicles/streams/bepu/brake-to-stop.mmrs",
+        "checksum": "1f2e3d4c5b6a7980"
+      },
+      {
+        "path": "simcore/vehicles/streams/bepu/flat-accel-30hz.mmrs",
+        "checksum": "2a3b4c5d6e7f8091"
+      },
+      {
+        "path": "simcore/vehicles/streams/fixture/flat-accel-30hz.mmrs",
+        "checksum": "3b4c5d6e7f8091a2"
+      },
+      {
+        "path": "simcore/vehicles/streams/jolt/flat-accel-30hz.mmrs",
+        "checksum": "4c5d6e7f8091a2b3"
+      }
+    ]
+  },
+  "evidence": {
+    "winnerLoadsExactlyOnServer": [
+      {
+        "candidate": "bepu",
+        "serverResetEquivalent": true
+      }
+    ],
+    "parallelPhases": [
+      {
+        "candidate": "bepu",
+        "documented": false,
+        "citation": null,
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      },
+      {
+        "candidate": "jolt",
+        "documented": false,
+        "citation": null,
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      },
+      {
+        "candidate": "rapier",
+        "documented": true,
+        "citation": "research.md R27: Rapier documents bitwise-identical results for any thread-pool size with enhanced-determinism and parallel",
+        "made": false,
+        "reason": "the parallel-phase evidence run is not built yet"
+      }
+    ],
+    "bepuVectorPin": "DOTNET_PreferredVectorBitWidth=128: every vector in the server process is 128 bits wide, the core's and every other library's included (research R8)"
+  },
+  "provisional": null,
+  "gate9": {
+    "vehicleExitCriterionMet": true,
+    "statement": "BitExact in interp-prebuilt with bepu, interp-relinked with bepu and aot with bepu. Every mode is BitExact, so gate 9's vehicle exit criterion is met whichever build mode gate 9 picks."
+  },
+  "amendmentCandidates": []
+}

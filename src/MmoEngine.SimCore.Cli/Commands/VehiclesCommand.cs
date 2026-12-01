@@ -3,11 +3,13 @@ using System.CommandLine;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
+using System.Text.Json;
 using MmoEngine.SimCore.Config;
 using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Server;
 using MmoEngine.SimCore.Vehicles;
 using MmoEngine.SimCore.Vehicles.Selection.Config;
+using MmoEngine.SimCore.Vehicles.Selection.Decision;
 using MmoEngine.SimCore.Vehicles.Selection.License;
 using MmoEngine.SimCore.Vehicles.Selection.Locks;
 using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
@@ -92,6 +94,13 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// result (<see cref="LicenseLines"/>), exiting 0 for Pass and 1 for Blocked; an inventory or boundary it cannot read
 /// prints one <c>vehicles license classify: </c> line, nothing on stdout, and exits 2.
 /// </para>
+/// <para>
+/// <c>vehicles decide --report &lt;file&gt; --out &lt;file&gt; [--fixtures]</c> (FR-026, FR-027;
+/// contracts/decision-record.md) applies the decision rule to a validated selection report and writes the decision
+/// record (<see cref="Decide"/>). <c>vehicles decision check-stale [--record …]</c> compares the record's fingerprint
+/// with the repository's (FR-028, <see cref="CheckStale"/>), and <c>vehicles decision gate-plan [--record …]</c> prints
+/// the vehicle agreement job's plan (FR-029, <see cref="GatePlanCommand"/>).
+/// </para>
 /// </remarks>
 internal static class VehiclesCommand
 {
@@ -109,6 +118,8 @@ internal static class VehiclesCommand
             CreateLockcount(stdout, stderr, logger),
             CreateLicense(stdout, stderr, logger),
             CreateSelect(stdout, stderr, logger),
+            CreateDecide(stdout, stderr, logger),
+            CreateDecision(stdout, stderr, logger),
         };
     }
 
@@ -767,6 +778,226 @@ internal static class VehiclesCommand
         logger.Information("Validated selection report {Path}: {ProblemCount} problems", path, problems.Count);
         return problems.Count == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
     }
+
+    private const string DecideName = "vehicles decide";
+
+    /// <summary><c>vehicles decide --report &lt;file&gt; --out &lt;file&gt; [--fixtures]</c> (contracts/decision-record.md#exit-codes-and-output).</summary>
+    private static Command CreateDecide(TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        var report = PathOptions.RequireNonEmpty(new Option<string>("--report") { Description = "The validated selection report to decide.", Required = true });
+        var output = PathOptions.RequireNonEmpty(new Option<string>("--out") { Description = "The decision record to write.", Required = true });
+        var fixtures = new Option<bool>("--fixtures") { Description = "Decide over the report's fixture pair instead of the real candidates (the fixture self-check)." };
+        var decide = new Command("decide", "Applies the decision rule (FR-026) to a selection report and writes the decision record.") { report, output, fixtures };
+        decide.SetAction(parse => Decide(parse.GetValue(report)!, parse.GetValue(output)!, parse.GetValue(fixtures), stdout, stderr, logger));
+        return decide;
+    }
+
+    /// <summary>
+    /// Runs <c>vehicles decide</c>: reads at most 16 MiB of the report as <c>vehicles select validate-report</c> does (a
+    /// file that is missing, a directory or larger is an unreadable input: a <c>vehicles decide: &lt;path&gt;: </c> line on
+    /// stderr, exit 2), validates it (its <c>path: problem</c> lines on stdout, exit 1), applies the rule
+    /// (<see cref="DecisionRule.Decide"/>; a report it cannot decide prints its problems the same way, exit 1), writes the
+    /// record to <paramref name="output"/> atomically and prints one line per mode and the summary, exit 0 for every
+    /// outcome. On exit 1 or 2 nothing is written.
+    /// </summary>
+    internal static int Decide(string reportPath, string output, bool fixtures, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        byte[]? bytes;
+        try
+        {
+            using var stream = new FileStream(reportPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            bytes = BoundedRead.ReadAtMost(stream, SelectionReportValidator.MaxFileLength);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            stderr.Write($"{DecideName}: {reportPath}: the file cannot be read ({ex.Message})\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (bytes is null)
+        {
+            stderr.Write($"{DecideName}: {reportPath}: the file holds more than {SelectionReportValidator.MaxFileLength} bytes, the limit for a selection report\n");
+            return CliExitCodes.Usage;
+        }
+
+        var problems = SelectionReportValidator.ValidateUtf8(bytes);
+        if (problems.Count > 0)
+        {
+            WriteProblems(stdout, problems);
+            logger.Information("Refused to decide {Report}: {ProblemCount} validation problems", reportPath, problems.Count);
+            return CliExitCodes.Failed;
+        }
+
+        DecisionResult result;
+        using (var document = JsonDocument.Parse(SkipByteOrderMark(bytes)))
+        {
+            result = DecisionRule.Decide(document.RootElement, fixtures);
+        }
+
+        if (result.Record is not { } record)
+        {
+            WriteProblems(stdout, result.Problems);
+            logger.Information("Could not decide {Report}: {ProblemCount} problems", reportPath, result.Problems.Count);
+            return CliExitCodes.Failed;
+        }
+
+        try
+        {
+            AtomicFile.WriteAllText(output, record.ToJson());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            stderr.Write($"{DecideName}: --out {output}: the file cannot be written ({ex.Message})\n");
+            return CliExitCodes.Usage;
+        }
+
+        stdout.Write(record.Summary());
+        logger.Information(
+            "Decided {Report} into {Out}: {Outcomes}, conditional {Conditional}, provisional {Provisional}",
+            reportPath,
+            output,
+            string.Join(", ", record.Modes.Select(mode => $"{mode.Mode} {mode.Outcome} {mode.Winner ?? "-"}")),
+            record.Conditional,
+            record.Provisional);
+        return CliExitCodes.Success;
+    }
+
+    private const string CheckStaleName = "vehicles decision check-stale";
+
+    private const string GatePlanName = "vehicles decision gate-plan";
+
+    /// <summary>
+    /// <c>vehicles decision check-stale [--record …]</c> and <c>vehicles decision gate-plan [--record …]</c>
+    /// (contracts/decision-record.md#staleness-check and #gate-plan); <c>--record</c> defaults to the committed record,
+    /// <see cref="DecisionRecord.DefaultPath"/> under the working directory.
+    /// </summary>
+    private static Command CreateDecision(TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        var staleRecord = PathOptions.RequireNonEmpty(new Option<string>("--record") { Description = $"The decision record (default {DecisionRecord.DefaultPath})." });
+        var checkStale = new Command("check-stale", "Fails when the decision record's fingerprint no longer matches the repository (FR-028).") { staleRecord };
+        checkStale.SetAction(parse => CheckStale(parse.GetValue(staleRecord), Directory.GetCurrentDirectory(), InputFingerprint.Compute, stdout, stderr, logger));
+
+        var planRecord = PathOptions.RequireNonEmpty(new Option<string>("--record") { Description = $"The decision record (default {DecisionRecord.DefaultPath})." });
+        var gatePlan = new Command("gate-plan", "Prints the vehicle agreement job's plan as one JSON line (FR-029).") { planRecord };
+        gatePlan.SetAction(parse => GatePlanCommand(parse.GetValue(planRecord), Directory.GetCurrentDirectory(), stdout, stderr, logger));
+        return new Command("decision", "The committed decision record's staleness check and gate plan.") { checkStale, gatePlan };
+    }
+
+    /// <summary>
+    /// The whole of <c>vehicles decision check-stale</c> after option parsing: <paramref name="record"/> is <c>--record</c>,
+    /// or null for <see cref="DecisionRecord.DefaultPath"/> under <paramref name="repositoryRoot"/>, where no file means
+    /// <c>decision record: none</c> and exit 0. A named record that does not exist, or any record that fails to parse or
+    /// validate, prints a <c>vehicles decision check-stale: </c> line naming its file on stderr and exits 2, as a
+    /// repository whose inputs <paramref name="recompute"/> cannot read does. Otherwise it prints <c>provisional:
+    /// &lt;condition&gt;</c> first when the record carries the flag, then one <c>stale: </c> line per input whose
+    /// fingerprint differs from <c>recompute(repositoryRoot)</c>'s, then <c>decision record: stale</c> (exit 1) or
+    /// <c>decision record: current</c> (exit 0).
+    /// </summary>
+    internal static int CheckStale(string? record, string repositoryRoot, Func<string, InputFingerprint> recompute, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(recompute);
+        if (ReadRecord(CheckStaleName, record, repositoryRoot, stderr, out var committed) is { } refused)
+        {
+            return refused;
+        }
+
+        if (committed is null)
+        {
+            stdout.Write($"{StalenessCheck.NoRecord}\n");
+            logger.Information("No decision record at {Path}: nothing to go stale", DecisionRecord.DefaultPath);
+            return CliExitCodes.Success;
+        }
+
+        InputFingerprint repository;
+        try
+        {
+            repository = recompute(repositoryRoot);
+        }
+        catch (InvalidDataException ex)
+        {
+            stderr.Write($"{CheckStaleName}: {ex.Message}\n");
+            return CliExitCodes.Usage;
+        }
+
+        var text = new StringBuilder();
+        if (committed.ProvisionalCondition is { } condition)
+        {
+            text.Append("provisional: ").Append(condition).Append('\n');
+        }
+
+        var stale = StalenessCheck.Compare(committed.Fingerprint, repository);
+        foreach (var input in stale)
+        {
+            text.Append(input.Line).Append('\n');
+        }
+
+        text.Append(stale.Count == 0 ? StalenessCheck.Current : StalenessCheck.Stale).Append('\n');
+        stdout.Write(text.ToString());
+        logger.Information("Checked the decision record {Record}: {StaleCount} inputs changed", record ?? DecisionRecord.DefaultPath, stale.Count);
+        return stale.Count == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
+    }
+
+    /// <summary>
+    /// <c>vehicles decision gate-plan</c>: the plan line (<see cref="GatePlan.Line"/>) for the record, or for no record
+    /// when <paramref name="record"/> is null and the default path holds no file, exit 0; a named record that does not
+    /// exist or a record that fails to parse or validate exits 2 as <c>check-stale</c> does.
+    /// </summary>
+    internal static int GatePlanCommand(string? record, string repositoryRoot, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        if (ReadRecord(GatePlanName, record, repositoryRoot, stderr, out var committed) is { } refused)
+        {
+            return refused;
+        }
+
+        var line = GatePlan.Line(committed);
+        stdout.Write(line + "\n");
+        logger.Information("Gate plan for {Record}: {Plan}", record ?? DecisionRecord.DefaultPath, line);
+        return CliExitCodes.Success;
+    }
+
+    /// <summary>
+    /// Reads the record named by <paramref name="record"/>, or the default one under <paramref name="repositoryRoot"/>:
+    /// null and no refusal when no record is named and the default path holds no file; the exit code 2, with a line on
+    /// stderr naming the file, when a named record does not exist or a record cannot be read or is not valid.
+    /// </summary>
+    private static int? ReadRecord(string command, string? record, string repositoryRoot, TextWriter stderr, out CommittedDecisionRecord? committed)
+    {
+        committed = null;
+        var path = record ?? Path.Combine(repositoryRoot, Path.Combine(DecisionRecord.DefaultPath.Split('/')));
+        if (!File.Exists(path))
+        {
+            if (record is null)
+            {
+                return null;
+            }
+
+            stderr.Write($"{command}: --record {path}: the file does not exist\n");
+            return CliExitCodes.Usage;
+        }
+
+        try
+        {
+            committed = CommittedDecisionRecord.Read(path);
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            stderr.Write($"{command}: {path}: {ex.Message}\n");
+            return CliExitCodes.Usage;
+        }
+    }
+
+    private static void WriteProblems(TextWriter stdout, IEnumerable<string> problems)
+    {
+        foreach (var problem in problems)
+        {
+            stdout.Write($"{problem}\n");
+        }
+    }
+
+    /// <summary>The bytes after a leading UTF-8 byte order mark, which <see cref="SelectionReportValidator.ValidateUtf8"/> also skips.</summary>
+    private static ReadOnlyMemory<byte> SkipByteOrderMark(byte[] bytes) =>
+        bytes.AsSpan().StartsWith("\uFEFF"u8) ? bytes.AsMemory(3) : bytes;
 
     /// <summary>Runs <c>vehicles license classify</c> and returns the exit code: 0 Pass, 1 Blocked, 2 when it cannot read its inputs.</summary>
     internal static int LicenseClassify(string inventoryPath, string boundaryPath, TextWriter stdout, TextWriter stderr, ILogger logger)

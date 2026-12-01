@@ -49,6 +49,7 @@ public static class SelectionReportWriter
             writer.WriteNumber("vehicleRulesRevision", report.Fingerprint.VehicleRulesRevision);
             writer.WriteString("selectionConfigFingerprint", report.Fingerprint.SelectionConfig);
             writer.WriteString("vehicleConfigFingerprint", report.Fingerprint.VehicleConfig);
+            writer.WriteNumber("tieBand", report.TieBand);
             writer.WriteStartArray("modes");
             foreach (var mode in StatusTable.Modes)
             {

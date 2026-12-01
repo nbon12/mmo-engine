@@ -423,8 +423,9 @@ their expressions and reasons, the boundary components with their evidence, and 
 ## Selection report
 
 `simcore/vehicles/selection/report.json` (committed) and the `vehicle-selection` artifact: the format
-version, runner class, commit, CI run, the selection configuration's fingerprint, the decision record's
-input `fingerprint` computed when the run started (which the record copies), every candidate result,
+version, runner class, commit, CI run, the selection configuration's fingerprint and its tie band (which the
+decision applies), the decision record's input `fingerprint` computed when the run started (which the record
+copies), every candidate result,
 the fixture pair's results in a separate `fixtures` member, and each status input's results in
 `fixtureInputs` (the fixture engine on the status-row inputs, through the same runners; never decided). Validated by
 `simcore vehicles select validate-report`; a candidate or mode missing without a reason fails validation.

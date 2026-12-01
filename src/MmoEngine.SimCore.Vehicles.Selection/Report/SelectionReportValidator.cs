@@ -28,7 +28,8 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// each <c>license</c> target's four members, or a null target beside the <c>BuildNotRun</c> reason of its license scan in
 /// every mode; each <c>builds[]</c> entry's <c>seconds</c>; <c>parallelEvidence</c> and
 /// <c>vectorPin</c>; the <c>fingerprint</c> against the top-level fingerprints and each candidate's identity, its streams
-/// in path order; <c>fixtureInputs[]</c> in name order; and every enumerated value. No number is judged against a
+/// in path order; the <c>tieBand</c> the decision applies, from 0 to 1 as the selection configuration allows it;
+/// <c>fixtureInputs[]</c> in name order; and every enumerated value. No number is judged against a
 /// threshold (Principle VI). The members tasks.md T106 and T113 add (<c>server</c>, <c>browser</c>, <c>divergence</c>)
 /// are not read until those tasks add their rules.
 /// </para>
@@ -183,6 +184,12 @@ public static partial class SelectionReportValidator
             Number(root, "vehicleRulesRevision", "vehicleRulesRevision", v => v >= 1, "must be a positive whole number");
             Text(root, "selectionConfigFingerprint", "selectionConfigFingerprint", Hex16().IsMatch, "must be 16 lowercase hex digits");
             Text(root, "vehicleConfigFingerprint", "vehicleConfigFingerprint", Hex16().IsMatch, "must be 16 lowercase hex digits");
+            if (Member(root, "tieBand", "tieBand") is { } band
+                && (band.ValueKind != JsonValueKind.Number || !band.TryGetDecimal(out var value) || value < 0m || value > 1m))
+            {
+                Problems.Add($"tieBand: is {Shown(band)}; must be a number from 0 to 1");
+            }
+
             if (Member(root, "modes", "modes") is { } modes
                 && (modes.ValueKind != JsonValueKind.Array || !modes.EnumerateArray().Select(m => m.ValueKind == JsonValueKind.String ? m.GetString() : null).SequenceEqual(StatusTable.Modes)))
             {
