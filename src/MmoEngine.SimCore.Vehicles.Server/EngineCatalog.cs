@@ -48,6 +48,15 @@ public static class EngineCatalog
     /// <summary>The refusal of <see cref="Jolt"/> in slice 1.</summary>
     public const string JoltNotBuilt = "jolt: not built in this slice";
 
+    /// <summary>
+    /// The vehicle streams' catalog, which holds one folder per engine, as a repository path. This file is the only
+    /// <c>src/</c> file that names the folder: <c>streams record --engine</c>, <c>vehicles checks</c>,
+    /// <c>agreement prepare --engine</c> and the selection library reach it through this constant or
+    /// <see cref="StreamsFolder"/>, and only <c>StreamFiles</c> writes into it
+    /// (<c>StreamWriterTests.TheVehicleStreamsFolderIsWrittenOnlyThroughStreamFiles</c>).
+    /// </summary>
+    public const string StreamsRoot = "simcore/vehicles/streams";
+
     /// <summary>The engine names <c>--engine</c> takes, in the contract's order.</summary>
     public static ImmutableArray<string> Names { get; } = [Bepu, Jolt, Rapier, Fixture];
 
@@ -76,6 +85,22 @@ public static class EngineCatalog
         }
 
         return Path.Combine(repositoryRoot, "simcore", "vehicles", "engines", engine + ".json");
+    }
+
+    /// <summary>
+    /// The folder of <paramref name="engine"/>'s committed streams under <paramref name="repositoryRoot"/>:
+    /// <see cref="StreamsRoot"/><c>/&lt;engine&gt;</c>.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="engine"/> is not one of <see cref="Names"/>, or <paramref name="repositoryRoot"/> is null or empty.</exception>
+    public static string StreamsFolder(string engine, string repositoryRoot)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
+        if (!IsKnown(engine))
+        {
+            throw Unknown(engine);
+        }
+
+        return Path.Combine(repositoryRoot, Path.Combine(StreamsRoot.Split('/')), engine);
     }
 
     /// <summary>

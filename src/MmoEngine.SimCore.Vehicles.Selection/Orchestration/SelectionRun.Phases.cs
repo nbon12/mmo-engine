@@ -495,7 +495,7 @@ public static partial class SelectionRun
     /// <summary>A stream-fault status input's streams: a copy of the fixture's committed streams with the mutation applied.</summary>
     private static string MutatedStreams(RunUnit unit, RunContext context, StreamMutation mutation)
     {
-        var source = Path.Combine(context.Root, "simcore", "vehicles", "streams", EngineCatalog.Fixture);
+        var source = EngineCatalog.StreamsFolder(EngineCatalog.Fixture, context.Root);
         var target = Path.Combine(unit.Work, "streams");
         Directory.CreateDirectory(target);
         foreach (var file in Directory.GetFiles(source, "*.mmrs"))

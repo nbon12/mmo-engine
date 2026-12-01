@@ -43,8 +43,8 @@ public sealed class InputFingerprint
     /// <summary>The selection configuration the fingerprint covers, under the repository.</summary>
     public const string SelectionConfigPath = "simcore/vehicles/selection.json";
 
-    /// <summary>The folder whose <c>*/*.mmrs</c> streams the fingerprint covers, under the repository.</summary>
-    public const string StreamsFolder = "simcore/vehicles/streams";
+    /// <summary>The folder whose <c>*/*.mmrs</c> streams the fingerprint covers, under the repository: <see cref="EngineCatalog.StreamsRoot"/>.</summary>
+    public const string StreamsFolder = EngineCatalog.StreamsRoot;
 
     private static readonly JsonWriterOptions WriterOptions = new()
     {

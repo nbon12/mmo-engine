@@ -1811,3 +1811,13 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   than copied, and a miss's `seed` as a whole number from 1 to 999, the range `--seeds` takes; the contract's "every
   enumerated value known" covered them, but only the members were checked. data-model.md's build outcome set now names
   `BuildNotRun`, which the report's `builds[]` uses for a build that did not run and no outcome file holds.
+- T094, T095 (Phase 4 checkpoint): the whole suite's `StreamWriterTests.TheVehicleStreamsFolderIsWrittenOnlyThroughStreamFiles`
+  failed, because `InputFingerprint`, `StatusInputs.BaseStreamPath` and the stream-fault inputs' copy in `SelectionRun`
+  named `simcore/vehicles/streams` themselves: T070 made `StreamsCommand.VehicleStreamsRoot` the one naming site, but the
+  selection library sits below the CLI and cannot reach it. The folder is now named once, by `EngineCatalog.StreamsRoot`
+  in the server library, which both reference, beside the pin file paths it already maps; `EngineCatalog.StreamsFolder(engine,
+  root)` gives an engine's folder, refusing an engine the catalog does not hold and an empty root, and
+  `StreamsCommand.VehicleStreamsRoot` and `InputFingerprint.StreamsFolder` are that constant. The test now requires the
+  catalog to be the only naming file and to hold no file-writing text, and `StreamsCommand.cs` to take its constant from
+  the catalog, beside its unchanged rule that `StreamsCommand.cs` writes only through `StreamFiles.WriteCommitted`, once;
+  vehicles-cli.md says so, and `EngineCatalogStreamsTests` covers the new member.

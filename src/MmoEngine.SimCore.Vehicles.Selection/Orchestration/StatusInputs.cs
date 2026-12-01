@@ -141,7 +141,7 @@ public static class StatusInputs
 
     /// <summary>The fixture's committed stream a mutation starts from, under the repository.</summary>
     public static string BaseStreamPath(string repositoryRoot, string stream) =>
-        Path.Combine(repositoryRoot, "simcore", "vehicles", "streams", EngineCatalog.Fixture, stream + ".mmrs");
+        Path.Combine(EngineCatalog.StreamsFolder(EngineCatalog.Fixture, repositoryRoot), stream + ".mmrs");
 
     /// <summary>The mutation, once it has been applied to its base stream to show that it applies and changes something.</summary>
     private static StreamMutation Checked(string input, StreamMutation mutation, string repositoryRoot)

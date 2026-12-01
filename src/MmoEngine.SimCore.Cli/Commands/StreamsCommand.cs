@@ -55,11 +55,12 @@ internal static class StreamsCommand
     public const string DefaultConfig = "simcore/config/default.json";
 
     /// <summary>
-    /// The vehicle streams' catalog (016), which holds one folder per engine: <c>simcore/vehicles/streams</c>. Every
-    /// command that defaults to an engine's committed vehicle streams names it through
-    /// <see cref="VehicleStreams"/>, so only this file names the folder (<c>StreamWriterTests</c>).
+    /// The vehicle streams' catalog (016), which holds one folder per engine: <c>simcore/vehicles/streams</c>, named
+    /// once in <see cref="EngineCatalog.StreamsRoot"/>, which the selection library reaches too. Every command that
+    /// defaults to an engine's committed vehicle streams names it through <see cref="VehicleStreams"/>
+    /// (<c>StreamWriterTests</c>).
     /// </summary>
-    public const string VehicleStreamsRoot = "simcore/vehicles/streams";
+    public const string VehicleStreamsRoot = EngineCatalog.StreamsRoot;
 
     /// <summary>The committed vehicle content folder, the default <c>--content</c> with <c>--engine</c>.</summary>
     public const string DefaultVehicleContent = "simcore/vehicles/content";

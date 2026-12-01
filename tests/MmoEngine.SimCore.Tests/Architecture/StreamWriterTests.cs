@@ -23,6 +23,8 @@ public sealed class StreamWriterTests
 
     private const string StreamFilesFile = "src/MmoEngine.SimCore.Cli/Commands/StreamFiles.cs";
 
+    private const string EngineCatalogFile = "src/MmoEngine.SimCore.Vehicles.Server/EngineCatalog.cs";
+
     private const string RegenerationLog = "REGENERATIONS.md";
 
     private const string WriterPrefix = "StreamFiles.";
@@ -170,26 +172,37 @@ public sealed class StreamWriterTests
     /// the <c>--engine</c> path writes, removes and logs through the same single calls as 015's): Given every
     /// <c>src/**/*.cs</c> outside <c>bin</c> and <c>obj</c>, Then the vehicle streams' folder is named in code
     /// (<c>"simcore/vehicles/streams</c>, or the parts <c>"vehicles", "streams"</c>) only in
-    /// <c>src/MmoEngine.SimCore.Cli/Commands/StreamsCommand.cs</c>, every other command reaching an engine's folder
-    /// through its constant; and that file writes no file itself: of the file-writing texts
-    /// (<c>AtomicFile.</c>, <c>File.WriteAll</c>, a creating <c>FileMode</c>, …) it holds only
-    /// <c>StreamFiles.WriteCommitted(</c>, exactly once. With <see cref="OnlyTheRecordCommandWritesStreamFiles"/>'s
-    /// exactly-once rule for each writer call, unchanged, <c>StreamFiles</c> stays the only writer of
-    /// <c>simcore/vehicles/streams/</c>.
+    /// <c>src/MmoEngine.SimCore.Vehicles.Server/EngineCatalog.cs</c>'s <c>StreamsRoot</c>, the lowest library both the
+    /// commands and the selection library reference, every other file reaching an engine's folder through that constant
+    /// (plan.md, T070 and the Phase 4 checkpoint's T094, T095 decision); that file holds none of the file-writing texts
+    /// (<c>AtomicFile.</c>, <c>File.WriteAll</c>, a creating <c>FileMode</c>, …); <c>StreamsCommand.cs</c> takes its
+    /// <c>VehicleStreamsRoot</c> from <c>EngineCatalog.StreamsRoot</c>; and <c>StreamsCommand.cs</c> writes no file
+    /// itself: of the file-writing texts it holds only <c>StreamFiles.WriteCommitted(</c>, exactly once. With
+    /// <see cref="OnlyTheRecordCommandWritesStreamFiles"/>'s exactly-once rule for each writer call, unchanged,
+    /// <c>StreamFiles</c> stays the only writer of <c>simcore/vehicles/streams/</c>.
     /// </summary>
     [Fact]
     public void TheVehicleStreamsFolderIsWrittenOnlyThroughStreamFiles()
     {
         var sources = ReadSources("src");
         Assert.True(sources.TryGetValue(StreamsCommandFile, out var streamsCommand), $"{StreamsCommandFile} does not exist");
+        Assert.True(sources.TryGetValue(EngineCatalogFile, out var engineCatalog), $"{EngineCatalogFile} does not exist");
 
         var namers = sources
             .Where(source => VehicleStreamsFolderNames.Any(name => source.Value.Contains(name, StringComparison.Ordinal)))
             .Select(source => source.Key)
             .ToArray();
         Assert.True(
-            namers is [StreamsCommandFile],
-            $"only {StreamsCommandFile} may name the vehicle streams' folder in src/ code; it is named in: [{string.Join(", ", namers)}]");
+            namers is [EngineCatalogFile],
+            $"only {EngineCatalogFile} may name the vehicle streams' folder in src/ code; it is named in: [{string.Join(", ", namers)}]");
+
+        var catalogWrites = FileWrites.Where(write => engineCatalog!.Contains(write, StringComparison.Ordinal)).ToArray();
+        Assert.True(
+            catalogWrites.Length == 0,
+            $"{EngineCatalogFile} names the vehicle streams' folder, so it may write no file; it holds: {string.Join(", ", catalogWrites)}");
+        Assert.True(
+            streamsCommand!.Contains("VehicleStreamsRoot = EngineCatalog.StreamsRoot;", StringComparison.Ordinal),
+            $"{StreamsCommandFile} must take VehicleStreamsRoot from EngineCatalog.StreamsRoot");
 
         var writes = FileWrites
             .Where(write => write != WriterPrefix + "WriteCommitted(" && streamsCommand!.Contains(write, StringComparison.Ordinal))

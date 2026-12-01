@@ -74,7 +74,11 @@ these additions for version 2 streams:
 - The `--engine` path writes, removes and logs through the same single calls to
   `StreamFiles.WriteCommitted`, `StreamFiles.RemoveCommitted` and `StreamFiles.AppendRegenerations` in
   `StreamsCommand.cs` as 015's path, so 015's `StreamWriterTests.OnlyTheRecordCommandWritesStreamFiles`
-  (each call exactly once in `src/`) still holds.
+  (each call exactly once in `src/`) still holds. The folder `simcore/vehicles/streams` is named in `src/` code
+  only by `EngineCatalog.StreamsRoot` (`src/MmoEngine.SimCore.Vehicles.Server/EngineCatalog.cs`, which writes no
+  file), which the commands and the selection library reach (`StreamsCommand.VehicleStreamsRoot`,
+  `EngineCatalog.StreamsFolder(engine, root)`); `StreamWriterTests.TheVehicleStreamsFolderIsWrittenOnlyThroughStreamFiles`
+  checks both.
 - `streams record` refuses, with exit 2 and nothing written, an `--out` that resolves to or under
   `simcore/vehicles/streams/` of the working directory without `--engine`, one that resolves to or under
   `simcore/streams/` with `--engine`, and one under `simcore/vehicles/streams/<other>/` for another engine
