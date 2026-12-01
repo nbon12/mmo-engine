@@ -20,8 +20,8 @@ namespace MmoEngine.SimCore.Vehicles.Server;
 /// (<see cref="VectorWidthGuard.Require128"/>, research R8) admits the process, so a process without
 /// <c>DOTNET_PreferredVectorBitWidth=128</c> gets the guard's <see cref="InvalidOperationException"/> and no Bepu
 /// world; it takes no fault. The fixture's factory runs with the fault in effect (the pin file's <c>fault</c> member
-/// or <c>--fault</c>), which must be one of its <see cref="FaultCode"/>s: a model fault of the fault table (kind
-/// <c>"model"</c>, the identity-preserving ones included). The table's input codes name committed inputs or stream
+/// or <c>--fault</c>), which must be one of its <see cref="FaultCode"/>s: <c>none</c>, the plain model, or a model fault
+/// of the fault table (kind <c>"model"</c>, the identity-preserving ones included). The table's input codes name committed inputs or stream
 /// mutations, not anything the fixture runs, so they are refused like a code the table does not hold.
 /// </para>
 /// <para>
@@ -140,7 +140,7 @@ public static class EngineCatalog
     /// <summary>
     /// The fixture's factory: its identity, as <see cref="Identity"/> gives it, and the fault in effect
     /// (<paramref name="fault"/>, else the pin file's <c>fault</c> member), which must be one of the fixture's
-    /// <see cref="FaultCode"/>s, the fault table's model faults.
+    /// <see cref="FaultCode"/>s: <c>none</c>, the plain model, or one of the fault table's model faults.
     /// </summary>
     /// <exception cref="ArgumentException">The fault in effect is not a fault code, or not a model fault of the fault table.</exception>
     private static FixtureEngineFactory CreateFixture(string repositoryRoot, string? fault)

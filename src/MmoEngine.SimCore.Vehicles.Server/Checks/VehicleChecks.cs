@@ -229,8 +229,9 @@ public static class VehicleChecks
             {
                 return CheckResults.NotComparable(scenario, name, ex.Error, bounds(vehicles, context.Selection));
             }
-            catch (Exception ex) when (ex is CoreFormatException or ConfigValidationException or InvalidOperationException)
+            catch (Exception ex) when (ex is CoreFormatException or ConfigValidationException or InvalidOperationException or ArgumentException)
             {
+                // A run the check cannot read (no vehicle, records out of shape) cannot run, as in Steppings: exit 2, not a verdict.
                 throw new VehicleChecksException($"{name}: {ex.Message}", ex);
             }
         });

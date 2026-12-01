@@ -115,6 +115,15 @@ public sealed class AccelerationCheckTests
             WheelOutStep = 31,
             Fails = new(3.0, 4.0, 0.0, 31u),
         },
+        new("one wheel out of contact at step 32", BasePeak)
+        {
+            WheelOutStep = 32,
+            Fails = new(3.0, 4.0, 0.0, 32u),
+        },
+        new("one wheel out of contact at step 30, the last step of the first second", BasePeak)
+        {
+            WheelOutStep = 30,
+        },
         new("one wheel out of contact at step 29, within the first second", BasePeak)
         {
             WheelOutStep = 29,
@@ -136,10 +145,11 @@ public sealed class AccelerationCheckTests
     /// <c>AccelerationCheck.Evaluate</c> reads it, Then the verdict is <c>Pass</c> exactly when every clause
     /// holds: reaching exactly 95% of top speed passes (measured fraction 0.95, bound 0.95) and 94.99% fails;
     /// 2.00% over top speed passes and 2.01% fails; the up axis 10.0° from world up passes and 10.01° fails;
-    /// one wheel out of contact at step 31, after the first second, fails, and at step 29 passes. Each
-    /// failure is <c>BehaviorCheckFailed</c> for scenario US1.1 with the exact measured value and bound (the
-    /// fraction against 0.95, the overshoot against 0.02, the tilt against 10, and 3 wheels in contact
-    /// against 4 at step 31).
+    /// one wheel out of contact at step 31, the first step after the first second, or at step 32 fails, naming
+    /// that step, and at step 30, the first second's last step, or at step 29 passes. Each failure is
+    /// <c>BehaviorCheckFailed</c> for scenario US1.1 with the exact measured value and bound (the fraction
+    /// against 0.95, the overshoot against 0.02, the tilt against 10, and 3 wheels in contact against 4 at
+    /// step 31 or 32).
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]

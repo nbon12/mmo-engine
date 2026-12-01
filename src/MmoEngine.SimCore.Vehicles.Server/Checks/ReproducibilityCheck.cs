@@ -18,17 +18,20 @@ namespace MmoEngine.SimCore.Vehicles.Server.Checks;
 /// pin file and identity inputs copied from the repository, so each child computes the engine's identity itself; both
 /// paths are passed absolute, and each child inherits this process's environment. It passes when both exit 0: a
 /// <c>match</c> line means every step's full and version 1 part hashes equal the committed expected hashes, so the two
-/// runs equal each other. The work directories are deleted once both exit.
+/// runs equal each other. The work directories are deleted once both exit. The children are started through an
+/// <see cref="IChildLauncher"/>, the process launcher in production, so the tests can record each launch.
 /// </para>
 /// <para>
-/// <c>processes</c> is the child runs, 2; <c>differingSteps</c> counts the distinct divergences (stream and first
-/// divergent step) the children report, at most <c>maxDifferingSteps</c>, 0; both are measured on a pass and on
-/// <c>ServerNotReproducible</c> only, a step fault or a stream not comparable leaving every value out. A <c>DIVERGED
-/// stream</c> report fails the check with <c>ServerNotReproducible</c> <c>{stream, step}</c>, the first child's first
-/// report (else the second's); a <c>REFUSED stream &lt;name&gt;: step &lt;n&gt; faulted: …</c> line with
-/// <c>StepFaulted</c>; a <c>NOT COMPARABLE stream</c> line with <c>StreamNotComparable</c>. Any other exit, or a child
-/// still running after <see cref="ChildTimeout"/>, means the check cannot run (<see cref="VehicleChecksException"/>). A
-/// passing result names the folder's first stream in ordinal order.
+/// <c>processes</c> is the number of child runs whose exit and output the check collected, 2 whenever it decides;
+/// <c>differingSteps</c> counts the distinct divergences (stream and first divergent step) the children report, at most
+/// <c>maxDifferingSteps</c>, 0; both are measured on a pass and on <c>ServerNotReproducible</c> only, a step fault or a
+/// stream not comparable leaving every value out. A <c>DIVERGED stream</c> report fails the check with
+/// <c>ServerNotReproducible</c> <c>{stream, step}</c>, the first child's first report (else the second's); a
+/// <c>REFUSED stream &lt;name&gt;: step &lt;n&gt; faulted: …</c> line with <c>StepFaulted</c>; a <c>NOT COMPARABLE
+/// stream</c> line with <c>StreamNotComparable</c>. Any other exit, a child still running after
+/// <see cref="ChildTimeout"/>, a <c>simcore.dll</c> missing beside the running one, a work directory that cannot be laid
+/// out or a dotnet host that cannot be started means the check cannot run (<see cref="VehicleChecksException"/>, whose
+/// message starts <c>US1.8: </c> for the last two). A passing result names the folder's first stream in ordinal order.
 /// </para>
 /// </remarks>
 public static partial class ReproducibilityCheck
@@ -42,22 +45,66 @@ public static partial class ReproducibilityCheck
     /// <summary>How long each child may run before the check stops it and cannot run.</summary>
     public static readonly TimeSpan ChildTimeout = TimeSpan.FromMinutes(30);
 
+    /// <summary>Starts a child run of <c>simcore</c>: the process launcher in production, a recording one in the tests.</summary>
+    internal interface IChildLauncher
+    {
+        /// <summary>Starts <c>simcore &lt;request.Arguments&gt;</c> in <c>request.WorkingDirectory</c>.</summary>
+        /// <exception cref="VehicleChecksException">The child did not start.</exception>
+        /// <exception cref="System.ComponentModel.Win32Exception">The dotnet host cannot be started.</exception>
+        IChildRun Start(ChildRequest request);
+    }
+
+    /// <summary>A started child run; disposing it stops the child if it is still running.</summary>
+    internal interface IChildRun : IDisposable
+    {
+        /// <summary>Waits for the child to exit and returns what it did.</summary>
+        /// <exception cref="VehicleChecksException">The child was still running after <see cref="ChildTimeout"/> and was stopped.</exception>
+        ChildOutput Wait();
+    }
+
     /// <summary>The check's bound: no step differs.</summary>
     internal static CheckValues Bounds => CheckValues.Of(("maxDifferingSteps", 0.0));
 
     /// <summary>Runs the two child <c>streams verify</c> processes over <paramref name="streamsDirectory"/>'s streams.</summary>
     /// <exception cref="ArgumentException">An argument is null or empty.</exception>
-    /// <exception cref="VehicleChecksException">The folder holds no stream, or a child cannot run, exits otherwise or times out.</exception>
-    /// <exception cref="IOException">A work directory cannot be laid out.</exception>
-    public static CheckResult Evaluate(string engine, string repositoryRoot, string streamsDirectory, string contentDirectory, string? fault = null)
+    /// <exception cref="VehicleChecksException">
+    /// The folder holds no stream or cannot be listed, a work directory cannot be laid out, or a child cannot start,
+    /// exits otherwise or times out.
+    /// </exception>
+    public static CheckResult Evaluate(string engine, string repositoryRoot, string streamsDirectory, string contentDirectory, string? fault = null) =>
+        Evaluate(engine, repositoryRoot, streamsDirectory, contentDirectory, fault, ProcessLauncher.Instance);
+
+    /// <summary>
+    /// <see cref="Evaluate(string, string, string, string, string?)"/> with <paramref name="launcher"/> starting the
+    /// two children, each in its own work directory with the same arguments.
+    /// </summary>
+    /// <exception cref="ArgumentException">An argument is null or empty.</exception>
+    /// <exception cref="VehicleChecksException">As the public overload says.</exception>
+    internal static CheckResult Evaluate(
+        string engine,
+        string repositoryRoot,
+        string streamsDirectory,
+        string contentDirectory,
+        string? fault,
+        IChildLauncher launcher)
     {
         ArgumentException.ThrowIfNullOrEmpty(engine);
         ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
         ArgumentException.ThrowIfNullOrEmpty(streamsDirectory);
         ArgumentException.ThrowIfNullOrEmpty(contentDirectory);
+        ArgumentNullException.ThrowIfNull(launcher);
         var streams = Path.GetFullPath(streamsDirectory);
         var content = Path.GetFullPath(contentDirectory);
-        var names = Directory.GetFiles(streams, "*.mmrs").Select(Path.GetFileNameWithoutExtension).OfType<string>().Order(StringComparer.Ordinal).ToArray();
+        string[] names;
+        try
+        {
+            names = Directory.GetFiles(streams, "*.mmrs").Select(Path.GetFileNameWithoutExtension).OfType<string>().Order(StringComparer.Ordinal).ToArray();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            throw new VehicleChecksException($"{streamsDirectory}: the streams cannot be listed ({ex.Message})", ex);
+        }
+
         if (names.Length == 0)
         {
             throw new VehicleChecksException($"{streamsDirectory}: the directory holds no stream");
@@ -69,41 +116,40 @@ public static partial class ReproducibilityCheck
             args.AddRange(["--fault", fault]);
         }
 
-        var outputs = new ChildOutput[Processes];
-        var works = new string[Processes];
+        var outputs = new List<ChildOutput>(Processes);
+        var works = new List<string>(Processes);
+        var runs = new List<IChildRun>(Processes);
         try
         {
             for (var p = 0; p < Processes; p++)
             {
-                works[p] = WorkDirectory(engine, repositoryRoot);
+                works.Add(WorkDirectory(engine, repositoryRoot));
             }
 
-            var children = new List<(Process Process, Task<string> Stdout, Task<string> Stderr)>(Processes);
-            try
+            foreach (var work in works)
             {
-                for (var p = 0; p < Processes; p++)
-                {
-                    children.Add(Start(works[p], args));
-                }
-
-                for (var p = 0; p < Processes; p++)
-                {
-                    outputs[p] = Wait(children[p], args);
-                }
+                runs.Add(launcher.Start(new ChildRequest(work, args)));
             }
-            catch
+
+            foreach (var run in runs)
             {
-                foreach (var (process, _, _) in children)
-                {
-                    StopAndDispose(process);
-                }
-
-                throw;
+                outputs.Add(run.Wait());
             }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or System.ComponentModel.Win32Exception)
+        {
+            // contracts/vehicles-cli.md, vehicles checks: a child process the checks cannot run is exit 2, not a check verdict.
+            throw new VehicleChecksException($"{Scenario}: the child streams verify runs cannot be set up ({ex.Message})", ex);
         }
         finally
         {
-            foreach (var work in works.OfType<string>())
+            // Stops any child still running (a later one failed to start, or a wait timed out), then removes the work.
+            foreach (var run in runs)
+            {
+                run.Dispose();
+            }
+
+            foreach (var work in works)
             {
                 TryDelete(work);
             }
@@ -112,8 +158,8 @@ public static partial class ReproducibilityCheck
         return Decide(names[0], outputs, args);
     }
 
-    /// <summary>The check's result from the two children's exits and output.</summary>
-    private static CheckResult Decide(string firstStream, ChildOutput[] outputs, List<string> args)
+    /// <summary>The check's result from the children's exits and output, <paramref name="outputs"/> the ones collected.</summary>
+    private static CheckResult Decide(string firstStream, IReadOnlyList<ChildOutput> outputs, IReadOnlyList<string> args)
     {
         var divergences = new List<(string Stream, uint Step)>();
         (string Stream, uint Step, string Fault)? stepFault = null;
@@ -138,7 +184,7 @@ public static partial class ReproducibilityCheck
         }
 
         var differing = divergences.Distinct().Count();
-        var measured = CheckValues.Of(("differingSteps", differing), ("processes", Processes));
+        var measured = CheckValues.Of(("differingSteps", differing), ("processes", outputs.Count));
         if (divergences.Count > 0)
         {
             var (stream, step) = divergences[0];
@@ -225,68 +271,6 @@ public static partial class ReproducibilityCheck
         }
     }
 
-    /// <summary>Starts <c>simcore &lt;args&gt;</c> in <paramref name="work"/>, its output read as it is written.</summary>
-    private static (Process Process, Task<string> Stdout, Task<string> Stderr) Start(string work, List<string> args)
-    {
-        var dll = Path.Combine(AppContext.BaseDirectory, "simcore.dll");
-        if (!File.Exists(dll))
-        {
-            throw new VehicleChecksException($"{dll} does not exist; US1 scenario 8 runs simcore streams verify in child processes");
-        }
-
-        var start = new ProcessStartInfo(DotnetHost())
-        {
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            WorkingDirectory = work,
-        };
-        start.ArgumentList.Add(dll);
-        foreach (var arg in args)
-        {
-            start.ArgumentList.Add(arg);
-        }
-
-        var process = Process.Start(start) ?? throw new VehicleChecksException($"simcore {string.Join(' ', args)} did not start");
-        return (process, process.StandardOutput.ReadToEndAsync(), process.StandardError.ReadToEndAsync());
-    }
-
-    /// <summary>Waits for a child and returns what it did; a child still running after <see cref="ChildTimeout"/> is stopped.</summary>
-    private static ChildOutput Wait((Process Process, Task<string> Stdout, Task<string> Stderr) child, List<string> args)
-    {
-        using var process = child.Process;
-        if (!process.WaitForExit(ChildTimeout))
-        {
-            process.Kill(entireProcessTree: true);
-            process.WaitForExit();
-            throw new VehicleChecksException($"simcore {string.Join(' ', args)} did not exit within {ChildTimeout.TotalMinutes} minutes and was stopped");
-        }
-
-        process.WaitForExit();
-        return new ChildOutput(process.ExitCode, child.Stdout.GetAwaiter().GetResult(), child.Stderr.GetAwaiter().GetResult());
-    }
-
-    /// <summary>Stops <paramref name="process"/> if it is still running, and disposes it.</summary>
-    private static void StopAndDispose(Process process)
-    {
-        try
-        {
-            if (!process.HasExited)
-            {
-                process.Kill(entireProcessTree: true);
-                process.WaitForExit();
-            }
-        }
-        catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
-        {
-            // Disposed by Wait already, or exited meanwhile: nothing is left running.
-        }
-        finally
-        {
-            process.Dispose();
-        }
-    }
-
     /// <summary>The dotnet host: the running process when it is one, else <c>DOTNET_HOST_PATH</c>, else <c>dotnet</c> on the path.</summary>
     private static string DotnetHost()
     {
@@ -308,6 +292,94 @@ public static partial class ReproducibilityCheck
     [GeneratedRegex(@"^NOT COMPARABLE stream (?<name>\S+): (?<detail>.+)$", RegexOptions.CultureInvariant)]
     private static partial Regex NotComparableLine();
 
+    /// <summary>A child run to start: its working directory and its <c>simcore</c> arguments.</summary>
+    internal sealed record ChildRequest(string WorkingDirectory, IReadOnlyList<string> Arguments);
+
     /// <summary>A child's exit code and output.</summary>
-    private sealed record ChildOutput(int Exit, string Stdout, string Stderr);
+    internal sealed record ChildOutput(int Exit, string Stdout, string Stderr);
+
+    /// <summary>
+    /// The production launcher: <c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll &lt;arguments&gt;</c> with the
+    /// dotnet host <see cref="DotnetHost"/> names, its output read as it is written.
+    /// </summary>
+    private sealed class ProcessLauncher : IChildLauncher
+    {
+        internal static readonly ProcessLauncher Instance = new();
+
+        public IChildRun Start(ChildRequest request)
+        {
+            var dll = Path.Combine(AppContext.BaseDirectory, "simcore.dll");
+            if (!File.Exists(dll))
+            {
+                throw new VehicleChecksException($"{dll} does not exist; US1 scenario 8 runs simcore streams verify in child processes");
+            }
+
+            var start = new ProcessStartInfo(DotnetHost())
+            {
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                UseShellExecute = false,
+                WorkingDirectory = request.WorkingDirectory,
+            };
+            start.ArgumentList.Add(dll);
+            foreach (var arg in request.Arguments)
+            {
+                start.ArgumentList.Add(arg);
+            }
+
+            var command = $"simcore {string.Join(' ', request.Arguments)}";
+            var process = Process.Start(start) ?? throw new VehicleChecksException($"{command} did not start");
+            return new ProcessRun(process, command);
+        }
+    }
+
+    /// <summary>A started <c>simcore</c> process; a child still running after <see cref="ChildTimeout"/> is stopped.</summary>
+    private sealed class ProcessRun : IChildRun
+    {
+        private readonly Process _process;
+        private readonly string _command;
+        private readonly Task<string> _stdout;
+        private readonly Task<string> _stderr;
+
+        internal ProcessRun(Process process, string command)
+        {
+            _process = process;
+            _command = command;
+            _stdout = process.StandardOutput.ReadToEndAsync();
+            _stderr = process.StandardError.ReadToEndAsync();
+        }
+
+        public ChildOutput Wait()
+        {
+            if (!_process.WaitForExit(ChildTimeout))
+            {
+                _process.Kill(entireProcessTree: true);
+                _process.WaitForExit();
+                throw new VehicleChecksException($"{_command} did not exit within {ChildTimeout.TotalMinutes} minutes and was stopped");
+            }
+
+            _process.WaitForExit();
+            return new ChildOutput(_process.ExitCode, _stdout.GetAwaiter().GetResult(), _stderr.GetAwaiter().GetResult());
+        }
+
+        public void Dispose()
+        {
+            try
+            {
+                if (!_process.HasExited)
+                {
+                    _process.Kill(entireProcessTree: true);
+                    _process.WaitForExit();
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception)
+            {
+                // Exited meanwhile: nothing is left running.
+            }
+            finally
+            {
+                _process.Dispose();
+            }
+        }
+    }
 }

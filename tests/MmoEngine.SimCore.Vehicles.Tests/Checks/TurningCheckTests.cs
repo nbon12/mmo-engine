@@ -104,8 +104,8 @@ public sealed class TurningCheckTests
     /// US1 scenario 3: Given the row's 15 s trajectory at the row's rate with the committed placeholders (ideal
     /// radius Wheelbase / tan(MaxSteerAngle), 4.0 m) and selection configuration, When
     /// <c>TurningCheck.Evaluate</c> reads it, Then the verdict is <c>Pass</c> exactly when all four clauses hold:
-    /// a steady turn either way at the ideal radius passes; a heading that reverses once fails, naming the
-    /// step it reverses at; 360° completed at 14.9 s passes, and not completed by 15 s fails with the heading
+    /// a steady turn either way at the ideal radius passes; a heading that reverses once fails ("heading
+    /// reversed"), measuring 1 reversal against 0 and naming the step it reverses at; 360° completed at 14.9 s passes, and not completed by 15 s fails with the heading
     /// change reached (360 × 15 / 15.1 degrees) against 360; a speed of 5.5 or 4.5 m/s at one step passes and
     /// 5.51 or 4.49 m/s fails with |speed − 5| against 0.5, naming that step; and a least-squares radius
     /// 34.99% above or below the ideal passes, and 35.01% above or below fails with the radius error 0.3501
@@ -143,18 +143,25 @@ public sealed class TurningCheckTests
         switch (definition.Fails)
         {
             case Failing.Reversal:
+                // The one step at eventStep whose heading change has the other sign: one reversal against none allowed.
+                Assert.Equal("heading reversed", failure.Condition);
+                Assert.Equal(1.0, failure.Measured);
+                Assert.Equal(0.0, failure.Bound);
                 Assert.Equal((uint)eventStep, failure.Step);
                 break;
             case Failing.Heading:
+                Assert.Equal("heading change below 360 degrees", failure.Condition);
                 Close(360.0 * Seconds / definition.HeadingSecondsPerTurn!.Value, failure.Measured, 1e-5, $"{label}: the heading change reached by 15 s, degrees");
                 Assert.Equal(360.0, failure.Bound);
                 break;
             case Failing.Speed:
+                Assert.Equal("speed outside the band", failure.Condition);
                 Close(System.Math.Abs((double)definition.EventSpeed!.Value - TargetSpeed), failure.Measured, 1e-12, $"{label}: |speed − 5|");
                 Assert.Equal((double)selection.Turning.SpeedBand, failure.Bound);
                 Assert.Equal((uint)eventStep, failure.Step);
                 break;
             default:
+                Assert.Equal("radius error above the bound", failure.Condition);
                 Close(System.Math.Abs(definition.RadiusFactor - 1.0), failure.Measured, 1e-5, $"{label}: the radius error");
                 Assert.Equal((double)selection.Turning.MaxRadiusError, failure.Bound);
                 break;

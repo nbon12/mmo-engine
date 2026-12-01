@@ -17,7 +17,8 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// line per check, then a total, and exits 0 when every check passed, 1 when any failed and 2 when it cannot run.
 /// Scenario 8 runs two child <c>simcore streams verify</c> processes; scenario 9 loads one engine instance twice. A
 /// model fault enters the fixture's identity, so a faulted run reads streams recorded with the same <c>--fault</c>;
-/// <c>--fault</c> with another engine, or with a code that is not a model fault of the fault table, is a usage error.
+/// <c>--fault</c> with another engine, or with a code that is neither <c>none</c> nor a model fault of the fault table,
+/// is a usage error.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -29,8 +30,8 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// selection report's <c>checks[]</c> names (those of <c>FixtureChecksTests</c>) and the values in invariant
 /// round-trip form. A <c>fail</c> line's measured part also holds <c>step=&lt;n&gt;</c> when its failure names a
 /// step (the <c>CheckFailure.Step</c> of the check tests). Scenario 8's measured part holds <c>processes=2</c>, the
-/// child <c>streams verify</c> runs it made. The total is <c>vehicles checks: &lt;n&gt; checks, &lt;p&gt; pass,
-/// &lt;f&gt; fail</c>, counting the lines above it, in the shape of 015's totals.
+/// child <c>streams verify</c> runs whose output it collected. The total is <c>vehicles checks: &lt;n&gt; checks,
+/// &lt;p&gt; pass, &lt;f&gt; fail</c>, counting the lines above it, in the shape of 015's totals.
 /// </para>
 /// <para>
 /// Every command reads the repository in its working directory (the pin files and their identity inputs, as
@@ -330,8 +331,12 @@ public sealed partial class VehiclesChecksCommandTests
     /// contracts/vehicles-cli.md, <c>vehicles checks</c> ("scenario 8 runs <c>simcore streams verify --engine
     /// &lt;engine&gt; --dir &lt;its --streams&gt; --content &lt;its --content&gt;</c> in two child processes, each in its
     /// own work directory, and passes when both exit 0"): Given the fixture with no fault and its committed streams,
-    /// When <c>vehicles checks --engine fixture</c> runs, Then its US1 scenario 8 line is <c>pass</c>, measures
-    /// <c>differingSteps=0</c> and reports the two child process runs as <c>processes=2</c>.
+    /// When <c>vehicles checks --engine fixture</c> runs, Then its US1 scenario 8 line is <c>pass</c> on a committed
+    /// stream, measures <c>differingSteps=0</c> and reports <c>processes=2</c>, the child runs whose output the check
+    /// collected. This is the end-to-end line through real child processes; what the check launches, where and with
+    /// which arguments is pinned by <c>ReproducibilityCheckTests.BothChildrenRunStreamsVerifyInTheirOwnWorkDirectory</c>,
+    /// and two fresh <c>streams verify</c> processes matching every committed stream by
+    /// <c>StreamsVerifyEngineTests.EveryCommittedStreamMatchesInTwoFreshProcesses</c>.
     /// </summary>
     [Fact]
     public void ChecksScenarioEightRunsTwoChildProcesses()
@@ -347,6 +352,62 @@ public sealed partial class VehiclesChecksCommandTests
         Assert.True(
             Assert.Contains("processes", scenarioEight.Measured) == 2.0,
             $"'{scenarioEight.Line}' reports {scenarioEight.Measured["processes"]} process runs, not the two child streams verify processes");
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, <c>vehicles checks</c>: exit "2 cannot run (... a stream or child process the checks
+    /// cannot run), with nothing written". Given a working directory laid out as the repository and a child whose
+    /// temporary directory (<c>TMPDIR</c>, <c>TMP</c> and <c>TEMP</c>, set on the child only) is a regular file, so US1
+    /// scenario 8 cannot lay out its children's work directories, When <c>vehicles checks --engine fixture --out
+    /// &lt;tmp&gt;/checks.txt --json &lt;tmp&gt;/checks.json</c> runs, Then it exits 2 with a <c>vehicles checks: US1.8:
+    /// </c> line on stderr and no unhandled exception, prints no total line, and writes neither the <c>--out</c> nor the
+    /// <c>--json</c> file.
+    /// </summary>
+    [Fact]
+    public void AScenarioEightThatCannotSetUpItsChildrenExitsTwo()
+    {
+        using var layout = RepositoryLayout("vehicles-checks-no-temp");
+        using var output = TempDirectories.Create("vehicles-checks-no-temp-out");
+        var notADirectory = output.Combine("not-a-directory");
+        File.WriteAllText(notADirectory, "a file where the child's temporary directory should be");
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            ["TMPDIR"] = notADirectory,
+            ["TMP"] = notADirectory,
+            ["TEMP"] = notADirectory,
+        };
+        var report = output.Combine("checks.txt");
+        var json = output.Combine("checks.json");
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
+            layout.Path, environment, "vehicles", "checks", "--engine", Fixture, "--out", report, "--json", json);
+
+        var label = $"simcore vehicles checks --engine fixture with an unusable temporary directory (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.Contains(Lines(stderr), line => line.StartsWith("vehicles checks: US1.8: ", StringComparison.Ordinal));
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("vehicles checks: ", stdout, StringComparison.Ordinal);
+        Assert.False(File.Exists(report), $"{label}: the --out file {report} was written");
+        Assert.False(File.Exists(json), $"{label}: the --json file {json} was written");
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, Faults: the code is <c>none</c> or a model code of the fault table, and <c>none</c> is
+    /// the fixture's plain model, whose identity is the one its streams were recorded with. Given a working directory
+    /// laid out as the repository with the fixture's committed streams, When <c>streams verify --engine fixture --fault
+    /// none</c> runs, Then it exits 0 and its total is <c>streams verify: 14 streams, 14 match, 0 diverged, 0 not
+    /// comparable, 0 refused</c>.
+    /// </summary>
+    [Fact]
+    public void FaultNoneIsTheFixtureWithNoFault()
+    {
+        using var layout = RepositoryLayout("vehicles-fault-none");
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(layout.Path, NoEnvironment, "streams", "verify", "--engine", Fixture, "--fault", "none");
+
+        var label = $"simcore streams verify --engine fixture --fault none (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 0, $"{label}: exit {exit}, not 0");
+        Assert.Equal("streams verify: 14 streams, 14 match, 0 diverged, 0 not comparable, 0 refused", Lines(stdout)[^1]);
     }
 
     /// <summary>

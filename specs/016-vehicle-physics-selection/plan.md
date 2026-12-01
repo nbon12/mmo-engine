@@ -1495,3 +1495,23 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `CheckResults.StepFaulted` and `NotComparable` do; its line then reads `fail StreamNotComparable (bound
   maxDifferingSteps=0)` or `fail step=<n> (bound …)`. vehicles-cli.md's "scenario 8's adds `processes=2`" now reads
   "when it measured".
+- T070, T073 (Phase 3 second review): `--fault none` is accepted and runs the plain model, though `none` is not a
+  row of the fault table: it is the value `fixture.json`'s `fault` member commits and that data-model.md and
+  engine-adapter.md#engine-identity already name, so refusing it would make the committed default a usage error.
+  vehicles-cli.md's Faults now says the code is `none` or a model code, and
+  `VehiclesChecksCommandTests.FaultNoneIsTheFixtureWithNoFault` holds it. The input codes keep the single "not a
+  model fault of the fault table" refusal of the earlier review bullet, which already names the reason they are
+  refused.
+- T056, T072 (Phase 3 second review): US1.8's setup errors are the check's "cannot run", not a crash.
+  `ReproducibilityCheck.Evaluate` turns an `IOException`, `UnauthorizedAccessException`, `InvalidDataException` or
+  `Win32Exception` while it lays out the work directories or starts the children into `VehicleChecksException`
+  (`US1.8: the child streams verify runs cannot be set up (<reason>)`), so `vehicles checks` exits 2 with nothing
+  written instead of 1 with an unhandled-exception trace; the started children are still stopped and the work
+  directories deleted. A trajectory check's `ArgumentException` (a run it cannot read) is converted as a stepping
+  check's already was. The children are started through an internal `IChildLauncher`, the process launcher in
+  production, so `ReproducibilityCheckTests` records each launch and asserts two children with the same arguments
+  in two distinct work directories that hold the engine's identity files; `processes` is now the count of child
+  runs whose output the check collected rather than the constant, and `ChecksScenarioEightRunsTwoChildProcesses`
+  stays the end-to-end check of the line through real processes. The launcher is local to the check rather than
+  the selection's `IChildProcessLauncher`, because that one runs a child to its end and US1.8 runs both at once
+  and stops the first when the second cannot start.

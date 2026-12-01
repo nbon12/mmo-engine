@@ -756,11 +756,11 @@ internal static class StreamsCommand
 
     /// <summary>
     /// The <c>--fault</c> option of <c>record</c>, <c>verify</c>, <c>vehicles checks</c> and <c>vehicles lockcount</c>:
-    /// any text, checked when the command runs against the fault table's model faults (contracts/vehicles-cli.md, Faults).
+    /// any text, checked when the command runs: <c>none</c> or a model fault of the fault table (contracts/vehicles-cli.md, Faults).
     /// </summary>
     internal static Option<string> FaultOption() => new("--fault")
     {
-        Description = $"A model fault of the {EngineCatalog.Fixture} engine's fault table (kind \"model\"), with --engine {EngineCatalog.Fixture} only.",
+        Description = $"none, or a model fault of the {EngineCatalog.Fixture} engine's fault table (kind \"model\"), with --engine {EngineCatalog.Fixture} only.",
     };
 
     /// <summary>Why <paramref name="fault"/> is refused before any engine is built, or null: it takes <c>--engine fixture</c> only.</summary>
