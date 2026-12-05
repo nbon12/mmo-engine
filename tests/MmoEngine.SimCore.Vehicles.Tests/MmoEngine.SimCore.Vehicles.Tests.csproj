@@ -32,5 +32,10 @@
     <!-- The core vehicle tests' small worlds (tasks.md T011), which T052's terrain check rows stand on. -->
     <Compile Include="..\MmoEngine.SimCore.Tests\Support\TestWorlds.cs" Link="Support\TestWorlds.cs" />
     <Compile Include="..\MmoEngine.SimCore.Tests\Support\VehicleWorlds.cs" Link="Support\VehicleWorlds.cs" />
+    <!-- 015's zero-allocation rule (ten windows of 1,000, one rerun), which T103's vehicle step test measures with.
+         Not 015's ZeroAllocationCollection: a collection definition belongs to the assembly whose tests name it,
+         so Allocation/VehicleStepAllocationTests.cs defines this project's own. -->
+    <Compile Include="..\MmoEngine.SimCore.Tests\Allocation\ZeroAllocation.cs" Link="Support\ZeroAllocation.cs" />
+    <Compile Include="..\MmoEngine.SimCore.Tests\Allocation\ZeroAllocationMeasurement.cs" Link="Support\ZeroAllocationMeasurement.cs" />
   </ItemGroup>
 </Project>

@@ -28,9 +28,16 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// <c>BuildNotRun</c>, its parallel-phase evidence <c>documented</c> with R27's citation and not made); the fixtures
 /// <c>fixture</c> (Qualified) and <c>fixture-perturbed</c> (Diverged, <c>RecordDiverged</c> at step 15 on every required
 /// build); and two <c>fixtureInputs</c>, <c>browser-perturb-step-15</c> and <c>license-gpl-transitive</c>. Its numbers and
-/// fingerprints are placeholders that are only consistent with each other; the validator never reads the repository. The
-/// members tasks.md T106 (<c>server</c>, <c>browser[]</c>) and T113 (<c>divergence[]</c>) add are not in it: those tasks add
-/// them to <see cref="ValidReport"/> together with their rules (T104 extends this class).
+/// fingerprints are placeholders that are only consistent with each other; the validator never reads the repository.
+/// tasks.md T104 adds the measurement members whose rules T106 adds (contracts/selection-report.md, Fields and
+/// Measurements; FR-023, FR-024): <c>server</c>, <c>label: "measurement"</c> with one benchmark per vehicle count 1, 16, 64
+/// and 256, Bepu's with its <c>vectorPin</c>, and null for Rapier, whose builds did not run, as the committed decision
+/// fixture reports have it; and <c>browser[]</c>, one entry per mode in mode order, either produced (its <c>download</c>
+/// raw, Brotli and gzip bytes, its <c>startup</c> over 10 cold starts, and its <c>stepCost</c> in <c>chromium-worker</c> and
+/// <c>node</c> at 1, 16 and 64 vehicles) or unmeasured (<c>produced</c> false with its <c>reason</c>, <c>download</c> and
+/// <c>startup</c> null and <c>stepCost</c> empty: Bepu's <c>aot</c>, whose host publish failed, and Rapier's every mode).
+/// The member T113 adds (<c>divergence[]</c>) is not in it: that task adds it to <see cref="ValidReport"/> together with its
+/// rules.
 /// </para>
 /// <para>
 /// The API these tests call beyond the contract, settled here (tasks.md T089, T094): in
@@ -49,6 +56,17 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// of place), and the valid report shows that no rule fires without a defect. Every report is written into its own
 /// <see cref="TempDirectories"/> directory and the CLI runs in process; nothing is written under <c>simcore/</c>.
 /// </para>
+/// <para>
+/// The measurement problems, settled here (tasks.md T104, for T106): a benchmark missing from <c>server.vehicleCounts</c>
+/// is <c>&lt;path&gt;.server.vehicleCounts: has no benchmark at &lt;n&gt; vehicle(s)</c>; a mode missing from
+/// <c>browser[]</c> is <c>&lt;path&gt;.browser: has no &lt;mode&gt; entry</c>; a produced mode without its <c>download</c>
+/// or <c>startup</c> is <c>&lt;entry&gt;.download: is required when produced is true</c>; an unmeasured one without its
+/// reason is <c>&lt;entry&gt;.reason: is required when produced is false</c>, as <c>parallelEvidence</c>'s <c>made</c>
+/// rules read; a cost missing from a produced mode's <c>stepCost</c> is <c>&lt;entry&gt;.stepCost: has no &lt;runtime&gt;
+/// cost at &lt;n&gt; vehicle(s)</c>; <c>startup.coldStarts</c> other than 10 is <c>is &lt;value&gt;; must be 10</c>; a
+/// missing member is <c>is required</c>; and a cost or byte count below 0 is <c>&lt;path&gt;: is &lt;value&gt;; must be at
+/// least 0</c> (contracts/selection-report.md, What <c>validate-report</c> checks).
+/// </para>
 /// </remarks>
 public sealed partial class SelectionReportValidatorTests
 {
@@ -63,6 +81,7 @@ public sealed partial class SelectionReportValidatorTests
     private const string NotBuiltYet = "the parallel-phase evidence run is not built yet";
     private const string RapierNotTested = "rapier is NotTested in every mode: its fit check failed criterion (c)";
     private const string BepuAotFailed = "its browser-host aot build failed";
+    private const string JoltNotMeasured = "measure-vehicles: the chromium-worker step-cost run exited 1 before its first timed step";
 
     /// <summary>
     /// The start of the parse error <c>simcore</c> logs for a command, option or value it does not know (015's CLI,
@@ -89,6 +108,146 @@ public sealed partial class SelectionReportValidatorTests
 
     /// <summary>The report's <c>checks[]</c> scenarios, in order: US1 scenarios 1 to 12.</summary>
     private static readonly string[] Scenarios = [.. Enumerable.Range(1, 12).Select(n => $"US1.{n}")];
+
+    /// <summary>
+    /// A measured <c>server</c>'s benchmarks, one per vehicle count of FR-023 in order (1, 16, 64, 256): the mean and p99 of
+    /// one world step and of one vehicle step, in nanoseconds (contracts/selection-report.md, Example).
+    /// </summary>
+    private static readonly ServerBenchmark[] ServerBenchmarks =
+    [
+        new(1, 9800, 14700, 9800, 14700),
+        new(16, 61250, 91875, 3828, 5742),
+        new(64, 228500, 342750, 3570, 5355),
+        new(256, 905000, 1357500, 3535, 5302),
+    ];
+
+    /// <summary>
+    /// A produced mode's <c>stepCost[]</c>, one per runtime and vehicle count of FR-024 (<c>chromium-worker</c> then
+    /// <c>node</c>, each at 1, 16 and 64 vehicles), in microseconds with at most three decimals.
+    /// </summary>
+    private static readonly StepCost[] StepCosts =
+    [
+        new("chromium-worker", 1, 36.5m, 68.438m),
+        new("chromium-worker", 16, 346.75m, 650.156m),
+        new("chromium-worker", 64, 1140.625m, 2138.672m),
+        new("node", 1, 31.938m, 59.883m),
+        new("node", 16, 303.406m, 568.887m),
+        new("node", 64, 998.047m, 1871.338m),
+    ];
+
+    /// <summary>
+    /// One missing measurement per row of tasks.md T104 (US4 scenario 5, FR-023, FR-024): the change made to
+    /// <see cref="ValidReport"/> and every <c>path: problem</c> line it must give. <c>candidates[1]</c> is Jolt, measured in
+    /// every mode (its <c>browser[0]</c> is <c>interp-prebuilt</c>, <c>[1]</c> <c>interp-relinked</c>, <c>[2]</c>
+    /// <c>aot</c>); <c>candidates[0].browser[2]</c> is Bepu's <c>aot</c>, unmeasured with its reason.
+    /// </summary>
+    private static readonly Dictionary<string, MeasurementDefect> MissingMeasurements = new(StringComparer.Ordinal)
+    {
+        // The server benchmarks at 1, 16, 64 and 256 vehicles (FR-023), for every candidate and fixture measured.
+        ["server-without-1-vehicle"] = new(
+            r => RemoveEntries(r, "candidates[1].server.vehicleCounts", e => WholeNumber(e, "vehicles") == 1),
+            ["candidates[1].server.vehicleCounts: has no benchmark at 1 vehicle"]),
+        ["server-without-16-vehicles"] = new(
+            r => RemoveEntries(r, "candidates[0].server.vehicleCounts", e => WholeNumber(e, "vehicles") == 16),
+            ["candidates[0].server.vehicleCounts: has no benchmark at 16 vehicles"]),
+        ["server-without-64-vehicles"] = new(
+            r => RemoveEntries(r, "fixtures[0].server.vehicleCounts", e => WholeNumber(e, "vehicles") == 64),
+            ["fixtures[0].server.vehicleCounts: has no benchmark at 64 vehicles"]),
+        ["server-without-256-vehicles"] = new(
+            r => RemoveEntries(r, "candidates[1].server.vehicleCounts", e => WholeNumber(e, "vehicles") == 256),
+            ["candidates[1].server.vehicleCounts: has no benchmark at 256 vehicles"]),
+
+        // A mode's browser entry missing: no entry at all, which names no reason, or produced true without its numbers.
+        ["browser-mode-missing"] = new(
+            r => RemoveEntries(r, "candidates[1].browser", e => StringOf(e, "mode") == "aot"),
+            ["candidates[1].browser: has no aot entry"]),
+        ["candidate-with-no-browser-entry"] = new(
+            r => Set(r, "candidates[1].browser", new JsonArray()),
+            ["candidates[1].browser: has no interp-prebuilt entry", "candidates[1].browser: has no interp-relinked entry", "candidates[1].browser: has no aot entry"]),
+        ["produced-without-its-download"] = new(
+            r => Set(r, "candidates[1].browser[1].download", null),
+            ["candidates[1].browser[1].download: is required when produced is true"]),
+        ["produced-without-its-startup"] = new(
+            r => Set(r, "candidates[1].browser[1].startup", null),
+            ["candidates[1].browser[1].startup: is required when produced is true"]),
+        ["produced-without-its-step-costs"] = new(
+            r => Set(r, "candidates[1].browser[1].stepCost", new JsonArray()),
+            [.. StepCosts.Select(cost => $"candidates[1].browser[1].stepCost: has no {cost.Runtime} cost at {Vehicles(cost.Vehicles)}")]),
+
+        // An unmeasured mode is named with its reason (FR-024): produced false without one fails.
+        ["unmeasured-with-a-null-reason"] = new(
+            r => Set(r, "candidates[0].browser[2].reason", null),
+            ["candidates[0].browser[2].reason: is required when produced is false"]),
+        ["unmeasured-without-a-reason"] = new(
+            r => Remove(r, "candidates[0].browser[2].reason"),
+            ["candidates[0].browser[2].reason: is required when produced is false"]),
+
+        // A step cost missing a runtime (node, chromium-worker) or a vehicle count (1, 16, 64).
+        ["step-cost-without-node"] = new(
+            r => RemoveEntries(r, "candidates[1].browser[0].stepCost", e => StringOf(e, "runtime") == "node"),
+            ["candidates[1].browser[0].stepCost: has no node cost at 1 vehicle", "candidates[1].browser[0].stepCost: has no node cost at 16 vehicles", "candidates[1].browser[0].stepCost: has no node cost at 64 vehicles"]),
+        ["step-cost-without-chromium-worker"] = new(
+            r => RemoveEntries(r, "candidates[1].browser[0].stepCost", e => StringOf(e, "runtime") == "chromium-worker"),
+            ["candidates[1].browser[0].stepCost: has no chromium-worker cost at 1 vehicle", "candidates[1].browser[0].stepCost: has no chromium-worker cost at 16 vehicles", "candidates[1].browser[0].stepCost: has no chromium-worker cost at 64 vehicles"]),
+        ["step-cost-without-1-vehicle"] = new(
+            r => RemoveEntries(r, "candidates[1].browser[0].stepCost", e => WholeNumber(e, "vehicles") == 1),
+            ["candidates[1].browser[0].stepCost: has no chromium-worker cost at 1 vehicle", "candidates[1].browser[0].stepCost: has no node cost at 1 vehicle"]),
+        ["step-cost-without-16-vehicles"] = new(
+            r => RemoveEntries(r, "candidates[1].browser[0].stepCost", e => WholeNumber(e, "vehicles") == 16),
+            ["candidates[1].browser[0].stepCost: has no chromium-worker cost at 16 vehicles", "candidates[1].browser[0].stepCost: has no node cost at 16 vehicles"]),
+        ["step-cost-without-64-vehicles"] = new(
+            r => RemoveEntries(r, "candidates[1].browser[0].stepCost", e => WholeNumber(e, "vehicles") == 64),
+            ["candidates[1].browser[0].stepCost: has no chromium-worker cost at 64 vehicles", "candidates[1].browser[0].stepCost: has no node cost at 64 vehicles"]),
+
+        // Startup over exactly 10 cold starts.
+        ["startup-without-cold-starts"] = new(
+            r => Remove(r, "candidates[1].browser[0].startup.coldStarts"),
+            ["candidates[1].browser[0].startup.coldStarts: is required"]),
+        ["startup-over-9-cold-starts"] = new(
+            r => Set(r, "candidates[1].browser[0].startup.coldStarts", 9),
+            ["candidates[1].browser[0].startup.coldStarts: is 9; must be 10"]),
+
+        // The download added: raw, Brotli and gzip bytes.
+        ["download-without-raw-bytes"] = new(
+            r => Remove(r, "candidates[1].browser[0].download.rawBytes"),
+            ["candidates[1].browser[0].download.rawBytes: is required"]),
+        ["download-without-brotli-bytes"] = new(
+            r => Remove(r, "candidates[1].browser[0].download.brotliBytes"),
+            ["candidates[1].browser[0].download.brotliBytes: is required"]),
+        ["download-without-gzip-bytes"] = new(
+            r => Remove(r, "candidates[1].browser[0].download.gzipBytes"),
+            ["candidates[1].browser[0].download.gzipBytes: is required"]),
+
+        // Every measurement labelled with the runner class, the build mode and the engine identity.
+        ["measurement-without-its-runner-class"] = new(r => Remove(r, "runnerClass"), ["runnerClass: is required"]),
+        ["measurement-without-its-build-mode"] = new(
+            r => Remove(r, "candidates[1].browser[0].mode"),
+            ["candidates[1].browser[0].mode: is required"]),
+        ["measurement-without-its-engine-identity"] = new(r => Remove(r, "candidates[1].identity"), ["candidates[1].identity: is required"]),
+    };
+
+    /// <summary>
+    /// One measurement below 0 per row of tasks.md T104 and contracts/selection-report.md's rule "every <c>browser[]</c>
+    /// measurement a produced mode gives at least 0": the change made to <see cref="ValidReport"/> and the line it gives.
+    /// </summary>
+    private static readonly Dictionary<string, MeasurementDefect> NegativeMeasurements = new(StringComparer.Ordinal)
+    {
+        ["step-cost-mean-micros"] = new(
+            r => Set(r, "candidates[1].browser[0].stepCost[0].meanMicros", -36.5m),
+            ["candidates[1].browser[0].stepCost[0].meanMicros: is -36.5; must be at least 0"]),
+        ["step-cost-p99-micros"] = new(
+            r => Set(r, "candidates[1].browser[1].stepCost[4].p99Micros", -0.125m),
+            ["candidates[1].browser[1].stepCost[4].p99Micros: is -0.125; must be at least 0"]),
+        ["download-brotli-bytes"] = new(
+            r => Set(r, "candidates[1].browser[2].download.brotliBytes", -1),
+            ["candidates[1].browser[2].download.brotliBytes: is -1; must be at least 0"]),
+        ["download-raw-bytes"] = new(
+            r => Set(r, "fixtures[0].browser[0].download.rawBytes", -1),
+            ["fixtures[0].browser[0].download.rawBytes: is -1; must be at least 0"]),
+        ["download-gzip-bytes"] = new(
+            r => Set(r, "candidates[0].browser[1].download.gzipBytes", -1),
+            ["candidates[0].browser[1].download.gzipBytes: is -1; must be at least 0"]),
+    };
 
     /// <summary>
     /// A passing check per US1 scenario 1 to 12: its stream and its measured values and bounds under the contract's names
@@ -328,13 +487,20 @@ public sealed partial class SelectionReportValidatorTests
     /// <summary>One row per defect, by name.</summary>
     public static TheoryData<string> DefectRows => [.. Defects.Keys];
 
+    /// <summary>One row per missing measurement, by name.</summary>
+    public static TheoryData<string> MissingMeasurementRows => [.. MissingMeasurements.Keys];
+
+    /// <summary>One row per measurement below 0, by name.</summary>
+    public static TheoryData<string> NegativeMeasurementRows => [.. NegativeMeasurements.Keys];
+
     /// <summary>
     /// FR-018, SC-001 and the contract's "a valid fixture report passing": Given the valid report of this class (three
     /// candidates and two fixtures, each with one status per mode, one result with its <c>streams</c> per required build,
-    /// one check per US1 scenario 1 to 12, its license per target, its <c>parallelEvidence</c> and <c>vectorPin</c>; a
-    /// <c>fingerprint</c> that agrees with the top-level fingerprints and each candidate's identity; two status inputs in
-    /// name order), When it is validated, Then <c>SelectionReportValidator.ValidateUtf8</c> gives no problem and
-    /// <c>simcore vehicles select validate-report</c> exits 0 with nothing on stdout.
+    /// one check per US1 scenario 1 to 12, its license per target, its <c>server</c> benchmarks and <c>browser[]</c>
+    /// measurements per mode, each mode measured or unmeasured with its reason, its <c>parallelEvidence</c> and
+    /// <c>vectorPin</c>; a <c>fingerprint</c> that agrees with the top-level fingerprints and each candidate's identity; two
+    /// status inputs in name order), When it is validated, Then <c>SelectionReportValidator.ValidateUtf8</c> gives no problem
+    /// and <c>simcore vehicles select validate-report</c> exits 0 with nothing on stdout.
     /// </summary>
     [Fact]
     public void AValidFixtureReportPasses()
@@ -498,8 +664,127 @@ public sealed partial class SelectionReportValidatorTests
     }
 
     /// <summary>
+    /// US4 scenario 5 (FR-023, FR-024; contracts/selection-report.md, What <c>validate-report</c> checks: "every measurement
+    /// labelled with the runner class, the build mode and the engine identity; a missing measurement has a reason"): "Given a
+    /// candidate or build mode that could not be built or measured, When the report is written, Then it names the candidate
+    /// and mode and gives the reason, and validation fails on a candidate or mode that is missing without one." Given the
+    /// valid report with the row's measurement missing and no reason given for it (a server benchmark at 1, 16, 64 or 256
+    /// vehicles; a mode's <c>browser[]</c> entry, or every mode's entry of a candidate; a produced mode's <c>download</c>,
+    /// <c>startup</c> or every step cost; an unmeasured mode's <c>reason</c>, null or absent; the step costs of one runtime,
+    /// <c>node</c> or <c>chromium-worker</c>, or of one vehicle count, 1, 16 or 64; startup's <c>coldStarts</c>, absent or 9
+    /// rather than 10; the download's raw, Brotli or gzip bytes; the runner class, a measurement's build mode or its
+    /// candidate's engine identity), When it is validated, Then <c>simcore vehicles select validate-report</c> exits 1, every
+    /// line it prints is a <c>path: problem</c> line, each of the row's lines is among them, and
+    /// <c>SelectionReportValidator.ValidateUtf8</c> gives exactly the lines the command printed.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MissingMeasurementRows))]
+    public void AMissingMeasurementWithoutAReasonFails(string row)
+    {
+        var defect = MissingMeasurements[row];
+        var report = ValidReport();
+        defect.Mutate(report);
+
+        AssertFailsWith(row, report, defect.Lines);
+    }
+
+    /// <summary>
+    /// US4 scenario 5's other half (FR-024: "A mode or candidate that could not be measured MUST be named with the reason";
+    /// contracts/selection-report.md, Measurements: "A mode or candidate that could not be measured has <c>produced:
+    /// false</c> and its reason"): Given the valid report, whose Bepu <c>aot</c> (its host publish failed) and Rapier's every
+    /// mode (NotTested) are unmeasured, with Jolt's <c>interp-relinked</c>, a Qualified mode, unmeasured too, each
+    /// <c>produced</c> false with its <c>reason</c>, <c>download</c> and <c>startup</c> null and <c>stepCost</c> empty, When it
+    /// is validated, Then <c>SelectionReportValidator.ValidateUtf8</c> gives no problem and <c>simcore vehicles select
+    /// validate-report</c> exits 0 with nothing on stdout.
+    /// </summary>
+    [Fact]
+    public void AnUnmeasuredModeWithItsReasonPasses()
+    {
+        var report = ValidReport();
+        Set(report, "candidates[1].browser[1]", UnmeasuredMode("interp-relinked", JoltNotMeasured));
+        AssertUnmeasured(report, "candidates[1].browser[1]", "interp-relinked", JoltNotMeasured);
+        AssertUnmeasured(report, "candidates[0].browser[2]", "aot", BepuAotFailed);
+        for (var i = 0; i < Modes.Length; i++)
+        {
+            AssertUnmeasured(report, $"candidates[2].browser[{i}]", Modes[i], RapierNotTested);
+        }
+
+        using var directory = TempDirectories.Create("selection-report-unmeasured");
+        var path = Write(directory, report);
+
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(path));
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "select", "validate-report", path);
+
+        Assert.True(problems.Count == 0, $"the report has problems:{Environment.NewLine}{string.Join(Environment.NewLine, problems)}");
+        Assert.True(exit == 0, $"validate-report exited {exit}, not 0; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(string.Empty, stdout);
+    }
+
+    /// <summary>
+    /// contracts/selection-report.md, What <c>validate-report</c> checks: "every <c>browser[]</c> measurement a produced mode
+    /// gives at least 0: each <c>stepCost[]</c> entry's <c>meanMicros</c> and <c>p99Micros</c>, and
+    /// <c>download.rawBytes</c>, <c>brotliBytes</c> and <c>gzipBytes</c>" (tasks.md T104, T106). Given the valid report with
+    /// the row's one measurement of a produced mode below 0 (a <c>stepCost[]</c> <c>meanMicros</c> or <c>p99Micros</c>, or the
+    /// download's Brotli, raw or gzip bytes), When it is validated, Then <c>simcore vehicles select validate-report</c> exits
+    /// 1, every line it prints is a <c>path: problem</c> line, the row's <c>&lt;path&gt;: is &lt;value&gt;; must be at least
+    /// 0</c> line is among them, and <c>SelectionReportValidator.ValidateUtf8</c> gives exactly the lines the command printed.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NegativeMeasurementRows))]
+    public void ANegativeMeasurementFails(string row)
+    {
+        var defect = NegativeMeasurements[row];
+        var report = ValidReport();
+        defect.Mutate(report);
+
+        AssertFailsWith(row, report, defect.Lines);
+    }
+
+    /// <summary>
+    /// Writes <paramref name="report"/> and asserts that <c>validate-report</c> exits 1 printing only <c>path: problem</c>
+    /// lines, among them every line of <paramref name="expected"/>, and that <c>ValidateUtf8</c> gives exactly those lines.
+    /// </summary>
+    private static void AssertFailsWith(string row, JsonNode report, string[] expected)
+    {
+        using var directory = TempDirectories.Create("selection-report-measurement");
+        var path = Write(directory, report);
+
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "select", "validate-report", path);
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(path));
+
+        Assert.True(exit == 1, $"{row}: validate-report exited {exit}, not 1; stdout: {stdout}; stderr: {stderr}");
+        var lines = Lines(stdout);
+        Assert.All(lines, line => Assert.Matches(ProblemLine(), line));
+        foreach (var line in expected)
+        {
+            Assert.True(
+                Array.IndexOf(lines, line) >= 0,
+                $"{row}: the problems do not include{Environment.NewLine}  {line}{Environment.NewLine}they are:{Environment.NewLine}  {string.Join(Environment.NewLine + "  ", lines)}");
+        }
+
+        Assert.Equal(lines, problems);
+    }
+
+    /// <summary>
+    /// Asserts that the <c>browser[]</c> entry at <paramref name="path"/> is <paramref name="mode"/>'s, unmeasured:
+    /// <c>produced</c> false with <paramref name="reason"/>, <c>download</c> and <c>startup</c> present and null, and
+    /// <c>stepCost</c> empty.
+    /// </summary>
+    private static void AssertUnmeasured(JsonNode report, string path, string mode, string reason)
+    {
+        var entry = Node(report, path).AsObject();
+        Assert.Equal(mode, StringOf(entry, "mode"));
+        Assert.False(entry["produced"]!.GetValue<bool>(), $"{path}: should be unmeasured, produced false");
+        Assert.Equal(reason, StringOf(entry, "reason"));
+        Assert.True(entry.ContainsKey("download") && entry["download"] is null, $"{path}.download: should be null");
+        Assert.True(entry.ContainsKey("startup") && entry["startup"] is null, $"{path}.startup: should be null");
+        Assert.Empty(entry["stepCost"]!.AsArray());
+    }
+
+    /// <summary>
     /// The valid report: three candidates and two fixtures with every member the contract's Fields table and example give
-    /// them in this slice (Phase 4), and two status inputs, all consistent with each other.
+    /// them in this slice (Phase 4, and Phase 6's <c>server</c> and <c>browser[]</c>), and two status inputs, all consistent
+    /// with each other.
     /// </summary>
     private static JsonObject ValidReport() => new()
     {
@@ -530,7 +815,8 @@ public sealed partial class SelectionReportValidatorTests
 
     /// <summary>
     /// Bepu: Diverged in <c>interp-prebuilt</c> (one build's record differed), Qualified in <c>interp-relinked</c>, NotBuilt in
-    /// <c>aot</c> (its AOT publish failed, so the mode's required builds did not run); its vector pin.
+    /// <c>aot</c> (its AOT publish failed, so the mode's required builds did not run); its vector pin, its server benchmarks
+    /// measured under it, and its <c>aot</c> browser build unmeasured with its reason.
     /// </summary>
     private static JsonObject Bepu() => Entry(
         "bepu",
@@ -563,10 +849,15 @@ public sealed partial class SelectionReportValidatorTests
                 NotRunResults("aot", BepuAotFailed),
                 NotRunResets("aot", BepuAotFailed)),
         ],
+        server: MeasuredServer(VectorPin),
+        browser: [MeasuredMode("interp-prebuilt"), MeasuredMode("interp-relinked"), UnmeasuredMode("aot", BepuAotFailed)],
         parallelEvidence: NotMade(NotBuiltYet),
         vectorPin: VectorPinEffect);
 
-    /// <summary>Jolt: Qualified in every mode, its native builds and hosts built, a boundary component, the evidence made.</summary>
+    /// <summary>
+    /// Jolt: Qualified in every mode, its native builds and hosts built, a boundary component, measured on the server and in
+    /// every mode, the evidence made.
+    /// </summary>
     private static JsonObject Jolt() => Entry(
         "jolt",
         "v5.7.0",
@@ -592,6 +883,8 @@ public sealed partial class SelectionReportValidatorTests
         allocation: new JsonObject { ["bytesPer1000Steps"] = 0 },
         coverage: CoveragePassed(),
         statuses: [Qualified("interp-prebuilt", 14, 50), Qualified("interp-relinked", 14, 50), Qualified("aot", 14, 50)],
+        server: MeasuredServer(vectorPin: null),
+        browser: MeasuredInEveryMode(),
         parallelEvidence: new JsonObject
         {
             // research R27: Jolt documents determinism, not thread-count independence; the run shows the shape after T183a.
@@ -605,7 +898,8 @@ public sealed partial class SelectionReportValidatorTests
 
     /// <summary>
     /// Rapier: NotTested in every mode, <c>FitCheckFailed</c> <c>{criterion: "c"}</c> then <c>LicenseNotAllowed</c> for the
-    /// component criterion (c)'s scan blocked on both targets; no build, check or agreement ran.
+    /// component criterion (c)'s scan blocked on both targets; no build, check, agreement or measurement ran, so its
+    /// <c>server</c> is null and every mode's browser build is unmeasured with its reason.
     /// </summary>
     private static JsonObject Rapier() => Entry(
         "rapier",
@@ -646,6 +940,8 @@ public sealed partial class SelectionReportValidatorTests
             ],
             NotRunResults(mode, "skipped: NotTested decides every mode"),
             NotRunResets(mode, "skipped: NotTested decides every mode")))],
+        server: null,
+        browser: [.. Modes.Select(mode => (JsonNode)UnmeasuredMode(mode, RapierNotTested))],
         parallelEvidence: new JsonObject
         {
             ["documented"] = true,
@@ -655,7 +951,7 @@ public sealed partial class SelectionReportValidatorTests
         },
         vectorPin: null);
 
-    /// <summary>The fixture with no fault: Qualified in every mode.</summary>
+    /// <summary>The fixture with no fault: Qualified in every mode, measured on the server and in every mode.</summary>
     private static JsonObject Fixture() => Entry(
         "fixture",
         "fixture-1",
@@ -668,13 +964,16 @@ public sealed partial class SelectionReportValidatorTests
         allocation: new JsonObject { ["bytesPer1000Steps"] = 0 },
         coverage: CoveragePassed(),
         statuses: [Qualified("interp-prebuilt", 14, 50), Qualified("interp-relinked", 14, 50), Qualified("aot", 14, 50)],
+        server: MeasuredServer(vectorPin: null),
+        browser: MeasuredInEveryMode(),
         parallelEvidence: NotMade("the fixture engine steps single-threaded and has no parallel phase"),
         vectorPin: null);
 
     /// <summary>
     /// The fixture whose server license scan could not run (contracts/selection-report.md, License): its
     /// <c>license.server</c> null, NotBuilt in every mode with the one reason <c>BuildNotRun</c> <c>{build: "server",
-    /// reason: "license scan: …"}</c>, so its server-side and agreement phases were skipped.
+    /// reason: "license scan: …"}</c>, so its server-side, agreement and measurement phases were skipped (its <c>server</c>
+    /// null and every mode's browser build unmeasured with the skip as its reason).
     /// </summary>
     private static JsonObject FixtureWithAServerScanThatCouldNotRun()
     {
@@ -697,6 +996,8 @@ public sealed partial class SelectionReportValidatorTests
                 [Reason("BuildNotRun", new JsonObject { ["build"] = "server", ["reason"] = ScanReason })],
                 NotRunResults(mode, Skipped),
                 NotRunResets(mode, Skipped)))],
+            server: null,
+            browser: [.. Modes.Select(mode => (JsonNode)UnmeasuredMode(mode, Skipped))],
             parallelEvidence: NotMade("the fixture engine steps single-threaded and has no parallel phase"),
             vectorPin: null);
         entry["license"]!.AsObject()["server"] = null;
@@ -723,6 +1024,8 @@ public sealed partial class SelectionReportValidatorTests
         allocation: new JsonObject { ["bytesPer1000Steps"] = 0 },
         coverage: CoveragePassed(),
         statuses: [.. Modes.Select(mode => (JsonNode)Perturbed(mode, 14, 50))],
+        server: MeasuredServer(vectorPin: null),
+        browser: MeasuredInEveryMode(),
         parallelEvidence: NotMade("the fixture engine steps single-threaded and has no parallel phase"),
         vectorPin: null);
 
@@ -761,6 +1064,8 @@ public sealed partial class SelectionReportValidatorTests
         JsonNode? allocation,
         JsonNode? coverage,
         JsonNode[] statuses,
+        JsonNode? server,
+        JsonNode[] browser,
         JsonObject parallelEvidence,
         string? vectorPin) => new()
         {
@@ -774,9 +1079,78 @@ public sealed partial class SelectionReportValidatorTests
             ["allocation"] = allocation,
             ["coverage"] = coverage,
             ["statuses"] = new JsonArray(statuses),
+            ["server"] = server,
+            ["browser"] = new JsonArray(browser),
             ["parallelEvidence"] = parallelEvidence,
             ["vectorPin"] = vectorPin,
         };
+
+    /// <summary>
+    /// A measured <c>server</c> (FR-023; contracts/selection-report.md, Fields and Example): <c>label: "measurement"</c> and
+    /// one benchmark per vehicle count, 1, 16, 64 and 256, each the mean and p99 of a world step and of a vehicle step; Bepu's
+    /// also carries its <c>vectorPin</c> (US4 scenario 1, research R8).
+    /// </summary>
+    private static JsonObject MeasuredServer(string? vectorPin)
+    {
+        var server = new JsonObject
+        {
+            ["label"] = "measurement",
+            ["vehicleCounts"] = new JsonArray([.. ServerBenchmarks.Select(benchmark => (JsonNode)new JsonObject
+            {
+                ["vehicles"] = benchmark.Vehicles,
+                ["worldStep"] = new JsonObject { ["meanNs"] = benchmark.WorldMeanNs, ["p99Ns"] = benchmark.WorldP99Ns },
+                ["vehicleStep"] = new JsonObject { ["meanNs"] = benchmark.VehicleMeanNs, ["p99Ns"] = benchmark.VehicleP99Ns },
+            })]),
+        };
+        if (vectorPin is not null)
+        {
+            server["vectorPin"] = vectorPin;
+        }
+
+        return server;
+    }
+
+    /// <summary>A measured browser build in every mode, in mode order.</summary>
+    private static JsonNode[] MeasuredInEveryMode() => [.. Modes.Select(mode => (JsonNode)MeasuredMode(mode))];
+
+    /// <summary>
+    /// A produced mode's <c>browser[]</c> entry (FR-024; contracts/selection-report.md, Fields and Example): <c>produced</c>
+    /// true with a null <c>reason</c>, the download added (raw, Brotli and gzip bytes), startup over 10 cold starts, and the
+    /// step cost in <c>chromium-worker</c> and <c>node</c> at 1, 16 and 64 vehicles.
+    /// </summary>
+    private static JsonObject MeasuredMode(string mode) => new()
+    {
+        ["mode"] = mode,
+        ["produced"] = true,
+        ["reason"] = null,
+        ["download"] = new JsonObject { ["rawBytes"] = 2060345, ["brotliBytes"] = 512000, ["gzipBytes"] = 665600 },
+        ["startup"] = new JsonObject { ["coldStarts"] = 10, ["totalMs"] = new JsonObject { ["median"] = 210.4m, ["p90"] = 233.1m } },
+        ["stepCost"] = new JsonArray([.. StepCosts.Select(cost => (JsonNode)new JsonObject
+        {
+            ["runtime"] = cost.Runtime,
+            ["vehicles"] = cost.Vehicles,
+            ["meanMicros"] = cost.MeanMicros,
+            ["p99Micros"] = cost.P99Micros,
+        })]),
+    };
+
+    /// <summary>
+    /// An unmeasured mode's <c>browser[]</c> entry (FR-024: named with its reason): <c>produced</c> false with
+    /// <paramref name="reason"/>, <c>download</c> and <c>startup</c> null, no step cost.
+    /// </summary>
+    private static JsonObject UnmeasuredMode(string mode, string reason) => new()
+    {
+        ["mode"] = mode,
+        ["produced"] = false,
+        ["reason"] = reason,
+        ["download"] = null,
+        ["startup"] = null,
+        ["stepCost"] = new JsonArray(),
+    };
+
+    /// <summary><paramref name="count"/> vehicles as a problem line names them: <c>1 vehicle</c>, <c>16 vehicles</c>.</summary>
+    private static string Vehicles(int count) =>
+        count == 1 ? "1 vehicle" : string.Create(CultureInfo.InvariantCulture, $"{count} vehicles");
 
     private static JsonObject EngineFingerprint(string engine, string fingerprint) => new() { ["engine"] = engine, ["fingerprint"] = fingerprint };
 
@@ -1025,6 +1399,31 @@ public sealed partial class SelectionReportValidatorTests
         array[j] = first;
     }
 
+    /// <summary>Removes every object of the array at <paramref name="path"/> that <paramref name="match"/> selects.</summary>
+    /// <exception cref="ArgumentException">No object of the array is selected, so the row would change nothing.</exception>
+    private static void RemoveEntries(JsonNode root, string path, Func<JsonObject, bool> match)
+    {
+        var array = Node(root, path).AsArray();
+        var indexes = Enumerable.Range(0, array.Count).Where(i => array[i] is JsonObject entry && match(entry)).ToList();
+        if (indexes.Count == 0)
+        {
+            throw new ArgumentException($"\"{path}\" holds no entry to remove.", nameof(path));
+        }
+
+        for (var k = indexes.Count - 1; k >= 0; k--)
+        {
+            array.RemoveAt(indexes[k]);
+        }
+    }
+
+    /// <summary>The whole number at <paramref name="member"/> of <paramref name="entry"/>, or null when it holds none.</summary>
+    private static int? WholeNumber(JsonObject entry, string member) =>
+        entry[member] is JsonValue value && value.TryGetValue<int>(out var number) ? number : null;
+
+    /// <summary>The string at <paramref name="member"/> of <paramref name="entry"/>, or null when it holds none.</summary>
+    private static string? StringOf(JsonObject entry, string member) =>
+        entry[member] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+
     private static JsonNode Child(JsonNode node, PathStep step, string path) =>
         (step.Member is { } name ? node.AsObject()[name] : node.AsArray()[step.Index])
         ?? throw new ArgumentException($"\"{path}\" is not a path in the report.", nameof(path));
@@ -1081,4 +1480,16 @@ public sealed partial class SelectionReportValidatorTests
 
     /// <summary>A passing check: its scenario, the stream its values come from, and its measured values and bounds by name.</summary>
     private sealed record PassingCheck(string Scenario, string Stream, (string Name, double Value)[] Measured, (string Name, double Value)[] Bounds);
+
+    /// <summary>
+    /// A measurement row: the change made to the valid report and every <c>path: problem</c> line it must give, one per
+    /// measurement it leaves missing.
+    /// </summary>
+    private sealed record MeasurementDefect(Action<JsonNode> Mutate, string[] Lines);
+
+    /// <summary>One server benchmark: its vehicle count and the world step's and the vehicle step's mean and p99, in nanoseconds.</summary>
+    private sealed record ServerBenchmark(int Vehicles, int WorldMeanNs, int WorldP99Ns, int VehicleMeanNs, int VehicleP99Ns);
+
+    /// <summary>One step cost of a produced mode: its runtime, its vehicle count, and its mean and p99 in microseconds.</summary>
+    private sealed record StepCost(string Runtime, int Vehicles, decimal MeanMicros, decimal P99Micros);
 }

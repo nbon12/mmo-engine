@@ -2009,3 +2009,26 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `partial-bitexact` and `mixed-mode` rows and any `gate-plan` exit-2 row needed no change: the rows were added in the
   first round, and exit 2 for a missing, unparseable or invalid record is asserted by
   `StalenessTests.ANamedMissingOrAnInvalidRecordExitsTwo` (third round, both commands) and `GatePlanTests.AnInvalidRecordExitsTwo`.
+- T103: the task gave the vehicle step test's red as "does not compile", and the only thing that kept it from compiling
+  was 015's `ZeroAllocation` and `ZeroAllocationMeasurement`, which no green task links; a project that does not compile
+  would also hide T104's run-time red, which lives in the same project. The vehicles test project links those two files
+  now (not 015's `ZeroAllocationCollection`: a collection definition belongs to the assembly whose tests name it, so
+  `VehicleStepAllocationTests.cs` defines the project's own, under the same name, with parallelization off). With them
+  linked, all 12 rows pass when written: the fixture's and Bepu's steps through `SteadyStateSource` allocate 0 bytes in
+  every window on `steady-4` and `steady-8` at 20, 30 and 60 Hz, so research R17's 5 B per step did not survive the
+  one-body-per-vehicle design, as R17 expected. The core's `WheelModelContactsAndSerializationAllocateNothing` passes too,
+  on Phase 2's world-owned buffers. Both stay as guards, and T105 keeps them green while it adds the allocation evidence
+  phase. Neither is vacuous: an 8-byte array added to `SteadyStateSource.Step` failed every window of a fixture row, and
+  one added to every 5,000th `FakeVehicleEngine.Step` failed a 64-vehicle row with two non-zero windows. In Debug the
+  vehicles rows take 8 to 43 s each and the core's 256-vehicle rows about 70 s each.
+- T104: contracts/selection-report.md said only that a missing measurement has a reason, so T104's rows settle the problem
+  lines, which the contract's "What `validate-report` checks" now lists: `<entry>.server.vehicleCounts: has no benchmark
+  at <n> vehicle(s)`, `<entry>.browser: has no <mode> entry`, `<mode entry>.download: is required when produced is
+  true` (and `.startup`), `<mode entry>.reason: is required when produced is false`, `<mode entry>.stepCost: has no
+  <runtime> cost at <n> vehicle(s)`, `startup.coldStarts: is 9; must be 10`, and `is required` for a missing member.
+  Beyond the task's list the rows cover what the contract implies: a null or absent `reason` on an unmeasured mode, a
+  candidate with `browser: []`, a produced mode without its download, startup or step costs, and raw and gzip bytes below
+  0. The valid report keeps a null `server` for Rapier (NotTested) and for the fixture whose license scan could not run,
+  as the 28 decision fixture reports do, and no row makes an absent `browser` a problem, so
+  `VehiclesDecideCommandTests`' `no fixture browser` row stays valid unless T106 requires the member; T106's text says
+  what follows if it does.
