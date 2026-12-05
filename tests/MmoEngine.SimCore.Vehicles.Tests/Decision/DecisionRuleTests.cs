@@ -48,9 +48,11 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Decision;
 /// contract's texts that the record writes as <c>conditionalOn</c>, <c>provisional.condition</c> and
 /// <c>provisional.givesUp</c>. Settled for the record's shape: a <c>reasoning[]</c> entry's <c>lowestBrotli</c> is
 /// <c>{candidate, brotliBytes}</c> as <c>lowestCost</c> is <c>{candidate, meanMicros}</c>; <c>lowestBrotli</c>,
-/// <c>brotliTied</c> and <c>tieBreak</c> are null when the cost-tied set has one member, <c>tieBreak</c> is non-null exactly
-/// when rule step 1.4 decides, and a branch other than <c>qualified</c> has null cost and Brotli sets and an empty or null
-/// <c>qualified</c>; <c>gate9.statement</c> names each BitExact mode followed by its winner, in mode order, says "would be
+/// <c>brotliTied</c> and <c>tieBreak</c> are null when the cost-tied set has one member; <c>tieBreak</c> is null unless rule
+/// step 1.4 decides, and then names the comparison that decided, <c>lowest cost</c>, <c>fewest Brotli bytes</c> or
+/// <c>order bepu, jolt, rapier</c>, as the reference rule computes it; a branch other than <c>qualified</c> has null cost
+/// and Brotli sets and <c>qualified</c> exactly <c>[]</c>; the last step is <c>&lt;winner&gt; wins</c>, <c>bepu wins with
+/// NonExact</c> or <c>no winner</c>, by branch; <c>gate9.statement</c> names each BitExact mode followed by its winner, in mode order, says "would be
 /// met once gate 9 picks" when some but not every mode is BitExact, "does not by itself meet gate 9's vehicle exit
 /// criterion" when a mode is NonExact, and "gate 9's vehicle exit criterion is not met" when every mode is None (FR-027,
 /// US3 scenarios 4 and 5); <c>provenance.engines</c> holds each candidate's <c>identity</c>, in the report's order; a
@@ -117,6 +119,21 @@ public sealed partial class DecisionRuleTests
     /// <summary>What a NonExact record gives up (FR-027; contracts/decision-record.md, Record), with its en dash.</summary>
     private const string ProvisionalGivesUpText =
         "bit-exact agreement for every world that contains vehicles, including after vehicle–character interaction lands";
+
+    /// <summary><c>tieBreak</c> when rule step 1.4's lower cost decided (contracts/decision-record.md, Record).</summary>
+    private const string LowestCostTieBreak = "lowest cost";
+
+    /// <summary><c>tieBreak</c> when rule step 1.4's fewer Brotli bytes, among the candidates at the lowest cost, decided.</summary>
+    private const string FewestBrotliTieBreak = "fewest Brotli bytes";
+
+    /// <summary><c>tieBreak</c> when rule step 1.4's fixed order decided, both values exactly equal.</summary>
+    private const string FixedOrderTieBreak = "order bepu, jolt, rapier";
+
+    /// <summary>The last step of a mode Bepu wins NonExact (contracts/decision-record.md, Record).</summary>
+    private const string NonExactLastStep = "bepu wins with NonExact";
+
+    /// <summary>The last step of a mode with no winner.</summary>
+    private const string NoWinnerLastStep = "no winner";
 
     /// <summary>What <c>gate9.statement</c> says when a mode is NonExact (US3 scenario 4, FR-027).</summary>
     private const string NotByItself = "does not by itself meet gate 9's vehicle exit criterion";
@@ -219,9 +236,6 @@ public sealed partial class DecisionRuleTests
         "formatVersion", "decision", "gate", "rule", "outcomes", "conditional", "conditionalOn", "reasoning", "candidates",
         "decidingNumbers", "provenance", "fingerprint", "evidence", "provisional", "gate9", "amendmentCandidates",
     ];
-
-    /// <summary>The members of the record's <c>evidence</c>, in the contract's order.</summary>
-    private static readonly string[] EvidenceMembers = ["winnerLoadsExactlyOnServer", "parallelPhases", "bepuVectorPin"];
 
     /// <summary>The members of the record's <c>provisional</c> when it is not null.</summary>
     private static readonly string[] ProvisionalMembers = ["flag", "condition", "givesUp"];
@@ -447,8 +461,9 @@ public sealed partial class DecisionRuleTests
     /// committed report, NonExact in the row's mode, in which Bepu is still Diverged with no qualifier and every divergence
     /// result it still has in the mode is <c>WithinBounds</c>, but the row's build has no result at all, or a result for
     /// fewer streams than it compared (one stream's result removed, or its status counting 14 named and 50 generated
-    /// streams against two results), When <c>vehicles decide</c> runs on the copy, Then it exits 0, the mode's outcome is
-    /// None with no winner, its steps end with the row's step naming the build and then <c>no winner</c>, every other mode
+    /// streams against two results), When <c>vehicles decide</c> runs on the copy, Then it exits 0, prints the reference
+    /// rule's mode lines (the row's mode <c>None -</c>) and summary, the mode's outcome is None with no winner, its steps
+    /// end with the row's step naming the build and then <c>no winner</c>, every other mode
     /// keeps the committed record's outcome, and the record follows this class's reference rule on the copy.
     /// </summary>
     [Theory]
@@ -475,9 +490,10 @@ public sealed partial class DecisionRuleTests
         using var work = TempDirectories.Create("decision-divergence-gap");
         var reportPath = work.Combine(name + ReportSuffix);
         File.WriteAllText(reportPath, copy, new UTF8Encoding(false));
-        var (bytes, _) = Decide($"{name} with {change} on {build}", reportPath, work.Combine(name + ".decision.json"));
+        var (bytes, stdout) = Decide($"{name} with {change} on {build}", reportPath, work.Combine(name + ".decision.json"));
         var record = ParseElement(bytes);
 
+        Assert.Equal(SummaryLines(decisions), Lines(stdout));
         Assert.Equal($"{None} -", RecordOutcome(record, mode));
         Assert.Equal(
             [
@@ -511,8 +527,10 @@ public sealed partial class DecisionRuleTests
     /// nothing within bounds"; plan.md's T101 bullet: "a mode with none measured [...] has nothing within bounds, so it is
     /// None". Given a copy of the row's committed report, NonExact (Bepu) in the row's mode, with every divergence result of
     /// Bepu in that mode removed, so Bepu is still Diverged there with no qualifier but the report holds no divergence result
-    /// of Bepu in the mode, When <c>vehicles decide</c> runs on the copy, Then it exits 0, the mode's outcome is None with no
-    /// winner, its reasoning is the <c>none</c> branch with exactly the steps <c>no candidate is Qualified</c>, the Diverged
+    /// of Bepu in the mode, When <c>vehicles decide</c> runs on the copy, Then it exits 0, prints the reference rule's mode
+    /// lines (the row's mode <c>None -</c>, the others as committed) and summary (for <c>nonexact-bepu</c>,
+    /// <c>decision: conditional; provisional: yes</c>), the mode's outcome is None with no winner, its reasoning is the
+    /// <c>none</c> branch with exactly the steps <c>no candidate is Qualified</c>, the Diverged
     /// step, <c>the report holds no divergence result of bepu in &lt;mode&gt;, so none is within bounds</c> and <c>no
     /// winner</c>, the mode's <c>decidingNumbers</c> hold no divergence of Bepu's, every other mode keeps the committed
     /// record's outcome, and the record follows this class's reference rule on the copy.
@@ -546,9 +564,12 @@ public sealed partial class DecisionRuleTests
         using var work = TempDirectories.Create("decision-no-divergence");
         var reportPath = work.Combine(name + ReportSuffix);
         File.WriteAllText(reportPath, copy, new UTF8Encoding(false));
-        var (bytes, _) = Decide($"{name} without bepu's divergence results in {mode}", reportPath, work.Combine(name + ".decision.json"));
+        var (bytes, stdout) = Decide($"{name} without bepu's divergence results in {mode}", reportPath, work.Combine(name + ".decision.json"));
         var record = ParseElement(bytes);
 
+        // The command's lines: the mode None, the others as committed, then the summary (conditional and provisional as the
+        // reference rule gives them).
+        Assert.Equal(SummaryLines(decisions), Lines(stdout));
         Assert.Equal($"{None} -", RecordOutcome(record, mode));
         var reasoning = RecordReasoning(record, mode);
         Assert.Equal("none", StringOf(reasoning, "branch"));
@@ -932,22 +953,28 @@ public sealed partial class DecisionRuleTests
             var costTied = qualified.Where(candidate => cost[candidate] <= factor * lowestCost).ToArray();
             if (costTied.Length == 1)
             {
-                return new ModeDecision(mode, "qualified", BitExact, costTied[0], qualified, lowestCost, costTied, null, null, false, cost, brotli);
+                return new ModeDecision(mode, "qualified", BitExact, costTied[0], qualified, lowestCost, costTied, null, null, null, cost, brotli);
             }
 
             var lowestBrotli = costTied.Min(candidate => brotli[candidate]);
             var brotliTied = costTied.Where(candidate => brotli[candidate] <= factor * lowestBrotli).ToArray();
             if (brotliTied.Length == 1)
             {
-                return new ModeDecision(mode, "qualified", BitExact, brotliTied[0], qualified, lowestCost, costTied, lowestBrotli, brotliTied, false, cost, brotli);
+                return new ModeDecision(mode, "qualified", BitExact, brotliTied[0], qualified, lowestCost, costTied, lowestBrotli, brotliTied, null, cost, brotli);
             }
 
-            var winner = brotliTied
-                .OrderBy(candidate => cost[candidate])
-                .ThenBy(candidate => brotli[candidate])
-                .ThenBy(candidate => Array.IndexOf(FixedOrder, candidate))
-                .First();
-            return new ModeDecision(mode, "qualified", BitExact, winner, qualified, lowestCost, costTied, lowestBrotli, brotliTied, true, cost, brotli);
+            // Rule step 1.4: the lowest cost, then the fewest Brotli bytes, then the order Bepu, Jolt, Rapier; tieBreak names
+            // the first of the three comparisons that leaves one candidate.
+            var minCost = brotliTied.Min(candidate => cost[candidate]);
+            var atMinCost = brotliTied.Where(candidate => cost[candidate] == minCost).ToArray();
+            var minBrotli = atMinCost.Min(candidate => brotli[candidate]);
+            var atMinBrotli = atMinCost.Where(candidate => brotli[candidate] == minBrotli).ToArray();
+            var (winner, tieBreak) = atMinCost.Length == 1
+                ? (atMinCost[0], LowestCostTieBreak)
+                : atMinBrotli.Length == 1
+                    ? (atMinBrotli[0], FewestBrotliTieBreak)
+                    : (atMinBrotli.OrderBy(candidate => Array.IndexOf(FixedOrder, candidate)).First(), FixedOrderTieBreak);
+            return new ModeDecision(mode, "qualified", BitExact, winner, qualified, lowestCost, costTied, lowestBrotli, brotliTied, tieBreak, cost, brotli);
         }
 
         var none = new Dictionary<string, decimal>(StringComparer.Ordinal);
@@ -957,11 +984,11 @@ public sealed partial class DecisionRuleTests
             var divergence = report.Divergence(Bepu, mode);
             if (divergence.Length > 0 && divergence.All(result => StringOf(result, "verdict") == WithinBounds) && BepuCoversEveryStream(report, mode))
             {
-                return new ModeDecision(mode, "nonExactBepu", NonExact, Bepu, qualified, null, null, null, null, false, none, none);
+                return new ModeDecision(mode, "nonExactBepu", NonExact, Bepu, qualified, null, null, null, null, null, none, none);
             }
         }
 
-        return new ModeDecision(mode, "none", None, null, qualified, null, null, null, null, false, none, none);
+        return new ModeDecision(mode, "none", None, null, qualified, null, null, null, null, null, none, none);
     }
 
     // ---------------------------------------------------------------- the record against the rule and the report
@@ -1027,10 +1054,15 @@ public sealed partial class DecisionRuleTests
             var steps = StringArray(entry, "steps", at);
             Assert.True(steps.Length > 0, $"{at} has no steps");
             Assert.All(steps, step => Assert.False(string.IsNullOrWhiteSpace(step), $"{at} has an empty step"));
-            if (decision.Winner is { } winner)
+
+            // The last step names the winner or says there is none (contracts/decision-record.md, Record).
+            var lastStep = decision.Branch switch
             {
-                Assert.Contains(steps, step => step.Contains(winner, StringComparison.Ordinal));
-            }
+                "qualified" => $"{decision.Winner} wins",
+                "nonExactBepu" => NonExactLastStep,
+                _ => NoWinnerLastStep,
+            };
+            Assert.True(lastStep == steps[^1], $"{at}: the last step is \"{steps[^1]}\"; the {decision.Branch} branch ends with \"{lastStep}\"");
 
             if (decision.Branch != "qualified")
             {
@@ -1039,10 +1071,11 @@ public sealed partial class DecisionRuleTests
                     Assert.True(Member(entry, member, at).ValueKind == JsonValueKind.Null, $"{at}: {member} is {Compact(entry.GetProperty(member))}; the {decision.Branch} branch forms no such set");
                 }
 
+                // "The nonExactBepu and none branches form no set: qualified is []".
                 var qualifiedMember = Member(entry, "qualified", at);
                 Assert.True(
-                    qualifiedMember.ValueKind == JsonValueKind.Null || (qualifiedMember.ValueKind == JsonValueKind.Array && qualifiedMember.GetArrayLength() == 0),
-                    $"{at}: qualified is {Compact(qualifiedMember)} in the {decision.Branch} branch");
+                    qualifiedMember.ValueKind == JsonValueKind.Array && qualifiedMember.GetArrayLength() == 0,
+                    $"{at}: qualified is {Compact(qualifiedMember)} in the {decision.Branch} branch; it must be []");
                 continue;
             }
 
@@ -1064,10 +1097,14 @@ public sealed partial class DecisionRuleTests
                 Assert.Equal(Sorted(decision.BrotliTied), Sorted(StringArray(entry, "brotliTied", at)));
             }
 
+            // tieBreak: null unless rule step 1.4 decided, then the comparison that decided.
             var tieBreak = Member(entry, "tieBreak", at);
             Assert.True(
-                decision.TieBroken == (tieBreak.ValueKind != JsonValueKind.Null),
-                $"{at}: tieBreak is {Compact(tieBreak)}, but rule step 1.4 {(decision.TieBroken ? "decided" : "did not decide")} the mode");
+                tieBreak.ValueKind is JsonValueKind.Null or JsonValueKind.String,
+                $"{at}: tieBreak is {Compact(tieBreak)}, neither a string nor null");
+            Assert.True(
+                decision.TieBreak == (tieBreak.ValueKind == JsonValueKind.Null ? null : tieBreak.GetString()),
+                $"{at}: tieBreak is {Compact(tieBreak)}; rule step 1.4 {(decision.TieBreak is null ? "did not decide the mode, so it is null" : $"was decided by \"{decision.TieBreak}\"")}");
         }
     }
 
@@ -1135,36 +1172,20 @@ public sealed partial class DecisionRuleTests
     }
 
     /// <summary>
-    /// <c>evidence</c> (FR-027): the three members, each winner's US1 scenario 10 verdict (empty when every mode is None),
-    /// each candidate's parallel-phase evidence in the report's order, and Bepu's vector pin.
+    /// <c>evidence</c> (FR-027): the whole block against the report, as <see cref="DecisionRecordEvidenceTests"/> checks it
+    /// (<see cref="EvidenceAssertions.AssertEvidenceIsTheReports"/>: the three members in order, each candidate's
+    /// <c>parallelEvidence</c> member for member, each winner once as exactly <c>{candidate, serverResetEquivalent}</c> with
+    /// its US1 scenario 10 verdict, Bepu's vector pin), and the winners listed are the reference rule's (none when every
+    /// mode is None).
     /// </summary>
     private static void AssertEvidence(ReportView report, JsonElement record, ModeDecision[] decisions)
     {
-        var evidence = record.GetProperty("evidence");
-        Assert.Equal(EvidenceMembers, Names(evidence));
+        var recordObject = Assert.IsType<JsonObject>(JsonNode.Parse(record.GetRawText()));
+        EvidenceAssertions.AssertEvidenceIsTheReports(report.Name, Assert.IsType<JsonObject>(JsonNode.Parse(report.Root.GetRawText())), recordObject);
 
         var winners = decisions.Select(d => d.Winner).OfType<string>().Distinct(StringComparer.Ordinal).ToArray();
-        var loads = evidence.GetProperty("winnerLoadsExactlyOnServer").EnumerateArray().ToArray();
-        Assert.Equal(Sorted(winners), Sorted(loads.Select(load => StringOf(load, "candidate") ?? string.Empty).Distinct(StringComparer.Ordinal)));
-        foreach (var load in loads)
-        {
-            var candidate = StringOf(load, "candidate")!;
-            Assert.Equal(report.CheckVerdict(candidate, "US1.10") == "Pass", load.GetProperty("serverResetEquivalent").GetBoolean());
-        }
-
-        var phases = evidence.GetProperty("parallelPhases").EnumerateArray().ToArray();
-        Assert.Equal(report.CandidateNames, Texts(phases, "candidate"));
-        for (var i = 0; i < phases.Length; i++)
-        {
-            var reported = report.Candidate(report.CandidateNames[i]).GetProperty("parallelEvidence");
-            Assert.Equal(reported.GetProperty("documented").GetBoolean(), phases[i].GetProperty("documented").GetBoolean());
-            Assert.Equal(reported.GetProperty("made").GetBoolean(), phases[i].GetProperty("made").GetBoolean());
-        }
-
-        var pin = report.Candidate(Bepu).GetProperty("vectorPin");
-        Assert.True(
-            JsonElement.DeepEquals(pin, evidence.GetProperty("bepuVectorPin")),
-            $"{report.Name}: evidence.bepuVectorPin is {Compact(evidence.GetProperty("bepuVectorPin"))}; bepu's vectorPin is {Compact(pin)}");
+        var loads = record.GetProperty("evidence").GetProperty("winnerLoadsExactlyOnServer").EnumerateArray().ToArray();
+        Assert.Equal(Sorted(winners), Sorted(loads.Select(load => StringOf(load, "candidate") ?? string.Empty)));
     }
 
     /// <summary><c>provisional</c>: null, or for any NonExact mode the flag with the contract's exact condition and what it gives up.</summary>
@@ -1327,7 +1348,7 @@ public sealed partial class DecisionRuleTests
                     Assert.Equal(Sorted([Bepu, Jolt]), RecordSet(record, decision.Mode, "costTied"));
                     Assert.Equal(Sorted([Bepu, Jolt]), RecordSet(record, decision.Mode, "brotliTied"));
                     Assert.Equal($"{BitExact} {Jolt}", RecordOutcome(record, decision.Mode));
-                    Assert.NotEqual(JsonValueKind.Null, RecordReasoning(record, decision.Mode).GetProperty("tieBreak").ValueKind);
+                    Assert.Equal(LowestCostTieBreak, StringOf(RecordReasoning(record, decision.Mode), "tieBreak"));
                 }
 
                 break;
@@ -1343,12 +1364,13 @@ public sealed partial class DecisionRuleTests
                     foreach (var decision in exact)
                     {
                         Assert.Equal($"{BitExact} {Bepu}", RecordOutcome(record, decision.Mode));
-                        Assert.NotEqual(JsonValueKind.Null, RecordReasoning(record, decision.Mode).GetProperty("tieBreak").ValueKind);
+                        Assert.Equal(FixedOrderTieBreak, StringOf(RecordReasoning(record, decision.Mode), "tieBreak"));
                     }
 
                     foreach (var decision in near)
                     {
                         Assert.Equal($"{BitExact} {Jolt}", RecordOutcome(record, decision.Mode));
+                        Assert.Equal(LowestCostTieBreak, StringOf(RecordReasoning(record, decision.Mode), "tieBreak"));
                     }
 
                     break;
@@ -1369,9 +1391,7 @@ public sealed partial class DecisionRuleTests
                         Array.IndexOf(FixedOrder, fewer) > Array.IndexOf(FixedOrder, other),
                         $"{name}: in {decision.Mode} the fewer Brotli bytes are {fewer}'s, which the fixed order also picks, so the case does not show the Brotli comparison deciding");
                     Assert.Equal($"{BitExact} {fewer}", RecordOutcome(record, decision.Mode));
-                    var tieBreak = RecordReasoning(record, decision.Mode).GetProperty("tieBreak");
-                    Assert.NotEqual(JsonValueKind.Null, tieBreak.ValueKind);
-                    Assert.Contains("brotli", tieBreak.GetRawText(), StringComparison.OrdinalIgnoreCase);
+                    Assert.Equal(FewestBrotliTieBreak, StringOf(RecordReasoning(record, decision.Mode), "tieBreak"));
                 }
 
                 break;
@@ -2117,8 +2137,8 @@ public sealed partial class DecisionRuleTests
 
     /// <summary>
     /// The rule's result in one mode, as <see cref="Rule"/> computes it: the branch, the outcome and winner, the sets it
-    /// formed with their lowest values (null where not formed), whether step 1.4 decided, and the Qualified candidates'
-    /// costs and Brotli bytes.
+    /// formed with their lowest values (null where not formed), the comparison that decided step 1.4 (null when step 1.4
+    /// did not decide), and the Qualified candidates' costs and Brotli bytes.
     /// </summary>
     private sealed record ModeDecision(
         string Mode,
@@ -2130,7 +2150,7 @@ public sealed partial class DecisionRuleTests
         string[]? CostTied,
         decimal? LowestBrotli,
         string[]? BrotliTied,
-        bool TieBroken,
+        string? TieBreak,
         IReadOnlyDictionary<string, decimal> Cost,
         IReadOnlyDictionary<string, decimal> Brotli);
 
@@ -2249,10 +2269,5 @@ public sealed partial class DecisionRuleTests
         /// <summary>The distinct streams of the candidate's divergence results on <paramref name="build"/> in <paramref name="mode"/>.</summary>
         public int MeasuredStreams(string candidate, string mode, string build) =>
             Divergence(candidate, mode).Where(result => StringOf(result, "build") == build).Select(result => StringOf(result, "stream")).Distinct(StringComparer.Ordinal).Count();
-
-        public string? CheckVerdict(string candidate, string scenario) =>
-            Candidate(candidate).TryGetProperty("checks", out var checks) && checks.ValueKind == JsonValueKind.Array
-                ? checks.EnumerateArray().Where(check => StringOf(check, "scenario") == scenario).Select(check => StringOf(check, "verdict")).FirstOrDefault()
-                : null;
     }
 }

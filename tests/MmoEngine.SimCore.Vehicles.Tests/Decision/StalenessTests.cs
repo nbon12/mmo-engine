@@ -433,7 +433,12 @@ public sealed partial class StalenessTests
     /// default path), When
     /// <c>check-stale</c> runs in the copy, Then it exits 2, prints no <c>decision record:</c> verdict and no
     /// <c>stale:</c> line, and its output names the record's file; for the two outcome rows, stderr holds exactly
-    /// <c>vehicles decision check-stale: &lt;file&gt;: &lt;problem&gt;</c> naming the member at fault.
+    /// <c>vehicles decision check-stale: &lt;file&gt;: &lt;problem&gt;</c> naming the member at fault. And
+    /// (contracts/decision-record.md#gate-plan: "A record named with <c>--record</c> that does not exist, or a record that
+    /// fails to parse or validate, exits 2 as <c>check-stale</c> does") When <c>gate-plan</c> runs in the same copy on the
+    /// same record, Then it exits 2 with nothing on stdout, so no plan line and in particular no <c>NoRecord</c> plan that
+    /// would let CI skip the vehicle gate, and stderr holds a <c>vehicles decision gate-plan: </c> line naming the record's
+    /// file, for the two outcome rows exactly <c>vehicles decision gate-plan: &lt;file&gt;: &lt;problem&gt;</c>.
     /// </summary>
     [Theory]
     [MemberData(nameof(InvalidRecords))]
@@ -488,6 +493,7 @@ public sealed partial class StalenessTests
         }
 
         var (exit, stdout, stderr) = named ? RunInCopy(copy, [.. CheckStaleCommand, "--record", path]) : RunInCopy(copy, CheckStaleCommand);
+        var (planExit, planStdout, planStderr) = named ? RunInCopy(copy, [.. GatePlanCommand, "--record", path]) : RunInCopy(copy, GatePlanCommand);
 
         Assert.True(exit == 2, $"check-stale on a record that is {defect} (named: {named}) exited {exit}, expected 2; stdout: {stdout}; stderr: {stderr}");
         Assert.DoesNotContain("decision record:", stdout, StringComparison.Ordinal);
@@ -496,6 +502,18 @@ public sealed partial class StalenessTests
         if (problem is not null)
         {
             Assert.Contains($"vehicles decision check-stale: {path}: {problem}\n", stderr, StringComparison.Ordinal);
+        }
+
+        // gate-plan refuses the same record as check-stale does, and never falls back to NoRecord or to the default record
+        // (contracts/decision-record.md#gate-plan).
+        Assert.True(planExit == 2, $"gate-plan on a record that is {defect} (named: {named}) exited {planExit}, expected 2; stdout: {planStdout}; stderr: {planStderr}");
+        Assert.Equal(string.Empty, planStdout);
+        Assert.True(
+            planStderr.Split('\n').Any(line => line.StartsWith("vehicles decision gate-plan: ", StringComparison.Ordinal) && line.Contains(Path.GetFileName(path), StringComparison.Ordinal)),
+            $"gate-plan's stderr should hold a \"vehicles decision gate-plan: \" line naming {Path.GetFileName(path)}; it is: {planStderr}");
+        if (problem is not null)
+        {
+            Assert.Contains($"vehicles decision gate-plan: {path}: {problem}\n", planStderr, StringComparison.Ordinal);
         }
     }
 

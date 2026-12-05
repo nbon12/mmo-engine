@@ -1943,3 +1943,19 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   an unmeasured one has no cost either); the rule-level rows cover that line. Findings 9 and 12 of this round (the band
   read from the report) were already fixed in the first round (`TheBandIsTheReportsTieBand`,
   `SelectionRunTieBandTests`).
+- T096/T098/T100/T100a (Phase 5 review, third round): test-only; the code already did what the contract says, so no
+  production, contract or fixture change. `DecisionRuleTests`' reference rule now names the comparison that decided rule
+  step 1.4 and requires the record's `tieBreak` to be that name (`lowest cost`, `fewest Brotli bytes` or `order bepu,
+  jolt, rapier`), a `nonExactBepu` or `none` branch's `qualified` to be exactly `[]` (it accepted null), and the last
+  step to be `<winner> wins`, `bepu wins with NonExact` or `no winner`. Every fixture case's `evidence` now goes through
+  `EvidenceAssertions.AssertEvidenceIsTheReports`, the comparison `DecisionRecordEvidenceTests` made, moved to a shared
+  helper instead of keeping a weaker copy that compared only `documented` and `made`.
+  `FixturesFlagDecidesOverTheFixturePair` is a Theory with the slice-1 self-check's shape (no fixture `browser[]`: the
+  lone qualifier wins without its numbers) and a `fixture` Diverged in `aot` beside a NonExact Bepu (None under
+  `--fixtures`, NonExact without it). `gate-plan`'s exit 2 on a missing, unparseable or invalid record is asserted in
+  `StalenessTests.ANamedMissingOrAnInvalidRecordExitsTwo`, which runs both commands on each record, at the default path
+  and named, rather than in a new `GatePlanTests` theory, so the default-path case CI relies on is covered too; and
+  `CommittedDecisionRecordTests` covers each validity rule at `CommittedDecisionRecord.Parse`, the reader both commands
+  share, rather than one repository copy per rule. Finding 13 of this round (a Diverged Bepu with no divergence result
+  in a mode) was already fixed in the second round (`BepuWithNoDivergenceResultInTheModeIsNone`); that test and
+  `BepuWithoutAResultOnEveryStreamAndRequiredBuildIsNone` now also compare stdout with the reference rule's lines.

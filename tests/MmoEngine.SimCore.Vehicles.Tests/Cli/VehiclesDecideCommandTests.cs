@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MmoEngine.SimCore.Tests.Support;
+using MmoEngine.SimCore.Vehicles.Selection.Decision;
 using MmoEngine.SimCore.Vehicles.Selection.Report;
 
 namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
@@ -45,7 +46,8 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// <c>vehicles</c> command refuses its inputs; the options are declared as the other commands declare theirs, so a missing
 /// one is System.CommandLine's required-option error and an empty path 015's empty-path error. For
 /// <see cref="FixturesFlagDecidesOverTheFixturePair"/>, the decision fixture reports carry the fixture pair as a selection
-/// run gives it: <c>fixture</c> Qualified and <c>fixture-perturbed</c> Diverged in every mode (the row checks its Given).
+/// run gives it: <c>fixture</c> Qualified and <c>fixture-perturbed</c> Diverged in every mode (each row checks it before
+/// its change, and its change's Given after).
 /// </para>
 /// <para>
 /// Every exit-2 row also asserts that stderr does not hold <see cref="UnknownArgument"/>: 015's parse error for a command
@@ -69,6 +71,15 @@ public sealed class VehiclesDecideCommandTests
     /// System.CommandLine's text). It also exits 2, so an exit-2 row asserts its stderr does not hold it.
     /// </summary>
     private const string UnknownArgument = "Unrecognized command or argument";
+
+    /// <summary><see cref="FixturesFlagDecidesOverTheFixturePair"/>'s row that decides the committed report unchanged.</summary>
+    private const string AsCommitted = "as committed";
+
+    /// <summary><see cref="FixturesFlagDecidesOverTheFixturePair"/>'s change: both fixtures' <c>browser</c> removed.</summary>
+    private const string NoFixtureBrowser = "no fixture browser";
+
+    /// <summary><see cref="FixturesFlagDecidesOverTheFixturePair"/>'s change: <c>fixture</c>'s <c>aot</c> status <c>fixture-perturbed</c>'s, Diverged.</summary>
+    private const string FixtureDivergedInAot = "fixture Diverged in aot";
 
     /// <summary>The three build modes, in the report's and the record's order (FR-018).</summary>
     private static readonly string[] Modes = ["interp-prebuilt", "interp-relinked", "aot"];
@@ -387,41 +398,112 @@ public sealed class VehiclesDecideCommandTests
     }
 
     /// <summary>
-    /// contracts/decision-record.md: "With <c>--fixtures</c>, it decides over the report's fixture pair instead of the real
-    /// candidates, which the selection's fixture self-check uses"; contracts/vehicles-cli.md, <c>vehicles select
-    /// check-fixtures</c>: "<c>decide --fixtures</c> giving <c>fixture</c> with BitExact". Given the committed fixture report
-    /// <c>none-every-mode</c>, whose real candidates give None in every mode and whose <c>fixtures</c> are <c>fixture</c>,
-    /// Qualified in every mode, and <c>fixture-perturbed</c>, Diverged in every mode, When <c>vehicles decide --fixtures</c>
-    /// runs on it, Then it exits 0, prints <c>&lt;mode&gt;: BitExact fixture</c> for each mode and <c>decision: unconditional;
-    /// provisional: no</c>, and its record's <c>outcomes</c> are BitExact with the winner <c>fixture</c> in every mode; and
-    /// without <c>--fixtures</c> the same report gives None in every mode, so the flag, not the report, chose the candidates.
+    /// Rows <c>(given, fixture case, the change to its report, stdout with <c>--fixtures</c>, stdout without)</c> for
+    /// <see cref="FixturesFlagDecidesOverTheFixturePair"/>: the committed <c>none-every-mode</c> report, whose fixture pair
+    /// carries browser numbers; the same report with both fixtures' <c>browser</c> removed, the shape of a slice-1 report
+    /// the fixture self-check decides (no <c>browser[]</c> until T106); and the committed <c>nonexact-bepu</c> report, whose
+    /// Bepu wins NonExact in every mode, with <c>fixture</c> Diverged in <c>aot</c> (its status there that of
+    /// <c>fixture-perturbed</c>).
     /// </summary>
-    [Fact]
-    public void FixturesFlagDecidesOverTheFixturePair()
+    public static TheoryData<string, string, string, string[], string[]> FixturePairs => new()
     {
-        const string fixtureCase = "none-every-mode";
-        var report = ReportPath(fixtureCase);
-        AssertTheFixturePairIsQualifiedAndDiverged(fixtureCase, ReadObject(report));
+        {
+            "the fixture pair as committed", "none-every-mode", AsCommitted,
+            ["interp-prebuilt: BitExact fixture", "interp-relinked: BitExact fixture", "aot: BitExact fixture", "decision: unconditional; provisional: no"],
+            ["interp-prebuilt: None -", "interp-relinked: None -", "aot: None -", "decision: unconditional; provisional: no"]
+        },
+        {
+            "the fixture pair without browser numbers", "none-every-mode", NoFixtureBrowser,
+            ["interp-prebuilt: BitExact fixture", "interp-relinked: BitExact fixture", "aot: BitExact fixture", "decision: unconditional; provisional: no"],
+            ["interp-prebuilt: None -", "interp-relinked: None -", "aot: None -", "decision: unconditional; provisional: no"]
+        },
+        {
+            "fixture Diverged in aot beside a NonExact Bepu", "nonexact-bepu", FixtureDivergedInAot,
+            ["interp-prebuilt: BitExact fixture", "interp-relinked: BitExact fixture", "aot: None -", "decision: conditional; provisional: no"],
+            ["interp-prebuilt: NonExact bepu", "interp-relinked: NonExact bepu", "aot: NonExact bepu", "decision: unconditional; provisional: yes"]
+        },
+    };
+
+    /// <summary>
+    /// contracts/decision-record.md: "With <c>--fixtures</c>, it decides over the report's fixture pair instead of the real
+    /// candidates, which the selection's fixture self-check uses: the pair in its order (<c>fixture</c>,
+    /// <c>fixture-perturbed</c>) takes the candidates' place in the rule [...] and the NonExact branch, which is Bepu's, does
+    /// not apply (a mode without a qualifier is None)"; "a lone qualifier wins without its numbers"; contracts/vehicles-cli.md,
+    /// <c>vehicles select check-fixtures</c>: "<c>decide --fixtures</c> giving <c>fixture</c> with BitExact". Given the row's
+    /// report (the committed <c>none-every-mode</c>, whose real candidates give None in every mode and whose <c>fixtures</c>
+    /// are <c>fixture</c>, Qualified in every mode, and <c>fixture-perturbed</c>, Diverged in every mode; the same with both
+    /// fixtures' <c>browser</c> removed, so <c>fixture</c> is the lone qualifier without its numbers; or the committed
+    /// <c>nonexact-bepu</c>, whose Bepu is Diverged and within bounds in every mode, with <c>fixture</c> Diverged in
+    /// <c>aot</c>, so no fixture qualifies there), a valid report, When <c>vehicles decide --fixtures</c> runs on it, Then it
+    /// exits 0, stdout is exactly the row's lines, and its record's <c>outcomes</c> are those lines' outcomes and winners,
+    /// <c>conditional</c> and <c>conditionalOn</c> follow them, <c>provisional</c> is null, every BitExact mode's reasoning
+    /// is the <c>qualified</c> branch ending <c>fixture wins</c> (for the row without numbers, with the step <c>fixture is
+    /// the one qualifier, so the cost-tied set holds fixture alone</c>), and every None mode's is the <c>none</c> branch with
+    /// exactly the steps <c>no candidate is Qualified</c>, <c>the NonExact branch is bepu's, and the fixture pair is decided
+    /// without it</c>, <c>no winner</c>; and without <c>--fixtures</c> the same report gives the row's other lines (None in
+    /// every mode, or Bepu NonExact in every mode and provisional), so the flag, not the report, chose the candidates and
+    /// switched off Bepu's NonExact branch.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(FixturePairs))]
+    public void FixturesFlagDecidesOverTheFixturePair(string given, string fixtureCase, string change, string[] withFixtures, string[] withoutFixtures)
+    {
+        var committed = ReportPath(fixtureCase);
+        var report = ReadObject(committed);
+        AssertTheFixturePairIsQualifiedAndDiverged(fixtureCase, report);
         using var work = TempDirectories.Create("vehicles-decide-fixtures");
+        var reportPath = committed;
+        if (change != AsCommitted)
+        {
+            ChangeTheFixturePair(fixtureCase, report, change);
+            reportPath = work.Combine(fixtureCase + ".changed.report.json");
+            File.WriteAllText(reportPath, report.ToJsonString(Indented) + "\n", new UTF8Encoding(false));
+            var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(reportPath));
+            Assert.True(
+                problems.Count == 0,
+                $"{given}: the copy of {fixtureCase} should validate; it has:{Environment.NewLine}{string.Join(Environment.NewLine, problems)}");
+        }
+
         var fixturesRecord = work.Combine("fixtures.decision.json");
         var candidatesRecord = work.Combine("candidates.decision.json");
 
-        var fixtures = SimcoreCli.Run("vehicles", "decide", "--report", report, "--out", fixturesRecord, "--fixtures");
-        var candidates = Decide(report, candidatesRecord);
+        var fixtures = SimcoreCli.Run("vehicles", "decide", "--report", reportPath, "--out", fixturesRecord, "--fixtures");
+        var candidates = Decide(reportPath, candidatesRecord);
 
-        Assert.True(fixtures.Exit == 0, Log($"vehicles decide --fixtures on {fixtureCase}", fixtures.Exit, 0, fixtures.Stdout, fixtures.Stderr));
-        Assert.Equal(
-            "interp-prebuilt: BitExact fixture\ninterp-relinked: BitExact fixture\naot: BitExact fixture\ndecision: unconditional; provisional: no\n",
-            fixtures.Stdout);
-        Assert.True(File.Exists(fixturesRecord), $"vehicles decide --fixtures on {fixtureCase} exited 0 but wrote no record at --out {fixturesRecord}");
-        Assert.Equal(
-            Modes.Select(mode => new ModeOutcome(mode, "BitExact", "fixture")).ToArray(),
-            RecordOutcomes(ReadObject(fixturesRecord)));
+        Assert.True(fixtures.Exit == 0, Log($"vehicles decide --fixtures on {given}", fixtures.Exit, 0, fixtures.Stdout, fixtures.Stderr));
+        Assert.DoesNotContain(UnknownArgument, fixtures.Stderr, StringComparison.Ordinal);
+        Assert.Equal(string.Concat(withFixtures.Select(line => line + "\n")), fixtures.Stdout);
+        Assert.True(File.Exists(fixturesRecord), $"vehicles decide --fixtures on {given} exited 0 but wrote no record at --out {fixturesRecord}");
+        var record = ReadObject(fixturesRecord);
+        Assert.Equal(withFixtures[..Modes.Length], ModeLines(RecordOutcomes(record)));
+        var conditional = withFixtures[^1].StartsWith("decision: conditional;", StringComparison.Ordinal);
+        Assert.Equal(conditional, record["conditional"]?.GetValueKind() == JsonValueKind.True);
+        Assert.Equal(conditional ? DecisionRecord.ConditionalOn : "null", Text(record["conditionalOn"]));
+        Assert.True(record.ContainsKey("provisional") && record["provisional"] is null, $"{given}: the --fixtures record's provisional should be null; it is {record["provisional"]?.ToJsonString() ?? "absent"}");
 
-        Assert.True(candidates.Exit == 0, Log($"vehicles decide on {fixtureCase}", candidates.Exit, 0, candidates.Stdout, candidates.Stderr));
-        Assert.Equal(
-            "interp-prebuilt: None -\ninterp-relinked: None -\naot: None -\ndecision: unconditional; provisional: no\n",
-            candidates.Stdout);
+        var reasoning = Assert.IsType<JsonArray>(record["reasoning"]);
+        Assert.Equal(Modes, reasoning.Select(entry => Text(entry?["mode"])).ToArray());
+        foreach (var (entry, outcome) in reasoning.Zip(RecordOutcomes(record)))
+        {
+            var steps = Assert.IsType<JsonArray>(entry?["steps"]).Select(Text).ToArray();
+            if (outcome.Outcome == "None")
+            {
+                Assert.Equal("none", Text(entry?["branch"]));
+                Assert.Equal(["no candidate is Qualified", "the NonExact branch is bepu's, and the fixture pair is decided without it", "no winner"], steps);
+                continue;
+            }
+
+            Assert.Equal("qualified", Text(entry?["branch"]));
+            Assert.Equal(["fixture"], Assert.IsType<JsonArray>(entry?["qualified"]).Select(Text).ToArray());
+            Assert.Equal("fixture wins", steps[^1]);
+            if (change == NoFixtureBrowser)
+            {
+                Assert.Equal(["Qualified: fixture", "fixture is the one qualifier, so the cost-tied set holds fixture alone", "fixture wins"], steps);
+            }
+        }
+
+        Assert.True(candidates.Exit == 0, Log($"vehicles decide on {given}", candidates.Exit, 0, candidates.Stdout, candidates.Stderr));
+        Assert.Equal(string.Concat(withoutFixtures.Select(line => line + "\n")), candidates.Stdout);
     }
 
     /// <summary>
@@ -684,6 +766,50 @@ public sealed class VehiclesDecideCommandTests
         Assert.True(
             Statuses(fixtures[1]).SequenceEqual(Modes.Select(mode => $"{mode} Diverged"), StringComparer.Ordinal),
             $"{fixtureCase}.report.json's fixture-perturbed should be Diverged in every mode, as a selection run gives it; it is {string.Join(", ", Statuses(fixtures[1]))}");
+    }
+
+    /// <summary>
+    /// <see cref="FixturesFlagDecidesOverTheFixturePair"/>'s change to <paramref name="report"/>, then its Given: with
+    /// <see cref="NoFixtureBrowser"/>, neither fixture holds <c>browser</c>; with <see cref="FixtureDivergedInAot"/>,
+    /// <c>fixture</c> is Qualified in the two interpreted modes and Diverged in <c>aot</c> with only <c>RecordDiverged</c>
+    /// reasons, no real candidate is Qualified in any mode, and Bepu is Diverged in every mode.
+    /// </summary>
+    private static void ChangeTheFixturePair(string fixtureCase, JsonObject report, string change)
+    {
+        var fixtures = Assert.IsType<JsonArray>(report["fixtures"]);
+        switch (change)
+        {
+            case NoFixtureBrowser:
+                foreach (var entry in fixtures)
+                {
+                    Assert.True(Assert.IsType<JsonObject>(entry).Remove("browser"), $"{fixtureCase}.report.json's {Text(entry?["candidate"])} should hold browser numbers to remove");
+                }
+
+                Assert.All(fixtures, entry => Assert.False(Assert.IsType<JsonObject>(entry).ContainsKey("browser")));
+                break;
+
+            case FixtureDivergedInAot:
+                {
+                    var statuses = Assert.IsType<JsonArray>(fixtures[0]?["statuses"]);
+                    var aot = statuses.Select((status, i) => (status, i)).Single(pair => Text(pair.status?["mode"]) == "aot").i;
+                    statuses[aot] = Assert.Single(Assert.IsType<JsonArray>(fixtures[1]?["statuses"]), status => Text(status?["mode"]) == "aot")!.DeepClone();
+                    Assert.Equal(
+                        ["interp-prebuilt Qualified", "interp-relinked Qualified", "aot Diverged"],
+                        statuses.Select(status => $"{Text(status?["mode"])} {Text(status?["status"])}").ToArray());
+                    Assert.All(Assert.IsType<JsonArray>(statuses[aot]?["reasons"]), reason => Assert.Equal("RecordDiverged", Text(reason?["code"])));
+                    foreach (var candidate in Assert.IsType<JsonArray>(report["candidates"]))
+                    {
+                        Assert.All(Assert.IsType<JsonArray>(candidate?["statuses"]), status => Assert.NotEqual("Qualified", Text(status?["status"])));
+                    }
+
+                    var bepu = Assert.Single(Assert.IsType<JsonArray>(report["candidates"]), candidate => Text(candidate?["candidate"]) == "bepu");
+                    Assert.All(Assert.IsType<JsonArray>(bepu?["statuses"]), status => Assert.Equal("Diverged", Text(status?["status"])));
+                    break;
+                }
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(change), change, "Unknown change.");
+        }
     }
 
     /// <summary>The valid report's bytes with the row's defect.</summary>
