@@ -120,6 +120,8 @@ public sealed class VehiclesDecideCommandTests
         "a --report that does not exist",
         "a --report that is a directory",
         "a valid --report padded past 16 MiB",
+        "an --out whose folder does not exist",
+        "an --out that is a directory",
     ];
 
     /// <summary>Rows <c>(fixture case, stdout's lines)</c>: every combination of conditional and provisional.</summary>
@@ -251,12 +253,15 @@ public sealed class VehiclesDecideCommandTests
     /// <summary>
     /// FR-037's third exit code: "2 on a usage error or an unreadable input". Given the row's command line (no
     /// <c>--report</c>, no <c>--out</c>, an empty <c>--report</c> or <c>--out</c>, a <c>--report</c> that does not exist or is
-    /// a directory, or the valid fixture report <c>one-qualified</c> padded with spaces past
+    /// a directory, the valid fixture report <c>one-qualified</c> padded with spaces past
     /// <see cref="SelectionReportValidator.MaxFileLength"/> bytes, still a valid report but over the limit of a selection
-    /// report's bounded read), When <c>vehicles decide</c> runs, Then it exits 2, prints nothing on stdout, writes nothing in
-    /// <c>--out</c>'s folder, and stderr holds the command's own refusal and no parse error for an unknown command: the
-    /// missing option named as required, 015's empty-path error naming the option (<c>&lt;option&gt;: the path must not be
-    /// empty or whitespace</c>), or a <c>vehicles decide: </c> line naming the file it cannot read.
+    /// report's bounded read, or the valid <c>one-qualified</c> with an <c>--out</c> whose folder does not exist or that is a
+    /// directory), When <c>vehicles decide</c> runs, Then it exits 2, prints nothing on stdout, writes nothing in
+    /// <c>--out</c>'s folder (the directory row's directory is all it holds, still empty), and stderr holds the command's own
+    /// refusal and no parse error for an unknown command: the missing option named as required, 015's empty-path error
+    /// naming the option (<c>&lt;option&gt;: the path must not be empty or whitespace</c>), a <c>vehicles decide: </c> line
+    /// naming the file it cannot read, or contracts/decision-record.md's <c>vehicles decide: --out &lt;file&gt;: the file
+    /// cannot be written (…)</c> for an <c>--out</c> that cannot be written.
     /// </summary>
     [Theory]
     [MemberData(nameof(Refusals))]
@@ -269,6 +274,7 @@ public sealed class VehiclesDecideCommandTests
 
         string[] arguments;
         Action<string> refusal;
+        string[] remains = [];
         switch (row)
         {
             case "no --report":
@@ -316,6 +322,23 @@ public sealed class VehiclesDecideCommandTests
                     break;
                 }
 
+            case "an --out whose folder does not exist":
+                {
+                    var nowhere = Path.Combine(outFolder, "no-such-folder", "decision.json");
+                    arguments = ["--report", valid, "--out", nowhere];
+                    refusal = error => AssertCannotBeWritten(error, nowhere);
+                    break;
+                }
+
+            case "an --out that is a directory":
+                {
+                    var directory = Directory.CreateDirectory(Path.Combine(outFolder, "decision.json")).FullName;
+                    arguments = ["--report", valid, "--out", directory];
+                    refusal = error => AssertCannotBeWritten(error, directory);
+                    remains = [directory];
+                    break;
+                }
+
             default:
                 throw new ArgumentOutOfRangeException(nameof(row), row, "Unknown row.");
         }
@@ -327,8 +350,14 @@ public sealed class VehiclesDecideCommandTests
         Assert.DoesNotContain(UnknownArgument, stderr, StringComparison.Ordinal);
         refusal(stderr);
         Assert.True(
-            Directory.GetFileSystemEntries(outFolder).Length == 0,
-            $"vehicles decide with {row} wrote {string.Join(", ", Directory.GetFileSystemEntries(outFolder))}; it must write nothing");
+            Directory.GetFileSystemEntries(outFolder).SequenceEqual(remains, StringComparer.Ordinal),
+            $"vehicles decide with {row} left {string.Join(", ", Directory.GetFileSystemEntries(outFolder))} in --out's folder; it must write nothing");
+        foreach (var directory in remains)
+        {
+            Assert.True(
+                Directory.GetFileSystemEntries(directory).Length == 0,
+                $"vehicles decide with {row} wrote {string.Join(", ", Directory.GetFileSystemEntries(directory))}; it must write nothing");
+        }
     }
 
     /// <summary>
@@ -520,6 +549,73 @@ public sealed class VehiclesDecideCommandTests
     }
 
     /// <summary>
+    /// contracts/decision-record.md: "A report the rule cannot decide fails as a report that fails validation does (exit 1,
+    /// its <c>path: problem</c> lines, nothing written): [...] a lowest value L whose threshold (1 + band) × L is outside
+    /// <c>System.Decimal</c>'s range (<c>candidates[i].browser: has &lt;mode&gt; stepCost meanMicros for chromium-worker at 1
+    /// vehicle &lt;value&gt;, which the decision rule cannot compare: (1 + tieBand) × it is outside System.Decimal's
+    /// range</c>) [...] The rule never guesses a value a measurement did not give, and never throws." Given a copy of the
+    /// committed fixture report <c>cost-100-110</c>, whose Bepu (<c>candidates[0]</c>) and Jolt (<c>candidates[1]</c>) are
+    /// Qualified in every mode, with both their <c>aot</c> Chromium Worker 1-vehicle <c>meanMicros</c> at 7.9e28, which is
+    /// inside <c>System.Decimal</c>'s range while 1.1 × it is not, and which still validates, When <c>vehicles decide</c>
+    /// runs on it, first with an <c>--out</c> where no file is, then with an <c>--out</c> that holds an earlier record, Then
+    /// each run exits 1, stdout is exactly that one problem line naming Bepu, the first at the lowest value, stderr holds no
+    /// exception and no parse error, and nothing is written: the first <c>--out</c>'s folder stays empty and the earlier
+    /// record keeps its bytes. The rule-level rows, a value below 0 or outside the range among them, are
+    /// <c>DecisionRuleTests.AValueTheRuleCannotCompareGivesItsProblemsAndNoRecord</c>.
+    /// </summary>
+    [Fact]
+    public void AValueTheRuleCannotCompareExitsOneAndWritesNothing()
+    {
+        const string fixtureCase = "cost-100-110";
+        var report = ReadObject(ReportPath(fixtureCase));
+        var candidates = Assert.IsType<JsonArray>(report["candidates"]);
+        Assert.Equal(RealCandidates, candidates.Select(entry => Text(entry?["candidate"])).ToArray());
+        foreach (var index in new[] { 0, 1 })
+        {
+            Assert.Equal(
+                Modes.Select(mode => $"{mode} Qualified").ToArray(),
+                Assert.IsType<JsonArray>(candidates[index]?["statuses"]).Select(status => $"{Text(status?["mode"])} {Text(status?["status"])}").ToArray());
+            var aot = Assert.Single(Assert.IsType<JsonArray>(candidates[index]?["browser"]).OfType<JsonObject>(), entry => Text(entry["mode"]) == "aot");
+            var cost = Assert.Single(
+                Assert.IsType<JsonArray>(aot["stepCost"]).OfType<JsonObject>(),
+                entry => Text(entry["runtime"]) == "chromium-worker" && Text(entry["vehicles"]) == "1");
+            cost["meanMicros"] = JsonNode.Parse("7.9e28");
+        }
+
+        using var work = TempDirectories.Create("vehicles-decide-uncomparable");
+        var copy = work.Combine("uncomparable.report.json");
+        File.WriteAllText(copy, report.ToJsonString(Indented) + "\n", new UTF8Encoding(false));
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(copy));
+        Assert.True(
+            problems.Count == 0,
+            $"the copy of {fixtureCase} with both aot costs at 7.9e28 should validate, so that only the rule refuses it; it has:{Environment.NewLine}{string.Join(Environment.NewLine, problems)}");
+        const string expected =
+            "candidates[0].browser: has aot stepCost meanMicros for chromium-worker at 1 vehicle 7.9e28, which the decision rule cannot compare: (1 + tieBand) × it is outside System.Decimal's range\n";
+
+        var absentFolder = Directory.CreateDirectory(work.Combine("absent")).FullName;
+        var first = Decide(copy, Path.Combine(absentFolder, "decision.json"));
+
+        Assert.True(first.Exit == 1, Log($"vehicles decide on {fixtureCase} with both aot costs at 7.9e28, no file at --out", first.Exit, 1, first.Stdout, first.Stderr));
+        Assert.DoesNotContain("Exception", first.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain(UnknownArgument, first.Stderr, StringComparison.Ordinal);
+        Assert.Equal(expected, first.Stdout);
+        Assert.True(
+            Directory.GetFileSystemEntries(absentFolder).Length == 0,
+            $"vehicles decide on a report it cannot compare wrote {string.Join(", ", Directory.GetFileSystemEntries(absentFolder))}; it must write nothing");
+
+        var existingFolder = Directory.CreateDirectory(work.Combine("existing")).FullName;
+        var existing = Path.Combine(existingFolder, "decision.json");
+        File.WriteAllBytes(existing, PreviousRecord);
+        var second = Decide(copy, existing);
+
+        Assert.True(second.Exit == 1, Log($"vehicles decide on {fixtureCase} with both aot costs at 7.9e28, a record at --out", second.Exit, 1, second.Stdout, second.Stderr));
+        Assert.DoesNotContain("Exception", second.Stderr, StringComparison.Ordinal);
+        Assert.Equal(expected, second.Stdout);
+        Assert.Equal(PreviousRecord, File.ReadAllBytes(existing));
+        Assert.Equal([existing], Directory.GetFileSystemEntries(existingFolder));
+    }
+
+    /// <summary>
     /// Leaves <paramref name="mode"/>'s browser build of <c>candidates[<paramref name="candidate"/>]</c> unmeasured: its
     /// browser entry for the mode is replaced by <c>produced</c> false with a reason and null measurements, an unmeasured
     /// mode (contracts/selection-report.md: "A mode or candidate that could not be measured has <c>produced: false</c> and
@@ -649,6 +745,18 @@ public sealed class VehiclesDecideCommandTests
         Assert.True(
             stderr.Split('\n').Any(line => line.StartsWith(RefusalPrefix, StringComparison.Ordinal) && line.Contains(path, StringComparison.Ordinal)),
             $"stderr should hold a \"{RefusalPrefix}\" line naming {path}; it is: {stderr}");
+
+    /// <summary>
+    /// An <c>--out</c> that cannot be written: a <c>vehicles decide: --out &lt;path&gt;: the file cannot be written (</c>
+    /// line on stderr (contracts/decision-record.md#exit-codes-and-output).
+    /// </summary>
+    private static void AssertCannotBeWritten(string stderr, string path)
+    {
+        var prefix = $"{RefusalPrefix}--out {path}: the file cannot be written (";
+        Assert.True(
+            stderr.Split('\n').Any(line => line.StartsWith(prefix, StringComparison.Ordinal) && line.EndsWith(')')),
+            $"stderr should hold a line starting \"{prefix}\" and ending with its reason; it is: {stderr}");
+    }
 
     /// <summary>The committed fixture report's path, relative to the repository root.</summary>
     private static string ReportRelative(string fixtureCase) => $"{FixtureReports}/{fixtureCase}.report.json";

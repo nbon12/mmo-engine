@@ -1917,3 +1917,29 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   reason and null measurements) instead of dropping a member, so T106's validation rules keep accepting them; the
   rule-level rows that drop the 1-vehicle Chromium Worker cost or the Brotli bytes call `DecisionRule.Decide` directly,
   since a valid report under T106 cannot lack them.
+- T101 (Phase 5 review, second round): the rule threw on two reports `validate-report` accepts, because nothing checks
+  `browser[]` numbers until T106: a negative cost left the cost-tied set empty and `Min` threw, and a cost near
+  `decimal.MaxValue` overflowed (1 + band) × L, so `decide` exited 1 with a stack trace and no `path: problem` line. The
+  rule now refuses, as it refuses a missing value, a c or d it reads that is below 0 or outside `System.Decimal`'s range,
+  and a lowest value whose threshold is outside it (`candidates[i].browser: has <mode> <measure> <value>, which the
+  decision rule cannot compare: <why>`), and states the threshold it computed. A lone qualifier's c is stated in its
+  steps, so it is checked too; with no c it still wins without its numbers. T106 now adds "at least 0" rules for every
+  `browser[]` cost and byte count (selection-report.md), and the rule's guard stays as defense in depth, since the
+  validator sets no upper bound. Tests: `DecisionRuleTests.AValueTheRuleCannotCompareGivesItsProblemsAndNoRecord` (seven
+  rows at the rule) and `VehiclesDecideCommandTests.AValueTheRuleCannotCompareExitsOneAndWritesNothing` (the overflow at
+  the command, the one such report that stays valid under T106).
+- T102 (Phase 5 review, second round): `CommittedDecisionRecord` accepted `outcomes` that repeated a mode, left one out or
+  reordered them, and a NonExact mode without the provisional flag, so `gate-plan` could gate a mode twice, leave one
+  ungated, or print `provisional: false` for a NonExact gate. A record now validates only with one outcome per mode in the
+  order `interp-prebuilt`, `interp-relinked`, `aot`, and with `provisional.flag` true exactly when a mode is NonExact (a
+  flag of false counts as none); the refusal names the member, as decision-record.md#staleness-check now says. Tests:
+  `GatePlanTests.AnInvalidRecordExitsTwo` and two new `StalenessTests.ANamedMissingOrAnInvalidRecordExitsTwo` defects.
+- T096/T100 (Phase 5 review, second round): the reference rule in `DecisionRuleTests` refused a report whose Bepu had no
+  divergence result in a Diverged mode instead of treating the mode as None, which the contract and the T101 bullet
+  promise; it now gives None, and `BepuWithNoDivergenceResultInTheModeIsNone` decides copies of `nonexact-bepu` and
+  `mixed-mode` with a mode's results removed. `AUsageErrorOrUnreadableInputExitsTwo` gained an `--out` whose folder does
+  not exist and an `--out` that is a directory (exit 2, the contract's `--out` line). Not done: a command-level row for a
+  cost-tied candidate without Brotli bytes, since a report T106 accepts cannot hold one (a produced mode has its download,
+  an unmeasured one has no cost either); the rule-level rows cover that line. Findings 9 and 12 of this round (the band
+  read from the report) were already fixed in the first round (`TheBandIsTheReportsTieBand`,
+  `SelectionRunTieBandTests`).

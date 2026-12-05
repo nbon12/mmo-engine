@@ -38,8 +38,9 @@ public sealed record DecisionResult(DecisionRecord? Record, IReadOnlyList<string
 /// </para>
 /// <para>
 /// A report the rule cannot decide gives problems and no record: two or more Qualified candidates where one has no cost c,
-/// or a cost-tied set of two or more where one has no Brotli bytes d. The rule never guesses a value a measurement did not
-/// give.
+/// or a cost-tied set of two or more where one has no Brotli bytes d; or a c or d the rule reads that it cannot compare,
+/// one below 0 or outside <see cref="decimal"/>'s range, or a lowest value L whose threshold (1 + band) × L is outside it.
+/// The rule never guesses a value a measurement did not give, and never throws on a report the validator accepted.
 /// </para>
 /// </remarks>
 public static class DecisionRule
@@ -66,6 +67,15 @@ public static class DecisionRule
     public const string FewestBrotliTieBreak = "fewest Brotli bytes";
 
     private const string Micros = " µs";
+
+    /// <summary>Why the rule cannot compare a value below 0.</summary>
+    private const string BelowZero = "it is below 0";
+
+    /// <summary>Why the rule cannot compare a value outside <see cref="decimal"/>'s range.</summary>
+    private const string OutsideRange = "it is outside System.Decimal's range";
+
+    /// <summary>Why the rule cannot compare against a lowest value whose threshold is outside <see cref="decimal"/>'s range.</summary>
+    private const string ThresholdOutsideRange = "(1 + tieBand) × it is outside System.Decimal's range";
 
     /// <summary>
     /// Applies the rule to <paramref name="report"/>, a selection report <c>SelectionReportValidator</c> accepted, over its
@@ -132,39 +142,54 @@ public static class DecisionRule
         return new DecisionResult(record, []);
     }
 
-    /// <summary>Rule step 1 in <paramref name="mode"/>: the cost band, the Brotli band, then step 1.4; null when a value it compares is missing.</summary>
+    /// <summary>
+    /// Rule step 1 in <paramref name="mode"/>: the cost band, the Brotli band, then step 1.4; null, with its problems
+    /// added, when a value it compares is missing or cannot be compared, or a threshold it states is outside
+    /// <see cref="decimal"/>'s range.
+    /// </summary>
     private static ModeDecision? DecideQualified(string mode, Entry[] qualified, decimal factor, string order, List<string> problems)
     {
         var names = qualified.Select(entry => entry.Name).ToArray();
         var steps = new List<string> { $"Qualified: {string.Join(", ", names)}" };
+        var costMeasure = $"{mode} stepCost meanMicros for {DecidingRuntime} at 1 vehicle";
         if (qualified.Length == 1)
         {
+            // A lone qualifier wins without its numbers; a cost it has is stated, so it must be one the rule can state.
             var only = qualified[0];
-            var cost = only.Cost(mode);
-            steps.Add(cost is { } c
-                ? $"lowest cost {only.Name} {c.Text}{Micros}; ties up to {Format(factor * c.Value)}{Micros}: {only.Name}"
-                : $"{only.Name} is the one qualifier, so the cost-tied set holds {only.Name} alone");
+            if (only.Cost(mode) is null)
+            {
+                steps.Add($"{only.Name} is the one qualifier, so the cost-tied set holds {only.Name} alone");
+                steps.Add($"{only.Name} wins");
+                return new ModeDecision(mode, DecisionBranch.Qualified, DecisionOutcome.BitExact, only.Name, names, new CandidateValue(only.Name, null), [only.Name], null, null, null, steps);
+            }
+
+            if (Comparable(qualified, entry => entry.Cost(mode), costMeasure, "Qualified candidates", problems) is not { } alone
+                || Threshold(only, alone, factor, costMeasure, problems) is not { } limit)
+            {
+                return null;
+            }
+
+            var c = alone[only.Name];
+            steps.Add($"lowest cost {only.Name} {c.Text}{Micros}; ties up to {Format(limit)}{Micros}: {only.Name}");
             steps.Add($"{only.Name} wins");
-            return new ModeDecision(mode, DecisionBranch.Qualified, DecisionOutcome.BitExact, only.Name, names, new CandidateValue(only.Name, cost?.Text), [only.Name], null, null, null, steps);
+            return new ModeDecision(mode, DecisionBranch.Qualified, DecisionOutcome.BitExact, only.Name, names, new CandidateValue(only.Name, c.Text), [only.Name], null, null, null, steps);
         }
 
-        var missing = qualified.Where(entry => entry.Cost(mode) is null).ToArray();
-        foreach (var entry in missing)
-        {
-            problems.Add($"{entry.Path}.browser: has no {mode} stepCost meanMicros for {DecidingRuntime} at 1 vehicle, which the decision rule compares between Qualified candidates");
-        }
-
-        if (missing.Length > 0)
+        if (Comparable(qualified, entry => entry.Cost(mode), costMeasure, "Qualified candidates", problems) is not { } costs)
         {
             return null;
         }
 
-        var costs = qualified.ToDictionary(entry => entry.Name, entry => entry.Cost(mode)!.Value, StringComparer.Ordinal);
         var lowestCost = costs.Values.Min(value => value.Value);
         var cheapest = qualified.First(entry => costs[entry.Name].Value == lowestCost);
-        var costTied = qualified.Where(entry => costs[entry.Name].Value <= factor * lowestCost).ToArray();
+        if (Threshold(cheapest, costs, factor, costMeasure, problems) is not { } costLimit)
+        {
+            return null;
+        }
+
+        var costTied = qualified.Where(entry => costs[entry.Name].Value <= costLimit).ToArray();
         var costTiedNames = costTied.Select(entry => entry.Name).ToArray();
-        steps.Add($"lowest cost {cheapest.Name} {costs[cheapest.Name].Text}{Micros}; ties up to {Format(factor * lowestCost)}{Micros}: {string.Join(", ", costTiedNames)}");
+        steps.Add($"lowest cost {cheapest.Name} {costs[cheapest.Name].Text}{Micros}; ties up to {Format(costLimit)}{Micros}: {string.Join(", ", costTiedNames)}");
         var lowestCostValue = new CandidateValue(cheapest.Name, costs[cheapest.Name].Text);
         if (costTied.Length == 1)
         {
@@ -172,23 +197,22 @@ public static class DecisionRule
             return new ModeDecision(mode, DecisionBranch.Qualified, DecisionOutcome.BitExact, costTied[0].Name, names, lowestCostValue, costTiedNames, null, null, null, steps);
         }
 
-        var unsized = costTied.Where(entry => entry.Brotli(mode) is null).ToArray();
-        foreach (var entry in unsized)
-        {
-            problems.Add($"{entry.Path}.browser: has no {mode} download.brotliBytes, which the decision rule compares between cost-tied candidates");
-        }
-
-        if (unsized.Length > 0)
+        var brotliMeasure = $"{mode} download.brotliBytes";
+        if (Comparable(costTied, entry => entry.Brotli(mode), brotliMeasure, "cost-tied candidates", problems) is not { } bytes)
         {
             return null;
         }
 
-        var bytes = costTied.ToDictionary(entry => entry.Name, entry => entry.Brotli(mode)!.Value, StringComparer.Ordinal);
         var lowestBrotli = bytes.Values.Min(value => value.Value);
         var smallest = costTied.First(entry => bytes[entry.Name].Value == lowestBrotli);
-        var brotliTied = costTied.Where(entry => bytes[entry.Name].Value <= factor * lowestBrotli).ToArray();
+        if (Threshold(smallest, bytes, factor, brotliMeasure, problems) is not { } brotliLimit)
+        {
+            return null;
+        }
+
+        var brotliTied = costTied.Where(entry => bytes[entry.Name].Value <= brotliLimit).ToArray();
         var brotliTiedNames = brotliTied.Select(entry => entry.Name).ToArray();
-        steps.Add($"fewest Brotli bytes {smallest.Name} {bytes[smallest.Name].Text}; ties up to {Format(factor * lowestBrotli)}: {string.Join(", ", brotliTiedNames)}");
+        steps.Add($"fewest Brotli bytes {smallest.Name} {bytes[smallest.Name].Text}; ties up to {Format(brotliLimit)}: {string.Join(", ", brotliTiedNames)}");
         var lowestBrotliValue = new CandidateValue(smallest.Name, bytes[smallest.Name].Text);
         if (brotliTied.Length == 1)
         {
@@ -229,6 +253,63 @@ public static class DecisionRule
         steps.Add($"{winner.Name} wins");
         return new ModeDecision(mode, DecisionBranch.Qualified, DecisionOutcome.BitExact, winner.Name, names, lowestCostValue, costTiedNames, lowestBrotliValue, brotliTiedNames, tieBreak, steps);
     }
+
+    /// <summary>
+    /// Each of <paramref name="entries"/>' values of <paramref name="measure"/> as the rule compares them, or null with one
+    /// problem per entry, in their order, whose value is missing (<c>&lt;path&gt;.browser: has no &lt;measure&gt;, which the
+    /// decision rule compares between &lt;between&gt;</c>), below 0 or outside <see cref="decimal"/>'s range
+    /// (<see cref="CannotCompare"/>).
+    /// </summary>
+    private static Dictionary<string, Compared>? Comparable(Entry[] entries, Func<Entry, Number?> read, string measure, string between, List<string> problems)
+    {
+        var values = new Dictionary<string, Compared>(StringComparer.Ordinal);
+        var refused = false;
+        foreach (var entry in entries)
+        {
+            if (read(entry) is not { } number)
+            {
+                problems.Add($"{entry.Path}.browser: has no {measure}, which the decision rule compares between {between}");
+                refused = true;
+                continue;
+            }
+
+            if (number.Value is { } value && value >= 0m)
+            {
+                values[entry.Name] = new Compared(value, number.Text);
+                continue;
+            }
+
+            problems.Add(CannotCompare(entry, measure, number.Text, number.Value is null ? OutsideRange : BelowZero));
+            refused = true;
+        }
+
+        return refused ? null : values;
+    }
+
+    /// <summary>
+    /// The threshold (1 + band) × L for <paramref name="lowest"/>'s value L, the lowest of <paramref name="values"/>, or
+    /// null with its problem when it is outside <see cref="decimal"/>'s range.
+    /// </summary>
+    private static decimal? Threshold(Entry lowest, Dictionary<string, Compared> values, decimal factor, string measure, List<string> problems)
+    {
+        var value = values[lowest.Name];
+        try
+        {
+            return factor * value.Value;
+        }
+        catch (OverflowException)
+        {
+            problems.Add(CannotCompare(lowest, measure, value.Text, ThresholdOutsideRange));
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The problem for a value the rule reads but cannot compare: <c>&lt;path&gt;.browser: has &lt;measure&gt; &lt;value&gt;,
+    /// which the decision rule cannot compare: &lt;why&gt;</c>.
+    /// </summary>
+    private static string CannotCompare(Entry entry, string measure, string text, string why) =>
+        $"{entry.Path}.browser: has {measure} {text}, which the decision rule cannot compare: {why}";
 
     /// <summary>Rule steps 2 and 3 in <paramref name="mode"/>, over the real candidates.</summary>
     private static ModeDecision DecideWithoutQualifier(string mode, Entry? bepu)
@@ -394,8 +475,11 @@ public static class DecisionRule
             ? value.GetString()
             : null;
 
-    /// <summary>A number of the report: its value and its JSON text.</summary>
-    private readonly record struct Number(decimal Value, string Text);
+    /// <summary>A number of the report: its JSON text, and its value, null when it is outside <see cref="decimal"/>'s range.</summary>
+    private readonly record struct Number(decimal? Value, string Text);
+
+    /// <summary>A value the rule compares: a number of the report at least 0 and inside <see cref="decimal"/>'s range.</summary>
+    private readonly record struct Compared(decimal Value, string Text);
 
     /// <summary>One <c>candidates[]</c> or <c>fixtures[]</c> entry of the report, read.</summary>
     private sealed class Entry(JsonElement element, string path)
@@ -495,8 +579,8 @@ public static class DecisionRule
                 : 0;
 
         private static Number? NumberOf(JsonElement parent, string member) =>
-            parent.TryGetProperty(member, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number)
-                ? new Number(number, value.GetRawText())
+            parent.TryGetProperty(member, out var value) && value.ValueKind == JsonValueKind.Number
+                ? new Number(value.TryGetDecimal(out var number) ? number : null, value.GetRawText())
                 : null;
     }
 }

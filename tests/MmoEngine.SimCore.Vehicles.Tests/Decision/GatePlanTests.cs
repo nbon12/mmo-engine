@@ -191,6 +191,114 @@ public sealed class GatePlanTests
     }
 
     /// <summary>
+    /// Rows <c>(defect, fixture case, the problem the refusal names)</c> for <see cref="AnInvalidRecordExitsTwo"/>: a record
+    /// whose <c>outcomes</c> repeat a mode, leave one out, hold the modes out of order or hold none, or whose
+    /// <c>provisional</c> flag disagrees with its outcomes (a NonExact mode with <c>provisional</c> null or its flag false,
+    /// and the flag set with no NonExact mode).
+    /// </summary>
+    public static TheoryData<string, string, string> InvalidRecords => new()
+    {
+        {
+            "a mode twice", "one-qualified",
+            "outcomes: modes are interp-prebuilt, interp-prebuilt; must be interp-prebuilt, interp-relinked, aot, each once, in that order"
+        },
+        {
+            "a mode left out", "one-qualified",
+            "outcomes: modes are interp-prebuilt, interp-relinked; must be interp-prebuilt, interp-relinked, aot, each once, in that order"
+        },
+        {
+            "the modes out of order", "one-qualified",
+            "outcomes: modes are interp-relinked, interp-prebuilt, aot; must be interp-prebuilt, interp-relinked, aot, each once, in that order"
+        },
+        {
+            "no outcome", "one-qualified",
+            "outcomes: modes are none; must be interp-prebuilt, interp-relinked, aot, each once, in that order"
+        },
+        {
+            "a NonExact mode with provisional null", "one-qualified",
+            "provisional.flag: is missing (provisional is null); must be true, since aot is NonExact"
+        },
+        {
+            "a NonExact mode with the flag false", "nonexact-bepu",
+            "provisional.flag: is false; must be true, since interp-prebuilt is NonExact"
+        },
+        {
+            "the flag with no NonExact mode", "one-qualified",
+            "provisional.flag: is true; must be false or provisional null, since no mode is NonExact"
+        },
+    };
+
+    /// <summary>
+    /// contracts/decision-record.md#gate-plan: "a record that fails to parse or validate, exits 2 as <c>check-stale</c>
+    /// does", and #staleness-check: "A record validates when [...] <c>outcomes[]</c> holds one entry per mode, in the order
+    /// interp-prebuilt, interp-relinked, aot [...], and <c>provisional.flag</c> is true exactly when some outcome is
+    /// NonExact". Given a copy of the row's committed fixture record (<c>one-qualified</c>, BitExact in every mode with no
+    /// provisional flag, or <c>nonexact-bepu</c>, NonExact in every mode with the flag) with the row's defect, written in a
+    /// temporary directory, When <c>simcore vehicles decision gate-plan --record &lt;copy&gt;</c> runs, Then it exits 2,
+    /// prints no plan line, and stderr holds exactly <c>vehicles decision gate-plan: &lt;copy&gt;: &lt;problem&gt;</c>, naming
+    /// the file and the member at fault, so CI never gates a mode twice, leaves one ungated, or hides a NonExact mode's
+    /// provisional flag.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(InvalidRecords))]
+    public void AnInvalidRecordExitsTwo(string defect, string fixtureCase, string problem)
+    {
+        var record = JsonNode.Parse(RepoPaths.ReadAllText(Split($"{FixtureRecords}/{fixtureCase}.expected.json")))!.AsObject();
+        var outcomes = record["outcomes"]!.AsArray();
+        Assert.Equal(Modes, outcomes.Select(entry => (string)entry!["mode"]!).ToArray());
+        switch (defect)
+        {
+            case "a mode twice":
+                outcomes.RemoveAt(2);
+                outcomes[1] = outcomes[0]!.DeepClone();
+                break;
+            case "a mode left out":
+                outcomes.RemoveAt(2);
+                break;
+            case "the modes out of order":
+                {
+                    var first = outcomes[0]!;
+                    outcomes.RemoveAt(0);
+                    outcomes.Insert(1, first);
+                    break;
+                }
+
+            case "no outcome":
+                outcomes.Clear();
+                break;
+            case "a NonExact mode with provisional null":
+                Assert.Null(record["provisional"]);
+                outcomes[2] = new JsonObject { ["mode"] = "aot", ["outcome"] = "NonExact", ["winner"] = "bepu" };
+                break;
+            case "a NonExact mode with the flag false":
+                Assert.True((bool?)record["provisional"]?["flag"] == true, $"{fixtureCase}.expected.json should carry the provisional flag");
+                record["provisional"] = new JsonObject { ["flag"] = false };
+                break;
+            case "the flag with no NonExact mode":
+                Assert.Null(record["provisional"]);
+                record["provisional"] = new JsonObject
+                {
+                    ["flag"] = true,
+                    ["condition"] = DecisionRecord.ProvisionalCondition,
+                    ["givesUp"] = DecisionRecord.ProvisionalGivesUp,
+                };
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(defect), defect, "not a defect of this test");
+        }
+
+        using var work = TempDirectories.Create("gate-plan-invalid-record");
+        var path = work.Combine("invalid-record.json");
+        File.WriteAllText(path, record.ToJsonString(Indented) + "\n", new UTF8Encoding(false));
+
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "decision", "gate-plan", "--record", path);
+
+        Assert.True(exit == 2, $"gate-plan for a record with {defect} exited {exit}, expected 2; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(string.Empty, stdout);
+        Assert.Contains($"vehicles decision gate-plan: {path}: {problem}\n", stderr, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// Checks that the fixture record is the row's Given and returns its winner when the row stands for it with
     /// <see cref="Winner"/>, or null.
     /// </summary>

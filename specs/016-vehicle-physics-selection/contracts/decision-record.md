@@ -42,8 +42,16 @@ A report the rule cannot decide fails as a report that fails validation does (ex
 written): two or more Qualified candidates in a mode where one has no c (`candidates[i].browser: has no <mode> stepCost
 meanMicros for chromium-worker at 1 vehicle, which the decision rule compares between Qualified candidates`), or a
 cost-tied set of two or more where one has no d (`candidates[i].browser: has no <mode> download.brotliBytes, which the
-decision rule compares between cost-tied candidates`). The rule never guesses a value a measurement did not give; a lone
-qualifier wins without its numbers.
+decision rule compares between cost-tied candidates`); or a c or d the rule reads that it cannot compare, one below 0 or
+outside `System.Decimal`'s range, or a lowest value L whose threshold (1 + band) × L is outside that range
+(`candidates[i].browser: has <mode> stepCost meanMicros for chromium-worker at 1 vehicle <value>, which the decision rule
+cannot compare: <why>`, or `has <mode> download.brotliBytes <value>, …`, with `<value>` as the report writes it and
+`<why>` one of `it is below 0`, `it is outside System.Decimal's range` and `(1 + tieBand) × it is outside
+System.Decimal's range`; a threshold's line names the first candidate at L). The rule reads c of every Qualified
+candidate and d of every member of a cost-tied set of two or more; a lone qualifier's c, when it has one, is stated in its
+steps, so it too must be one the rule can compare. The problems come in mode order, then the candidates' order. The rule
+never guesses a value a measurement did not give, and never throws on a report the validator accepted; a lone qualifier
+wins without its numbers.
 
 ## Record
 
@@ -170,9 +178,14 @@ the streams in ordinal path order. With no `--record` and no file at the default
 record named with `--record` that does not exist, or any record that fails to parse or validate (no `fingerprint`, a
 `formatVersion` other than 1), exits 2, prints no `decision record:` or `stale:` line, and names the record's file; a
 named record that is missing never falls back to the default path. A record validates when it is a JSON object with
-`formatVersion` 1, `outcomes[]` (each mode one of the three, each outcome `BitExact`, `NonExact` or `None`, a winner
-exactly when the outcome is not None), `provisional` null or an object with a boolean `flag` (and `condition` when it is
-true), and a `fingerprint` of the shape above.
+`formatVersion` 1, `outcomes[]` (each outcome `BitExact`, `NonExact` or `None`, a winner exactly when the outcome is not
+None, and one entry per mode, in the order `interp-prebuilt`, `interp-relinked`, `aot`: `outcomes: modes are <modes>;
+must be interp-prebuilt, interp-relinked, aot, each once, in that order`), `provisional` null or an object with a boolean
+`flag` (and `condition` when it is true), the flag true exactly when some outcome is NonExact (a flag of false counts as
+none: `provisional.flag: is <false|missing (provisional is null)>; must be true, since <mode> is NonExact`, or
+`provisional.flag: is true; must be false or provisional null, since no mode is NonExact`), and a `fingerprint` of the
+shape above. The refusal is `<command>: <file>: <problem>` on stderr. So the gate plan gates each mode once and never
+drops a NonExact mode's flag.
 
 ## Gate plan
 

@@ -14,7 +14,10 @@ public sealed record CommittedOutcome(string Mode, string Outcome, string? Winne
 /// A committed decision record read back (specs/016-vehicle-physics-selection/contracts/decision-record.md#staleness-check
 /// and #gate-plan): its outcomes, its provisional flag with the condition it carries, and its <c>fingerprint</c>. A record
 /// that does not parse, has a <c>formatVersion</c> other than 1, or lacks a valid <c>outcomes</c>, <c>provisional</c> or
-/// <c>fingerprint</c> is refused with an <see cref="InvalidDataException"/> naming the problem.
+/// <c>fingerprint</c> is refused with an <see cref="InvalidDataException"/> naming the problem. Valid <c>outcomes</c> hold
+/// one entry per mode, in the order <c>interp-prebuilt</c>, <c>interp-relinked</c>, <c>aot</c>, and <c>provisional.flag</c>
+/// is true exactly when some outcome is NonExact (a flag of false counts as no flag), so the gate plan gates each mode
+/// once and prints the flag a NonExact record carries.
 /// </summary>
 public sealed class CommittedDecisionRecord
 {
@@ -141,9 +144,11 @@ public sealed class CommittedDecisionRecord
             outcomes.Add(new CommittedOutcome(mode, value, winner));
         }
 
-        if (outcomes.Count == 0)
+        // One outcome per mode, in the modes' order (FR-018), so the gate plan gates every mode exactly once.
+        if (!outcomes.Select(outcome => outcome.Mode).SequenceEqual(StatusTable.Modes, StringComparer.Ordinal))
         {
-            throw new InvalidDataException("outcomes: is empty");
+            var modes = outcomes.Count == 0 ? "none" : string.Join(", ", outcomes.Select(outcome => outcome.Mode));
+            throw new InvalidDataException($"outcomes: modes are {modes}; must be {string.Join(", ", StatusTable.Modes)}, each once, in that order");
         }
 
         string? condition = null;
@@ -167,6 +172,15 @@ public sealed class CommittedDecisionRecord
         else if (provisional.ValueKind != JsonValueKind.Null)
         {
             throw new InvalidDataException("provisional: must be an object or null");
+        }
+
+        // FR-027: the record is provisional exactly when a mode is NonExact.
+        var nonExact = outcomes.FirstOrDefault(outcome => outcome.Outcome == nameof(DecisionOutcome.NonExact));
+        if ((condition is not null) != (nonExact is not null))
+        {
+            throw new InvalidDataException(nonExact is null
+                ? "provisional.flag: is true; must be false or provisional null, since no mode is NonExact"
+                : $"provisional.flag: is {(provisional.ValueKind == JsonValueKind.Null ? "missing (provisional is null)" : "false")}; must be true, since {nonExact.Mode} is NonExact");
         }
 
         if (!root.TryGetProperty("fingerprint", out var fingerprint) || fingerprint.ValueKind != JsonValueKind.Object)

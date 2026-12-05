@@ -401,6 +401,10 @@ report with every divergence result is larger than a measurement report. It chec
   verdict, and a `reason` when it is `NotRun` (`candidates[i].checks: missing US1.n`);
 - `streams` on every required build's result;
 - a non-negative `seconds` on every `builds[]` entry that ran, and null on one that did not;
+- every `browser[]` measurement a produced mode gives at least 0: each `stepCost[]` entry's `meanMicros` and
+  `p99Micros`, and `download.rawBytes`, `brotliBytes` and `gzipBytes`
+  (`candidates[i].browser[j].download.brotliBytes: is -1; must be at least 0`; tasks.md T106 adds it with the
+  `browser[]` members, and the decision rule also refuses a value below 0 it reads, decision-record.md);
 - `fingerprint` present, consistent with the top-level fingerprints and each candidate's identity, its
   streams in path order;
 - `tieBand` present, a number from 0 to 1 (`tieBand: is <value>; must be a number from 0 to 1`);

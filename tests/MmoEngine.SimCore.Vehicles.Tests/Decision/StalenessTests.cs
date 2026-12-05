@@ -113,6 +113,8 @@ public sealed partial class StalenessTests
     private const string NotJson = "not JSON";
     private const string NoFingerprint = "no fingerprint";
     private const string UnknownFormatVersion = "formatVersion 2";
+    private const string ModeTwice = "a mode twice";
+    private const string NonExactWithoutTheFlag = "a NonExact mode without the provisional flag";
 
     /// <summary>Where a named record that is not at the default path goes, under the copy.</summary>
     private const string NamedRecord = "records/named-record.json";
@@ -164,8 +166,8 @@ public sealed partial class StalenessTests
 
     /// <summary>
     /// Rows <c>(defect, named)</c>: a record named with <c>--record</c> that does not exist, and a record that does not
-    /// parse (a truncated record), has no <c>fingerprint</c>, or has <c>formatVersion</c> 2, each at the default path
-    /// and named. A named record's row also holds a current record at the default path, which the command must not
+    /// parse (a truncated record), has no <c>fingerprint</c>, has <c>formatVersion</c> 2, holds a mode's outcome twice and
+    /// none for another, or has a NonExact mode with <c>provisional</c> null, each at the default path and named. A named record's row also holds a current record at the default path, which the command must not
     /// fall back to.
     /// </summary>
     public static TheoryData<string, bool> InvalidRecords => new()
@@ -177,6 +179,10 @@ public sealed partial class StalenessTests
         { NoFingerprint, true },
         { UnknownFormatVersion, false },
         { UnknownFormatVersion, true },
+        { ModeTwice, false },
+        { ModeTwice, true },
+        { NonExactWithoutTheFlag, false },
+        { NonExactWithoutTheFlag, true },
     };
 
     /// <summary>
@@ -421,10 +427,13 @@ public sealed partial class StalenessTests
     /// <summary>
     /// contracts/decision-record.md#staleness-check: "A record named with <c>--record</c> that does not exist, or any
     /// record that fails to parse or validate, exits 2." Given a repository copy and the row's record (a named record
-    /// that does not exist, or one that is truncated, has no <c>fingerprint</c> or has <c>formatVersion</c> 2, at the
-    /// default path or named, a named row's copy also holding a current record at the default path), When
+    /// that does not exist, or one that is truncated, has no <c>fingerprint</c>, has <c>formatVersion</c> 2, holds
+    /// <c>interp-prebuilt</c>'s outcome twice and none for <c>interp-relinked</c>, or has Bepu NonExact in <c>aot</c> with
+    /// <c>provisional</c> null, at the default path or named, a named row's copy also holding a current record at the
+    /// default path), When
     /// <c>check-stale</c> runs in the copy, Then it exits 2, prints no <c>decision record:</c> verdict and no
-    /// <c>stale:</c> line, and its output names the record's file.
+    /// <c>stale:</c> line, and its output names the record's file; for the two outcome rows, stderr holds exactly
+    /// <c>vehicles decision check-stale: &lt;file&gt;: &lt;problem&gt;</c> naming the member at fault.
     /// </summary>
     [Theory]
     [MemberData(nameof(InvalidRecords))]
@@ -442,6 +451,7 @@ public sealed partial class StalenessTests
             path = copy.Combine(Split(DefaultRecord));
         }
 
+        string? problem = null;
         switch (defect)
         {
             case MissingRecord:
@@ -457,6 +467,22 @@ public sealed partial class StalenessTests
             case UnknownFormatVersion:
                 WriteRecord(copy, BitExactCase, path, record => record["formatVersion"] = 2);
                 break;
+            case ModeTwice:
+                WriteRecord(copy, BitExactCase, path, record =>
+                {
+                    var outcomes = record["outcomes"]!.AsArray();
+                    outcomes[1] = outcomes[0]!.DeepClone();
+                });
+                problem = "outcomes: modes are interp-prebuilt, interp-prebuilt, aot; must be interp-prebuilt, interp-relinked, aot, each once, in that order";
+                break;
+            case NonExactWithoutTheFlag:
+                WriteRecord(copy, BitExactCase, path, record =>
+                {
+                    Assert.Null(record["provisional"]);
+                    record["outcomes"]!.AsArray()[2] = new JsonObject { ["mode"] = "aot", ["outcome"] = "NonExact", ["winner"] = "bepu" };
+                });
+                problem = "provisional.flag: is missing (provisional is null); must be true, since aot is NonExact";
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(defect), defect, "not a defect of this test");
         }
@@ -467,6 +493,10 @@ public sealed partial class StalenessTests
         Assert.DoesNotContain("decision record:", stdout, StringComparison.Ordinal);
         Assert.DoesNotContain("stale:", stdout, StringComparison.Ordinal);
         Assert.Contains(Path.GetFileName(path), stdout + stderr, StringComparison.Ordinal);
+        if (problem is not null)
+        {
+            Assert.Contains($"vehicles decision check-stale: {path}: {problem}\n", stderr, StringComparison.Ordinal);
+        }
     }
 
     /// <summary>
