@@ -1852,7 +1852,7 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   serverResetEquivalent}`, one per distinct winner. Each evidence row also decides a changed copy, which may differ
   from the first record only in that row's `evidence` member, so the rule is shown never to read a check, the evidence
   run or the pin.
-- Phase 5 checkpoint (red check): the checkpoint's filter was `FullyQualifiedName~Decision`, which also matches Phase 4's
+- T096-T100a (Phase 5 checkpoint, red check): the checkpoint's filter was `FullyQualifiedName~Decision`, which also matches Phase 4's
   `SelectionRunInputTests.TheDecisionNeverReadsFixtureInputs`; that test runs the whole selection over the status inputs
   and passes only from T119, so Phase 5's checkpoint could not pass. The filter now names the `Decision` folder's
   namespace, `FullyQualifiedName~Vehicles.Tests.Decision.`, beside `VehiclesDecideCommand`.
@@ -1959,3 +1959,23 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   share, rather than one repository copy per rule. Finding 13 of this round (a Diverged Bepu with no divergence result
   in a mode) was already fixed in the second round (`BepuWithNoDivergenceResultInTheModeIsNone`); that test and
   `BepuWithoutAResultOnEveryStreamAndRequiredBuildIsNone` now also compare stdout with the reference rule's lines.
+- T101 (Phase 5 review, fourth round): the `evidence-made` fixture gave a NotTested Rapier a parallel-phase run that was
+  made (`threads` [1, 4], `sameHashes` false), which contracts/selection-report.md's phase 10 and research R27 rule out:
+  Rapier's run is never made. T101's Given said every run in the case was made, so it contradicted the report contract.
+  Now Bepu's and Jolt's runs are made, Bepu's with `sameHashes` true and Jolt's false so both values are still copied, and
+  Rapier's is not made with the reason `rapier is NotTested in every mode: its fit check failed criterion (f)`;
+  `evidence-made.expected.json` is rewritten by `vehicles decide`. `DecisionRecordEvidenceTests` checks that Given
+  (Rapier NotTested in every mode and not made, the two made runs' `sameHashes` differing), and its changed copy extends
+  Rapier's reason as well as negating the made runs' `sameHashes`, so Rapier's entry is shown to be copied. The T101 bullet
+  above says T106 and T113 must keep the 28 fixture reports valid; those tasks now say so, and the Phase 6 and Phase 7
+  checkpoints add Phase 5's decision filters, so the checkpoints run that guard.
+- T102 (Phase 5 review, fourth round): `check-stale` already exited 2 when `InputFingerprint.Compute` refused a repository
+  input (a configuration that does not validate, a refused pin file, a stream shorter than its trailer, a file that cannot
+  be read), but neither contract said so and no test covered it. Exit 2, like a record that cannot be read, is kept: the
+  repository's fingerprint is unknown, so the check can say neither current nor stale, and the plan job fails instead of
+  passing. decision-record.md#staleness-check and the `check-stale` row of vehicles-cli.md now name it (a `vehicles
+  decision check-stale: ` line naming the input, nothing on stdout), and
+  `StalenessTests.ARepositoryInputTheFingerprintCannotReadExitsTwo` runs it end to end, with `gate-plan`, which never
+  recomputes, still giving the record's plan. The `decide` row of vehicles-cli.md now also lists the T101 exits: 1 for a
+  report the rule cannot decide, 2 for an `--out` that cannot be written. The finding that `CommittedDecisionRecord`
+  accepted repeated or out-of-order modes and a NonExact mode without the flag had already been fixed in the second round.

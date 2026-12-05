@@ -343,18 +343,14 @@
           1,
           4
         ],
-        "sameHashes": true
+        "sameHashes": false
       },
       {
         "candidate": "rapier",
         "documented": true,
         "citation": "research.md R27: Rapier documents bitwise-identical results for any thread-pool size with enhanced-determinism and parallel",
-        "made": true,
-        "threads": [
-          1,
-          4
-        ],
-        "sameHashes": false
+        "made": false,
+        "reason": "rapier is NotTested in every mode: its fit check failed criterion (f)"
       }
     ],
     "bepuVectorPin": "DOTNET_PreferredVectorBitWidth=128: every vector in the server process is 128 bits wide, the core's and every other library's included (research R8)"

@@ -63,6 +63,9 @@ public sealed class DecisionRecordEvidenceTests
     /// <summary>Text no committed report holds, added to a copied value so that only a copy can reproduce it.</summary>
     private const string Marker = "a value only DecisionRecordEvidenceTests writes, which no committed report holds";
 
+    /// <summary>The three build modes, in the report's order (FR-018).</summary>
+    private static readonly string[] Modes = ["interp-prebuilt", "interp-relinked", "aot"];
+
     /// <summary>The record's <c>evidence</c> members, in the contract's order.</summary>
     private static readonly string[] EvidenceMembers = ["winnerLoadsExactlyOnServer", "parallelPhases", "bepuVectorPin"];
 
@@ -78,11 +81,14 @@ public sealed class DecisionRecordEvidenceTests
     ];
 
     /// <summary>
-    /// FR-027 and contracts/decision-record.md, row by row. <c>evidence-made</c>: Given a report in which each candidate's
-    /// <c>parallelEvidence</c> has <c>made</c> true, <c>threads</c> [1, 4] and a <c>sameHashes</c>, When <c>simcore vehicles
-    /// decide</c> decides it, Then <c>evidence.parallelPhases</c> holds the same values per candidate, in the report's
-    /// candidate order. <c>evidence-not-made</c>: Given each candidate's <c>parallelEvidence</c> with <c>made</c> false and a
-    /// reason, Then each entry carries that reason and never <c>threads</c> or <c>sameHashes</c>.
+    /// FR-027 and contracts/decision-record.md, row by row. <c>evidence-made</c>: Given a report in which Bepu's and Jolt's
+    /// <c>parallelEvidence</c> have <c>made</c> true, <c>threads</c> [1, 4] and a <c>sameHashes</c>, true for one and false
+    /// for the other, and Rapier, NotTested in every mode, has its run not made with its reason (contracts/selection-report.md,
+    /// phase 10: "Rapier and the fixture pair not made, each with its reason"; research R27: "Rapier's run is not made
+    /// (NotTested)"), When <c>simcore vehicles decide</c> decides it, Then <c>evidence.parallelPhases</c> holds the same
+    /// values per candidate, in the report's candidate order, Rapier's entry with its reason and no <c>threads</c> or
+    /// <c>sameHashes</c>. <c>evidence-not-made</c>: Given each candidate's <c>parallelEvidence</c> with <c>made</c> false and
+    /// a reason, Then each entry carries that reason and never <c>threads</c> or <c>sameHashes</c>.
     /// <c>winner-server-reset</c>: Given a report whose decision names a winner in at least one mode, Then
     /// <c>evidence.winnerLoadsExactlyOnServer</c> lists each mode's winner with <c>serverResetEquivalent</c> equal to that
     /// winner's US1 scenario 10 check verdict in the report; and Given <c>none-every-mode</c>, whose every mode is None, the
@@ -138,16 +144,38 @@ public sealed class DecisionRecordEvidenceTests
         switch (evidenceCase)
         {
             case "evidence-made":
-                foreach (var (candidate, evidence) in ParallelEvidence(report))
                 {
-                    Assert.True(
-                        evidence["made"]?.GetValueKind() == JsonValueKind.True
-                            && Shown(evidence["threads"]) == "[1,4]"
-                            && evidence["sameHashes"]?.GetValueKind() is JsonValueKind.True or JsonValueKind.False,
-                        $"{evidenceCase}.report.json: {candidate}'s parallelEvidence should have made true, threads [1,4] and a sameHashes; it is {Shown(evidence)}");
-                }
+                    // Bepu's and Jolt's runs are made (contracts/selection-report.md, phase 10), one with sameHashes true and
+                    // the other false, so that both values are copied; Rapier's run is never made (research R27).
+                    var sameHashes = new List<bool>();
+                    foreach (var (candidate, evidence) in ParallelEvidence(report))
+                    {
+                        if (candidate == "rapier")
+                        {
+                            AssertNotTestedInEveryMode(evidenceCase, report, candidate);
+                            Assert.True(
+                                evidence["made"]?.GetValueKind() == JsonValueKind.False
+                                    && evidence["reason"]?.GetValueKind() == JsonValueKind.String
+                                    && Text(evidence["reason"]).Trim().Length > 0
+                                    && !evidence.ContainsKey("threads")
+                                    && !evidence.ContainsKey("sameHashes"),
+                                $"{evidenceCase}.report.json: rapier's parallelEvidence should have made false with a reason and no threads or sameHashes; it is {Shown(evidence)}");
+                            continue;
+                        }
 
-                break;
+                        Assert.True(
+                            evidence["made"]?.GetValueKind() == JsonValueKind.True
+                                && Shown(evidence["threads"]) == "[1,4]"
+                                && evidence["sameHashes"]?.GetValueKind() is JsonValueKind.True or JsonValueKind.False,
+                            $"{evidenceCase}.report.json: {candidate}'s parallelEvidence should have made true, threads [1,4] and a sameHashes; it is {Shown(evidence)}");
+                        sameHashes.Add(evidence["sameHashes"]!.GetValueKind() == JsonValueKind.True);
+                    }
+
+                    Assert.True(
+                        sameHashes.Count == 2 && sameHashes.Contains(true) && sameHashes.Contains(false),
+                        $"{evidenceCase}.report.json: bepu's and jolt's runs should both be made, one with sameHashes true and the other false; their sameHashes are [{string.Join(", ", sameHashes)}]");
+                    break;
+                }
 
             case "evidence-not-made":
                 foreach (var (candidate, evidence) in ParallelEvidence(report))
@@ -228,9 +256,16 @@ public sealed class DecisionRecordEvidenceTests
         switch (evidenceCase)
         {
             case "evidence-made":
-                foreach (var (_, evidence) in ParallelEvidence(copy))
+                foreach (var (candidate, evidence) in ParallelEvidence(copy))
                 {
-                    evidence["sameHashes"] = evidence["sameHashes"]?.GetValueKind() != JsonValueKind.True;
+                    if (evidence["made"]?.GetValueKind() == JsonValueKind.True)
+                    {
+                        evidence["sameHashes"] = evidence["sameHashes"]?.GetValueKind() != JsonValueKind.True;
+                    }
+                    else
+                    {
+                        evidence["reason"] = $"{Text(evidence["reason"])}; {candidate}: {Marker}";
+                    }
                 }
 
                 break;
@@ -274,6 +309,17 @@ public sealed class DecisionRecordEvidenceTests
         Assert.True(File.Exists(output), $"vehicles decide on {label} exited 0 but wrote no record at --out {output}");
         var bytes = File.ReadAllBytes(output);
         return (ParseObject(Encoding.UTF8.GetString(bytes)), bytes);
+    }
+
+    /// <summary>Asserts that <paramref name="candidate"/> is NotTested in every mode of <paramref name="report"/>.</summary>
+    private static void AssertNotTestedInEveryMode(string evidenceCase, JsonObject report, string candidate)
+    {
+        var statuses = Assert.IsType<JsonArray>(Candidate(report, candidate)["statuses"]);
+        var shown = string.Join(", ", statuses.Select(status => $"{Text(status?["mode"])} {Text(status?["status"])}"));
+        Assert.True(
+            statuses.Select(status => Text(status?["mode"])).SequenceEqual(Modes, StringComparer.Ordinal)
+                && statuses.All(status => Text(status?["status"]) == "NotTested"),
+            $"{evidenceCase}.report.json: {candidate} should be NotTested in every mode; it is {shown}");
     }
 
     /// <summary>Each real candidate's name and <c>parallelEvidence</c>, in the report's order.</summary>

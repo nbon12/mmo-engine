@@ -185,7 +185,13 @@ must be interp-prebuilt, interp-relinked, aot, each once, in that order`), `prov
 none: `provisional.flag: is <false|missing (provisional is null)>; must be true, since <mode> is NonExact`, or
 `provisional.flag: is true; must be false or provisional null, since no mode is NonExact`), and a `fingerprint` of the
 shape above. The refusal is `<command>: <file>: <problem>` on stderr. So the gate plan gates each mode once and never
-drops a NonExact mode's flag.
+drops a NonExact mode's flag. Once a record is read, a repository input the fingerprint cannot read or validate (the
+vehicle configuration or the selection configuration that does not validate, a pin file `EngineIdentityFingerprint`
+refuses, a stream shorter than its 8-byte trailer, or a file that cannot be read: `InputFingerprint.Compute`'s
+`InvalidDataException`) also exits 2, with a `vehicles decision check-stale: ` line on stderr naming the input
+(`vehicles decision check-stale: simcore/vehicles/selection.json: <problem>`) and nothing on stdout, so no `stale:` or
+`decision record:` line: the repository's fingerprint is unknown, so the check can say neither current nor stale.
+`gate-plan` reads only the record and never recomputes the fingerprint.
 
 ## Gate plan
 

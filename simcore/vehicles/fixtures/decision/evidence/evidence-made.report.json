@@ -1641,7 +1641,7 @@
           1,
           4
         ],
-        "sameHashes": true
+        "sameHashes": false
       },
       "vectorPin": null
     },
@@ -2039,12 +2039,8 @@
       "parallelEvidence": {
         "documented": true,
         "citation": "research.md R27: Rapier documents bitwise-identical results for any thread-pool size with enhanced-determinism and parallel",
-        "made": true,
-        "threads": [
-          1,
-          4
-        ],
-        "sameHashes": false
+        "made": false,
+        "reason": "rapier is NotTested in every mode: its fit check failed criterion (f)"
       },
       "vectorPin": null
     }

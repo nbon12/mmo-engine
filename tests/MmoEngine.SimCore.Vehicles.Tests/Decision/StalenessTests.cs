@@ -186,6 +186,18 @@ public sealed partial class StalenessTests
     };
 
     /// <summary>
+    /// Rows <c>(input, the exact problem or null)</c>: a repository input <c>InputFingerprint.Compute</c> cannot read or
+    /// validate, by its repository path, with the problem its refusal names when the text is the fingerprint's own; a
+    /// configuration's problem is its validator's, so only the prefix naming the file is checked.
+    /// </summary>
+    public static TheoryData<string, string?> UnreadableInputs => new()
+    {
+        { SelectionConfigFile, null },
+        { VehicleConfigFile, null },
+        { RemovedStream, "the file is shorter than its 8-byte trailer" },
+    };
+
+    /// <summary>
     /// US3 scenario 8 (FR-028). Given a temporary repository copy holding a current fixture record, When one input the
     /// record fingerprints changes (the row's) and <c>simcore vehicles decision check-stale --record &lt;copy&gt;</c> runs
     /// in the copy (the rules revision through <c>VehiclesCommand.CheckStale</c>'s recomputation seam), Then stdout is
@@ -515,6 +527,60 @@ public sealed partial class StalenessTests
         {
             Assert.Contains($"vehicles decision gate-plan: {path}: {problem}\n", planStderr, StringComparison.Ordinal);
         }
+    }
+
+    /// <summary>
+    /// contracts/decision-record.md#staleness-check: "Once a record is read, a repository input the fingerprint cannot read
+    /// or validate [...] also exits 2, with a <c>vehicles decision check-stale: </c> line on stderr naming the input [...]
+    /// and nothing on stdout, so no <c>stale:</c> or <c>decision record:</c> line", and "<c>gate-plan</c> reads only the
+    /// record and never recomputes the fingerprint"; contracts/vehicles-cli.md, the <c>check-stale</c> row's exit 2. Given a
+    /// repository copy holding a current BitExact record at the default path, with the row's input then made unreadable
+    /// for <c>InputFingerprint.Compute</c> (the selection configuration or the vehicle configuration cut in half, so that it
+    /// is not JSON, or a committed stream cut to four bytes, shorter than its 8-byte trailer), When <c>check-stale</c> runs
+    /// in the copy with no <c>--record</c>, as the plan job runs it, through the real <c>InputFingerprint.Compute</c>, Then
+    /// it exits 2, stdout is empty, and stderr's one line besides log events is <c>vehicles decision check-stale:
+    /// &lt;input&gt;: &lt;problem&gt;</c> naming the input (for the stream exactly <c>... the file is shorter than its
+    /// 8-byte trailer</c>); and When <c>gate-plan</c> runs
+    /// in the same copy, Then it exits 0 with the record's <c>BitExact</c> plan line, since it never reads the inputs.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UnreadableInputs))]
+    public void ARepositoryInputTheFingerprintCannotReadExitsTwo(string input, string? problem)
+    {
+        using var copy = RepositoryCopy();
+        WriteRecord(copy, BitExactCase, copy.Combine(Split(DefaultRecord)));
+        var file = copy.Combine(Split(input));
+        Assert.True(File.Exists(file), $"the copy should hold {input}");
+        if (input.EndsWith(".mmrs", StringComparison.Ordinal))
+        {
+            File.WriteAllBytes(file, [1, 2, 3, 4]);
+        }
+        else
+        {
+            var text = File.ReadAllText(file, Utf8);
+            WriteFile(file, text[..(text.Length / 2)]);
+        }
+
+        var (exit, stdout, stderr) = RunInCopy(copy, CheckStaleCommand);
+
+        Assert.True(exit == 2, $"check-stale with {input} unreadable exited {exit}, expected 2; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(string.Empty, stdout);
+        // stderr also carries the CLI's structured log events (one compact JSON object per line); the refusal is the one
+        // other line.
+        var prefix = $"vehicles decision check-stale: {input}: ";
+        var refusals = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(line => !line.StartsWith("{\"@t\":", StringComparison.Ordinal)).ToArray();
+        Assert.True(
+            refusals.Length == 1 && refusals[0].StartsWith(prefix, StringComparison.Ordinal) && refusals[0].Length > prefix.Length,
+            $"check-stale's stderr should hold one refusal line starting \"{prefix}\" and naming the problem; it is: {stderr}");
+        if (problem is not null)
+        {
+            Assert.Equal(prefix + problem, refusals[0]);
+        }
+
+        var (planExit, planStdout, planStderr) = RunInCopy(copy, GatePlanCommand);
+
+        Assert.True(planExit == 0, $"gate-plan with {input} unreadable exited {planExit}, expected 0; stdout: {planStdout}; stderr: {planStderr}");
+        Assert.StartsWith("{\"gate\":\"BitExact\",", planStdout, StringComparison.Ordinal);
     }
 
     /// <summary>
