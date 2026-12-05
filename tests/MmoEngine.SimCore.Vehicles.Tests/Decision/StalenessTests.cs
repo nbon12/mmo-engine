@@ -6,7 +6,9 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using MmoEngine.SimCore.Cli.Commands;
 using MmoEngine.SimCore.Tests.Support;
+using MmoEngine.SimCore.Vehicles.Selection.Decision;
 using MmoEngine.SimCore.Vehicles.Selection.Report;
+using MmoEngine.SimCore.Vehicles.Tests.Support;
 using Serilog.Core;
 
 namespace MmoEngine.SimCore.Vehicles.Tests.Decision;
@@ -61,8 +63,6 @@ public sealed partial class StalenessTests
 {
     private const string FixtureRecords = "simcore/vehicles/fixtures/decision";
     private const string DefaultRecord = "simcore/vehicles/selection/decision.json";
-    private const string VehiclesFolder = "simcore/vehicles";
-    private const string EnginesFolder = "simcore/vehicles/engines";
     private const string BepuPinFile = "simcore/vehicles/engines/bepu.json";
     private const string VehicleConfigFile = "simcore/vehicles/config/default.json";
     private const string SelectionConfigFile = "simcore/vehicles/selection.json";
@@ -206,6 +206,130 @@ public sealed partial class StalenessTests
 
         Assert.True(exit == 1, $"check-stale after the {change} change exited {exit}, expected 1; stdout: {stdout}; stderr: {stderr}");
         Assert.Equal($"{stale[0].Line}\n{StaleVerdict}", stdout);
+    }
+
+    /// <summary>
+    /// US3 scenario 8's "names each input that changed" and FR-028 ("The check MUST name each input that changed"), with
+    /// contracts/decision-record.md#staleness-check's order: "the engines in the record's order (then any engine only the
+    /// repository names), the revision, the two configurations, then the streams in ordinal path order". Given a
+    /// repository copy holding a current BitExact fixture record, When six of its inputs change at once, applied in an order
+    /// unlike the fingerprint's (a stream removed, the selection configuration, Bepu's pin file, a committed stream
+    /// re-recorded, the vehicle config block, a stream added), and <c>check-stale --record</c> runs in the copy, Then it
+    /// exits 1 and stdout names exactly those six inputs, one <c>stale:</c> line each with the record's and the repository's
+    /// values (<c>none</c> for the added stream's record and the removed stream's repository), in the order
+    /// <c>engine bepu</c>, <c>vehicleConfig</c>, <c>selectionConfig</c>, then the three streams in ordinal path order, and
+    /// then <c>decision record: stale</c>; and When the same record is checked through the recomputation seam with the
+    /// next vehicle rules revision as well, Then the <c>vehicleRulesRevision</c> line comes between <c>engine bepu</c> and
+    /// <c>vehicleConfig</c>.
+    /// </summary>
+    [Fact]
+    public void EveryChangedInputIsNamedInTheFingerprintsOrder()
+    {
+        using var copy = RepositoryCopy();
+        var committed = InputFingerprint.Compute(copy.Path);
+        var record = WriteRecord(copy, BitExactCase, copy.Combine(Split(DefaultRecord)));
+        var repository = committed;
+        foreach (var change in new[] { StreamRemovedChange, SelectionConfigChange, PinFileChange, StreamChangedChange, VehicleConfigChange, StreamAddedChange })
+        {
+            repository = Change(copy, change);
+        }
+
+        string[] expected =
+        [
+            "engine bepu",
+            "vehicleConfig",
+            "selectionConfig",
+            "stream " + AddedStream,
+            "stream " + ChangedStream,
+            "stream " + RemovedStream,
+        ];
+        var stale = StaleInputs(committed, repository);
+        Assert.Equal(expected, stale.Select(s => s.Input).ToArray());
+
+        var (exit, stdout, stderr) = RunInCopy(copy, [.. CheckStaleCommand, "--record", record]);
+
+        Assert.True(exit == 1, $"check-stale after six changes exited {exit}, expected 1; stdout: {stdout}; stderr: {stderr}");
+        var lines = stdout.Split('\n');
+        Assert.Equal(expected.Length + 2, lines.Length);
+        Assert.Equal(StaleVerdict, lines[^2] + "\n" + lines[^1]);
+        var named = lines[..^2].Select(StaleLineParts).ToArray();
+        Assert.Equal(expected, named.Select(parts => parts.Input).ToArray());
+        Assert.Equal(Absent, named.Single(parts => parts.Input == "stream " + AddedStream).Recorded);
+        Assert.Equal(Absent, named.Single(parts => parts.Input == "stream " + RemovedStream).Repository);
+        Assert.All(named, parts => Assert.NotEqual(parts.Recorded, parts.Repository));
+        Assert.Equal(string.Concat(stale.Select(s => s.Line + "\n")) + StaleVerdict, stdout);
+
+        var (seamExit, seamStdout, seamStderr) = CheckStaleThroughSeam(record, copy.Path, root => WithRulesRevision(InputFingerprint.Compute(root), NextRulesRevision));
+
+        Assert.True(seamExit == 1, $"check-stale through the seam exited {seamExit}, expected 1; stdout: {seamStdout}; stderr: {seamStderr}");
+        var seamLines = seamStdout.Split('\n');
+        Assert.Equal(
+            [expected[0], "vehicleRulesRevision", .. expected[1..]],
+            seamLines[..^2].Select(line => StaleLineParts(line).Input).ToArray());
+        Assert.Equal(
+            $"stale: vehicleRulesRevision: record {SimCoreVersion.VehicleRulesRevision.ToString(CultureInfo.InvariantCulture)}, repository {NextRulesRevision.ToString(CultureInfo.InvariantCulture)}",
+            seamLines[1]);
+        Assert.Equal(StaleVerdict, seamLines[^2] + "\n" + seamLines[^1]);
+    }
+
+    /// <summary>
+    /// contracts/decision-record.md#staleness-check's order and values for every kind of input at once, on fingerprints no
+    /// repository gives: Given a record fingerprint whose engines come in a non-alphabetical order (Rapier, Bepu with a
+    /// null fingerprint, Jolt), and a repository fingerprint that differs in every member (two engines changed, Jolt the
+    /// same, an engine only the repository names, the revision, both configurations, one stream changed, one added and one
+    /// removed, one the same, each list out of ordinal order), When <c>StalenessCheck.Compare</c> compares them, Then it
+    /// names exactly the differing inputs, the engines in the record's order and then the repository-only engine, the
+    /// revision, the two configurations, then the streams in ordinal path order, each with its <c>stale:</c> line and
+    /// <c>none</c> for a null fingerprint or a side that lacks the input.
+    /// </summary>
+    [Fact]
+    public void CompareNamesEveryDifferingInputInTheFingerprintsOrder()
+    {
+        var record = new InputFingerprint(
+            [new EngineFingerprint("rapier", "aaaa000000000001"), new EngineFingerprint("bepu", null), new EngineFingerprint("jolt", "1111000000000000")],
+            1u,
+            "0000000000000001",
+            "0000000000000011",
+            [
+                new StreamChecksum("simcore/vehicles/streams/fixture/z.mmrs", "c100000000000001"),
+                new StreamChecksum("simcore/vehicles/streams/bepu/y.mmrs", "c200000000000002"),
+                new StreamChecksum("simcore/vehicles/streams/fixture/x.mmrs", "c300000000000003"),
+            ]);
+        var repository = new InputFingerprint(
+            [
+                new EngineFingerprint("bepu", "bbbb000000000002"),
+                new EngineFingerprint("jolt", "1111000000000000"),
+                new EngineFingerprint("rapier", "cccc000000000003"),
+                new EngineFingerprint("fixture", "dddd000000000004"),
+            ],
+            2u,
+            "0000000000000002",
+            "0000000000000022",
+            [
+                new StreamChecksum("simcore/vehicles/streams/fixture/x.mmrs", "c300000000000003"),
+                new StreamChecksum("simcore/vehicles/streams/bepu/y.mmrs", "c2000000000000ff"),
+                new StreamChecksum("simcore/vehicles/streams/bepu/w.mmrs", "c400000000000004"),
+            ]);
+
+        var stale = StalenessCheck.Compare(record, repository);
+
+        Assert.Equal(
+            [
+                "stale: engine rapier: record aaaa000000000001, repository cccc000000000003",
+                "stale: engine bepu: record none, repository bbbb000000000002",
+                "stale: engine fixture: record none, repository dddd000000000004",
+                "stale: vehicleRulesRevision: record 1, repository 2",
+                "stale: vehicleConfig: record 0000000000000001, repository 0000000000000002",
+                "stale: selectionConfig: record 0000000000000011, repository 0000000000000022",
+                "stale: stream simcore/vehicles/streams/bepu/w.mmrs: record none, repository c400000000000004",
+                "stale: stream simcore/vehicles/streams/bepu/y.mmrs: record c200000000000002, repository c2000000000000ff",
+                "stale: stream simcore/vehicles/streams/fixture/z.mmrs: record c100000000000001, repository none",
+            ],
+            stale.Select(input => input.Line).ToArray());
+        Assert.Equal(
+            ["engine rapier", "engine bepu", "engine fixture", "vehicleRulesRevision", "vehicleConfig", "selectionConfig",
+                "stream simcore/vehicles/streams/bepu/w.mmrs", "stream simcore/vehicles/streams/bepu/y.mmrs", "stream simcore/vehicles/streams/fixture/z.mmrs"],
+            stale.Select(input => input.Input).ToArray());
     }
 
     /// <summary>
@@ -358,7 +482,7 @@ public sealed partial class StalenessTests
                 RaiseNumber(copy.Combine(Split(BepuPinFile)), "adapterRevision");
                 break;
             case IdentityInputChange:
-                File.AppendAllText(copy.Combine(Split(IdentityInputs(copy.Combine(Split(BepuPinFile)))[0])), "\n", Utf8);
+                File.AppendAllText(copy.Combine(Split(RepositoryCopies.IdentityInputs(copy.Combine(Split(BepuPinFile)))[0])), "\n", Utf8);
                 break;
             case RulesRevisionChange:
                 return WithRulesRevision(InputFingerprint.Compute(copy.Path), NextRulesRevision);
@@ -446,62 +570,10 @@ public sealed partial class StalenessTests
     }
 
     /// <summary>
-    /// A temporary repository copy: <c>simcore/vehicles/</c> and every committed pin file's <c>identityInputs</c>, each
-    /// source opened read-only, with no record at the default path.
+    /// A temporary repository copy (<see cref="RepositoryCopies.Create"/>): <c>simcore/vehicles/</c> and every committed
+    /// pin file's <c>identityInputs</c>, each source opened read-only, with no record at the default path.
     /// </summary>
-    private static TempDirectory RepositoryCopy()
-    {
-        var copy = TempDirectories.Create("decision-staleness");
-        try
-        {
-            CopyFromRepository(copy, VehiclesFolder);
-            var pinFiles = Directory.GetFiles(copy.Combine(Split(EnginesFolder)), "*.json");
-            Array.Sort(pinFiles, StringComparer.Ordinal);
-            foreach (var pinFile in pinFiles)
-            {
-                foreach (var input in IdentityInputs(pinFile))
-                {
-                    CopyFromRepository(copy, input);
-                }
-            }
-
-            var committedRecord = copy.Combine(Split(DefaultRecord));
-            if (File.Exists(committedRecord))
-            {
-                File.Delete(committedRecord);
-            }
-        }
-        catch
-        {
-            copy.Dispose();
-            throw;
-        }
-
-        return copy;
-    }
-
-    /// <summary>Copies the repository file or folder at <paramref name="relative"/> to the same place under the copy.</summary>
-    private static void CopyFromRepository(TempDirectory copy, string relative)
-    {
-        var source = RepoPaths.Combine(Split(relative));
-        string[] files = Directory.Exists(source) ? Directory.GetFiles(source, "*", SearchOption.AllDirectories) : [source];
-        Array.Sort(files, StringComparer.Ordinal);
-        foreach (var file in files)
-        {
-            var target = Path.Combine(copy.Path, Path.GetRelativePath(RepoPaths.Root, file));
-            Directory.CreateDirectory(Path.GetDirectoryName(target)!);
-            using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read);
-            using var output = new FileStream(target, FileMode.Create, FileAccess.Write, FileShare.None);
-            input.CopyTo(output);
-        }
-    }
-
-    /// <summary>The <c>identityInputs</c> of the pin file at <paramref name="pinFile"/>, repository-relative.</summary>
-    private static string[] IdentityInputs(string pinFile)
-    {
-        using var document = JsonDocument.Parse(File.ReadAllText(pinFile, Utf8));
-        return [.. document.RootElement.GetProperty("identityInputs").EnumerateArray().Select(input => input.GetString()!)];
-    }
+    private static TempDirectory RepositoryCopy() => RepositoryCopies.Create("decision-staleness");
 
     /// <summary>The committed fixture record <c>simcore/vehicles/fixtures/decision/&lt;case&gt;.expected.json</c>, read-only.</summary>
     private static JsonObject FixtureRecord(string fixtureCase) =>
@@ -546,6 +618,18 @@ public sealed partial class StalenessTests
     }
 
     private static string[] Split(string relative) => relative.Split('/');
+
+    /// <summary>A <c>stale: &lt;input&gt;: record &lt;old&gt;, repository &lt;new&gt;</c> line's three parts; fails on any other line.</summary>
+    private static (string Input, string Recorded, string Repository) StaleLineParts(string line)
+    {
+        var match = StaleLine().Match(line);
+        Assert.True(match.Success, $"\"{line}\" is not a stale: <input>: record <old>, repository <new> line");
+        return (match.Groups["input"].Value, match.Groups["old"].Value, match.Groups["new"].Value);
+    }
+
+    /// <summary>A <c>stale:</c> line: the input, the record's value and the repository's.</summary>
+    [GeneratedRegex(@"^stale: (?<input>[^:]+): record (?<old>\S+), repository (?<new>\S+)$", RegexOptions.CultureInvariant)]
+    private static partial Regex StaleLine();
 
     /// <summary>A numeric JSON member: its name and its value's text.</summary>
     [GeneratedRegex(@"""(?<member>[A-Za-z]+)""\s*:\s*(?<value>-?[0-9]+(?:\.[0-9]+)?)", RegexOptions.CultureInvariant)]

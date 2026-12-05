@@ -1883,8 +1883,37 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   every record; and `TheFixtureFolderHoldsExactlyTheNamedCases` sorted the file names before removing their suffixes, so
   `brotli-100-110.01` came before `brotli-100-110`; it now sorts the case names.
 - T102: `gate-plan`'s `gate` is `NonExact` when any mode is NonExact, else `BitExact` when any mode is BitExact, else
-  `None`; the line has one leg per mode with a winner, so a record mixing BitExact and NonExact modes runs the NonExact
-  gate (the provisional one) on every leg. `gate-plan` refuses a named record that is missing or any invalid record with
+  `None`; the line has one leg per mode with a winner, each carrying its own mode's `outcome` (Phase 5 review), so a record
+  mixing BitExact and NonExact modes gates each leg by its own outcome and `gate` only summarizes. `gate-plan` refuses a named record that is missing or any invalid record with
   exit 2, as `check-stale` does. A record is valid when it is an object with `formatVersion` 1, `outcomes[]` (a known mode
   and outcome, a winner exactly when the outcome is not None), `provisional` null or an object with a boolean `flag`, and
   a `fingerprint` of the report's shape (`CommittedDecisionRecord`).
+- T102 (Phase 5 review): the gate plan gave a record one gate, so a conditional record with BitExact Jolt in two modes and
+  NonExact Bepu in `aot` would have run the NonExact gate on the Jolt legs too, accepting divergence a BitExact mode must
+  fail on. Each leg now carries its own mode's `outcome` and the agreement job branches on `matrix.leg.outcome`
+  (contracts/ci-jobs.md, T178's `test_each_leg_is_gated_by_its_own_outcome`); `gate` is kept as the summary the plan job
+  prints and the None or NoRecord check reads. `GatePlanTests` gained the `partial-bitexact` (two won modes beside None)
+  and `mixed-mode` (NonExact beside None) rows and `EachModeIsGatedByItsOwnOutcome`.
+- T101 (Phase 5 review): the NonExact branch accepted Bepu when every divergence result it had was `WithinBounds`, so a
+  required build with no result, or with results for fewer streams than it compared, passed as "within bounds on every
+  stream and required build". The branch now also requires, on each required build of the mode, a result for every stream
+  the build compared (`streams.named` plus `streams.generated` in Bepu's status), and states that coverage as a step
+  before `bepu wins with NonExact`; a gap ends the mode None with a step naming the build. The fixtures `nonexact-bepu`,
+  `mixed-mode` and `none-bepu-licenseblocked` held two results per build beside a status counting 14 named and 50
+  generated streams, so Bepu's stream counts there are now 1 and 1, matching their results; the first two expected
+  records gained only the coverage step, and `none-bepu-licenseblocked`'s is unchanged. The check runs after the
+  beyond-bounds scan, so the steps of the beyond-bound fixtures are unchanged. T113 is told to write one result per
+  stream compared.
+- T096/T098/T100 (Phase 5 review): `DecisionRuleTests`' reference rule read the band from `selection.json`, which would
+  pass a `decide` that ignored the report's `tieBand`; it now reads each report's `tieBand`, and
+  `TheBandIsTheReportsTieBand` decides band boundary copies with 0.05 and 0.2, while
+  `SelectionRunTieBandTests.TheReportsTieBandIsTheSelectionConfigurations` shows the run writes `selection.json`'s
+  `decision.tieBand` (a copy with 0.125 and 0.05 included). `StalenessTests` gained a six-input change in an order unlike
+  the fingerprint's and an in-process `StalenessCheck.Compare` case covering every kind of input, and its repository copy
+  moved to `Support/RepositoryCopies.cs` for both classes. The refusal of a report the rule cannot decide is tested at the
+  command (`AReportTheRuleCannotDecideExitsOneAndWritesNothing`) and at the rule
+  (`AReportTheRuleCannotDecideGivesItsProblemsAndNoRecord`), and a lone qualifier without numbers by
+  `ALoneQualifierWinsWithoutItsNumbers`. The command-level copies leave a mode unmeasured (`produced` false with its
+  reason and null measurements) instead of dropping a member, so T106's validation rules keep accepting them; the
+  rule-level rows that drop the 1-vehicle Chromium Worker cost or the Brotli bytes call `DecisionRule.Decide` directly,
+  since a valid report under T106 cannot lack them.

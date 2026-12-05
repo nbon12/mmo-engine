@@ -36,6 +36,7 @@
         "no candidate is Qualified",
         "bepu is Diverged: each of its reasons is RecordDiverged or ResetDiverged, so it passed every server-side check",
         "every divergence result of bepu in interp-prebuilt is WithinBounds",
+        "bepu's divergence results in interp-prebuilt cover every stream compared on each required build: node-interp 2, node-interp-nojit 2, chromium-worker 2",
         "bepu wins with NonExact"
       ]
     },
@@ -52,6 +53,7 @@
         "no candidate is Qualified",
         "bepu is Diverged: each of its reasons is RecordDiverged or ResetDiverged, so it passed every server-side check",
         "every divergence result of bepu in interp-relinked is WithinBounds",
+        "bepu's divergence results in interp-relinked cover every stream compared on each required build: node-interp-relinked 2, node-interp-relinked-nojit 2, chromium-worker-relinked 2",
         "bepu wins with NonExact"
       ]
     },
@@ -68,6 +70,7 @@
         "no candidate is Qualified",
         "bepu is Diverged: each of its reasons is RecordDiverged or ResetDiverged, so it passed every server-side check",
         "every divergence result of bepu in aot is WithinBounds",
+        "bepu's divergence results in aot cover every stream compared on each required build: node-aot 2, chromium-worker-aot 2",
         "bepu wins with NonExact"
       ]
     }

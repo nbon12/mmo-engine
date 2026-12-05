@@ -33,8 +33,9 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Decision;
 /// committed. So each case's report is also read here as plain JSON, and the rule of contracts/decision-record.md is
 /// applied to it by this class's own reference (<see cref="Rule"/>: the candidates' statuses in the mode, each Qualified
 /// candidate's cost c, <c>browser[m].stepCost[chromium-worker, vehicles 1].meanMicros</c>, and Brotli bytes d,
-/// <c>browser[m].download.brotliBytes</c>, as <see cref="decimal"/>; Bepu's divergence verdicts in the mode; the band
-/// <c>decision.tieBand</c> of <c>simcore/vehicles/selection.json</c>, 0.1). The record must give that reference's outcome,
+/// <c>browser[m].download.brotliBytes</c>, as <see cref="decimal"/>; Bepu's divergence verdicts in the mode and the streams
+/// each required build compared; the band the report's own <c>tieBand</c>, as <c>decide</c> reads it, which every fixture
+/// report gives as 0.1, the 1.10 × L of US3). The record must give that reference's outcome,
 /// winner, branch and tied sets in every mode, and the contract's other members (statuses and reasons, deciding numbers,
 /// provenance, fingerprint, evidence, provisional flag, <c>gate9</c>, amendment candidates) as the report gives them. Each
 /// row then checks that its report really is the scenario it covers (the Given, read from the report) and that the record
@@ -89,6 +90,15 @@ public sealed partial class DecisionRuleTests
     private const string RecordDiverged = "RecordDiverged";
     private const string ResetDiverged = "ResetDiverged";
     private const string ReportSuffix = ".report.json";
+
+    /// <summary><see cref="Undecidable"/>'s changes: the mode's browser build unmeasured (<c>produced</c> false with a reason).</summary>
+    private const string Unmeasured = "unmeasured";
+
+    /// <summary><see cref="Undecidable"/>'s changes: the Chromium Worker step cost at 1 vehicle (c) removed.</summary>
+    private const string NoDecidingCost = "no chromium-worker step cost at 1 vehicle";
+
+    /// <summary><see cref="Undecidable"/>'s changes: <c>download.brotliBytes</c> (d) removed.</summary>
+    private const string NoBrotliBytes = "no Brotli bytes";
     private const string ExpectedSuffix = ".expected.json";
 
     /// <summary>The record's <c>conditionalOn</c> when the choice is conditional (contracts/decision-record.md, Record).</summary>
@@ -110,6 +120,15 @@ public sealed partial class DecisionRuleTests
 
     /// <summary>What <c>gate9.statement</c> adds when some mode, not every mode, is BitExact (contracts/decision-record.md, <c>gate9</c>).</summary>
     private const string WouldBeMet = "would be met once gate 9 picks";
+
+    /// <summary>A divergence gap: every result of Bepu on the row's build removed.</summary>
+    private const string BuildWithoutResults = "build without results";
+
+    /// <summary>A divergence gap: Bepu's result for one stream on the row's build removed.</summary>
+    private const string StreamWithoutAResult = "stream without a result";
+
+    /// <summary>A divergence gap: the row's build counting more streams compared than Bepu has results for there.</summary>
+    private const string MoreStreamsCompared = "more streams compared";
 
     /// <summary>A stream path no repository holds, which <see cref="TheRecordsFingerprintIsTheReports"/> adds to a copy's fingerprint.</summary>
     private const string NoRepositoryStream = "simcore/vehicles/streams/zz-no-repository/no-such-stream.mmrs";
@@ -213,13 +232,6 @@ public sealed partial class DecisionRuleTests
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
     };
 
-    /// <summary>The selection configuration's <c>decision.tieBand</c>, read once from the committed file.</summary>
-    private static readonly Lazy<decimal> Band = new(() =>
-    {
-        using var document = JsonDocument.Parse(RepoPaths.ReadAllText("simcore", "vehicles", "selection.json"));
-        return document.RootElement.GetProperty("decision").GetProperty("tieBand").GetDecimal();
-    });
-
     /// <summary>One row per case of contracts/decision-record.md#fixture-reports, by name.</summary>
     public static TheoryData<string> Cases => [.. CaseNames];
 
@@ -258,11 +270,11 @@ public sealed partial class DecisionRuleTests
     [MemberData(nameof(Cases))]
     public void EachFixtureReportGivesItsExpectedRecord(string name)
     {
-        Assert.Equal(0.1m, Band.Value);
         var reportJson = ReadFixtureText(name + ReportSuffix);
         var expectedBytes = ReadFixtureBytes(name + ExpectedSuffix);
         AssertValid(name + ReportSuffix, reportJson);
         var report = ReportView.Parse(name, reportJson);
+        Assert.True(report.TieBand == 0.1m, $"{name}{ReportSuffix}'s tieBand is {report.TieBand}; US3's scenarios tie at 1.10 × L, a band of 0.1");
         var decisions = report.Modes.Select(mode => Rule(report, mode)).ToArray();
 
         using var work = TempDirectories.Create("decision-rule");
@@ -378,6 +390,273 @@ public sealed partial class DecisionRuleTests
     }
 
     /// <summary>
+    /// Rows <c>(case, mode, change, build, the step that ends the mode)</c> for
+    /// <see cref="BepuWithoutAResultOnEveryStreamAndRequiredBuildIsNone"/>: a NonExact mode's report copied with Bepu's
+    /// divergence results on one required build removed, with one stream's result removed on a build, or with a build's
+    /// status counting more streams compared than it has results for.
+    /// </summary>
+    public static TheoryData<string, string, string, string, string> MissingDivergence => new()
+    {
+        {
+            "nonexact-bepu", "aot", BuildWithoutResults, "chromium-worker-aot",
+            "bepu has no divergence result on chromium-worker-aot in aot, so its divergence is not within bounds on every required build"
+        },
+        {
+            "nonexact-bepu", "interp-prebuilt", StreamWithoutAResult, "node-interp",
+            "bepu has divergence results on node-interp in interp-prebuilt for 1 of the 2 streams compared there, so its divergence is not within bounds on every stream"
+        },
+        {
+            "nonexact-bepu", "interp-relinked", MoreStreamsCompared, "chromium-worker-relinked",
+            "bepu has divergence results on chromium-worker-relinked in interp-relinked for 2 of the 64 streams compared there, so its divergence is not within bounds on every stream"
+        },
+        {
+            "mixed-mode", "aot", BuildWithoutResults, "node-aot",
+            "bepu has no divergence result on node-aot in aot, so its divergence is not within bounds on every required build"
+        },
+    };
+
+    /// <summary>
+    /// Rows <c>(case, the copy's tieBand, costTied, brotliTied or null, winner, every mode's steps)</c> for
+    /// <see cref="TheBandIsTheReportsTieBand"/>: a band boundary case decided with another band than the committed 0.1.
+    /// </summary>
+    public static TheoryData<string, string, string[], string[]?, string, string[]> OtherBands => new()
+    {
+        {
+            "cost-100-110", "0.05", [Jolt], null, Jolt,
+            ["Qualified: bepu, jolt", "lowest cost jolt 100.000 µs; ties up to 105 µs: jolt", "jolt wins"]
+        },
+        {
+            "cost-100-110.01", "0.2", [Bepu, Jolt], [Jolt], Jolt,
+            ["Qualified: bepu, jolt", "lowest cost bepu 100.000 µs; ties up to 120 µs: bepu, jolt", "fewest Brotli bytes jolt 400000; ties up to 480000: jolt", "jolt wins"]
+        },
+        {
+            "brotli-100-110", "0.05", [Bepu, Jolt], [Bepu], Bepu,
+            ["Qualified: bepu, jolt", "lowest cost jolt 80.000 µs; ties up to 84 µs: bepu, jolt", "fewest Brotli bytes bepu 500000; ties up to 525000: bepu", "bepu wins"]
+        },
+    };
+
+    /// <summary>
+    /// FR-026 step 2: Bepu wins NonExact only when "its divergence (FR-022) is within bounds on every stream and required
+    /// build of that mode" (US3 scenario 4); otherwise the mode's outcome is None (step 3). Given a copy of the row's
+    /// committed report, NonExact in the row's mode, in which Bepu is still Diverged with no qualifier and every divergence
+    /// result it still has in the mode is <c>WithinBounds</c>, but the row's build has no result at all, or a result for
+    /// fewer streams than it compared (one stream's result removed, or its status counting 14 named and 50 generated
+    /// streams against two results), When <c>vehicles decide</c> runs on the copy, Then it exits 0, the mode's outcome is
+    /// None with no winner, its steps end with the row's step naming the build and then <c>no winner</c>, every other mode
+    /// keeps the committed record's outcome, and the record follows this class's reference rule on the copy.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MissingDivergence))]
+    public void BepuWithoutAResultOnEveryStreamAndRequiredBuildIsNone(string name, string mode, string change, string build, string step)
+    {
+        var reportJson = ReadFixtureText(name + ReportSuffix);
+        var committed = ParseElement(ReadFixtureBytes(name + ExpectedSuffix));
+        Assert.Equal($"{NonExact} {Bepu}", RecordOutcome(committed, mode));
+        var copy = Mutate(reportJson, root => LeaveADivergenceGap(root, mode, change, build));
+        AssertValid($"{name} with {change} on {build}", copy);
+
+        // Given: Bepu Diverged with no qualifier, every remaining result within bounds; only the coverage of the row's build
+        // falls short.
+        var report = ReportView.Parse(name + " with a divergence gap", copy);
+        AssertNoQualifier(name, report, mode);
+        Assert.Equal(Diverged, report.StatusOf(Bepu, mode));
+        AssertBepuWithinBounds(name, report, mode);
+        var compared = Assert.Single(report.StreamsCompared(Bepu, mode), entry => entry.Build == build).Compared;
+        var measured = report.MeasuredStreams(Bepu, mode, build);
+        Assert.True(measured < System.Math.Max(1, compared), $"{name}: bepu still has results for {measured} of the {compared} streams {build} compared in {mode}");
+        var decisions = report.Modes.Select(m => Rule(report, m)).ToArray();
+
+        using var work = TempDirectories.Create("decision-divergence-gap");
+        var reportPath = work.Combine(name + ReportSuffix);
+        File.WriteAllText(reportPath, copy, new UTF8Encoding(false));
+        var (bytes, _) = Decide($"{name} with {change} on {build}", reportPath, work.Combine(name + ".decision.json"));
+        var record = ParseElement(bytes);
+
+        Assert.Equal($"{None} -", RecordOutcome(record, mode));
+        Assert.Equal(
+            [
+                "no candidate is Qualified",
+                "bepu is Diverged: each of its reasons is RecordDiverged or ResetDiverged, so it passed every server-side check",
+                $"every divergence result of bepu in {mode} is WithinBounds",
+                step,
+                "no winner",
+            ],
+            StringArray(RecordReasoning(record, mode), "steps", $"{name}: reasoning {mode}"));
+        foreach (var other in report.Modes.Where(m => m != mode))
+        {
+            Assert.Equal(RecordOutcome(committed, other), RecordOutcome(record, other));
+        }
+
+        Assert.Equal(None, decisions.Single(d => d.Mode == mode).Outcome);
+        AssertRecordFollowsTheRule(report, record, decisions);
+    }
+
+    /// <summary>
+    /// FR-026 ("The factor is 1 plus the selection configuration's tie band") and contracts/decision-record.md: "band = the
+    /// report's <c>tieBand</c> [...] so <c>decide</c> reads the band from the report and never from the repository". Given a
+    /// copy of the row's band boundary report whose <c>tieBand</c> is the row's (0.05 or 0.2) instead of the committed 0.1
+    /// and of <c>simcore/vehicles/selection.json</c>'s, When <c>vehicles decide</c> runs on the copy, Then in every mode the
+    /// tied sets, the thresholds the steps state and the winner follow the copy's band: <c>cost-100-110</c> at 0.05 ties
+    /// only Jolt (105 µs), <c>cost-100-110.01</c> at 0.2 ties both and the Brotli band (480000 bytes) picks Jolt, and
+    /// <c>brotli-100-110</c> at 0.05 picks Bepu by Brotli bytes (525000); and the record differs from the committed one, so a
+    /// <c>decide</c> that used 0.1 or read the repository's band would fail.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(OtherBands))]
+    public void TheBandIsTheReportsTieBand(string name, string band, string[] costTied, string[]? brotliTied, string winner, string[] steps)
+    {
+        var value = decimal.Parse(band, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture);
+        var copy = Mutate(ReadFixtureText(name + ReportSuffix), root => root["tieBand"] = JsonValue.Create(value));
+        AssertValid($"{name} with tieBand {band}", copy);
+        var report = ReportView.Parse($"{name} with tieBand {band}", copy);
+        Assert.Equal(value, report.TieBand);
+        var committed = ParseElement(ReadFixtureBytes(name + ExpectedSuffix));
+        var decisions = report.Modes.Select(mode => Rule(report, mode)).ToArray();
+
+        using var work = TempDirectories.Create("decision-band");
+        var reportPath = work.Combine(name + ReportSuffix);
+        File.WriteAllText(reportPath, copy, new UTF8Encoding(false));
+        var (bytes, _) = Decide($"{name} with tieBand {band}", reportPath, work.Combine(name + ".decision.json"));
+        var record = ParseElement(bytes);
+
+        foreach (var mode in report.Modes)
+        {
+            Assert.Equal($"{BitExact} {winner}", RecordOutcome(record, mode));
+            Assert.Equal(Sorted(costTied), RecordSet(record, mode, "costTied"));
+            var reasoning = RecordReasoning(record, mode);
+            if (brotliTied is null)
+            {
+                Assert.Equal(JsonValueKind.Null, reasoning.GetProperty("brotliTied").ValueKind);
+            }
+            else
+            {
+                Assert.Equal(Sorted(brotliTied), RecordSet(record, mode, "brotliTied"));
+            }
+
+            Assert.Equal(steps, StringArray(reasoning, "steps", $"{name}: reasoning {mode}"));
+            Assert.NotEqual(
+                StringArray(RecordReasoning(committed, mode), "steps", $"{name}: committed reasoning {mode}"),
+                StringArray(reasoning, "steps", $"{name}: reasoning {mode}"));
+        }
+
+        AssertRecordFollowsTheRule(report, record, decisions);
+    }
+
+    /// <summary>
+    /// Rows <c>(case, the candidates changed, the modes changed, the change, the problems in order)</c> for
+    /// <see cref="AReportTheRuleCannotDecideGivesItsProblemsAndNoRecord"/>: a Qualified candidate without c (its mode
+    /// unmeasured, or its step costs without the Chromium Worker one at 1 vehicle), every candidate without c in one mode,
+    /// and a cost-tied candidate without d in one mode and in every mode.
+    /// </summary>
+    public static TheoryData<string, string[], string[], string, string[]> Undecidable => new()
+    {
+        {
+            "cheapest-wins", [Jolt], ["interp-prebuilt"], Unmeasured,
+            ["candidates[1].browser: has no interp-prebuilt stepCost meanMicros for chromium-worker at 1 vehicle, which the decision rule compares between Qualified candidates"]
+        },
+        {
+            "cheapest-wins", [Jolt], ["interp-relinked"], NoDecidingCost,
+            ["candidates[1].browser: has no interp-relinked stepCost meanMicros for chromium-worker at 1 vehicle, which the decision rule compares between Qualified candidates"]
+        },
+        {
+            "cheapest-wins", [Bepu, Jolt, Rapier], ["aot"], Unmeasured,
+            [
+                "candidates[0].browser: has no aot stepCost meanMicros for chromium-worker at 1 vehicle, which the decision rule compares between Qualified candidates",
+                "candidates[1].browser: has no aot stepCost meanMicros for chromium-worker at 1 vehicle, which the decision rule compares between Qualified candidates",
+                "candidates[2].browser: has no aot stepCost meanMicros for chromium-worker at 1 vehicle, which the decision rule compares between Qualified candidates",
+            ]
+        },
+        {
+            "cost-tie-brotli-decides", [Bepu], ["interp-prebuilt"], NoBrotliBytes,
+            ["candidates[0].browser: has no interp-prebuilt download.brotliBytes, which the decision rule compares between cost-tied candidates"]
+        },
+        {
+            "cost-tie-brotli-decides", [Bepu], ["interp-prebuilt", "interp-relinked", "aot"], NoBrotliBytes,
+            [
+                "candidates[0].browser: has no interp-prebuilt download.brotliBytes, which the decision rule compares between cost-tied candidates",
+                "candidates[0].browser: has no interp-relinked download.brotliBytes, which the decision rule compares between cost-tied candidates",
+                "candidates[0].browser: has no aot download.brotliBytes, which the decision rule compares between cost-tied candidates",
+            ]
+        },
+    };
+
+    /// <summary>
+    /// contracts/decision-record.md: "A report the rule cannot decide [...]: two or more Qualified candidates in a mode where
+    /// one has no c [...], or a cost-tied set of two or more where one has no d [...]. The rule never guesses a value a
+    /// measurement did not give". Given a copy of the row's committed fixture report in which, in each of the row's modes,
+    /// the row's candidates are among two or more Qualified candidates (for a c row) or among a cost-tied set of two or
+    /// more (for a d row) in the committed record, and have lost the value the rule compares there (the mode's browser
+    /// build unmeasured, its Chromium Worker step cost at 1 vehicle removed, or its Brotli bytes removed), When
+    /// <c>DecisionRule.Decide</c> is applied to the copy, Then it gives no record and exactly the row's problem lines, one
+    /// per candidate and mode in mode order and then candidate order. The rule is given the copy directly, so the rows stay
+    /// whatever the selection report's validation later refuses first (tasks.md T106); the command's exit 1 and its empty
+    /// <c>--out</c> are <c>VehiclesDecideCommandTests.AReportTheRuleCannotDecideExitsOneAndWritesNothing</c>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Undecidable))]
+    public void AReportTheRuleCannotDecideGivesItsProblemsAndNoRecord(string name, string[] candidates, string[] modes, string change, string[] problems)
+    {
+        var committed = ParseElement(ReadFixtureBytes(name + ExpectedSuffix));
+        var set = change == NoBrotliBytes ? "costTied" : "qualified";
+        foreach (var mode in modes)
+        {
+            var members = RecordSet(committed, mode, set);
+            Assert.True(
+                members.Length >= 2 && candidates.All(candidate => members.Contains(candidate, StringComparer.Ordinal)),
+                $"{name}: {string.Join(", ", candidates)} should be among two or more {set} candidates in {mode}; the committed record's {set} is {string.Join(", ", members)}");
+        }
+
+        var copy = Mutate(ReadFixtureText(name + ReportSuffix), root =>
+        {
+            var entries = Assert.IsType<JsonArray>(root["candidates"]);
+            foreach (var candidate in candidates)
+            {
+                var entry = Assert.Single(entries.OfType<JsonObject>(), c => c["candidate"]?.GetValue<string>() == candidate);
+                var browser = Assert.IsType<JsonArray>(entry["browser"]);
+                foreach (var mode in modes)
+                {
+                    var index = browser.Select((b, i) => (b, i)).Single(pair => pair.b?["mode"]?.GetValue<string>() == mode).i;
+                    var build = Assert.IsType<JsonObject>(browser[index]);
+                    switch (change)
+                    {
+                        case Unmeasured:
+                            browser[index] = new JsonObject
+                            {
+                                ["mode"] = mode,
+                                ["produced"] = false,
+                                ["reason"] = "the browser build of this mode was not produced for this test",
+                                ["download"] = null,
+                                ["startup"] = null,
+                                ["stepCost"] = null,
+                            };
+                            break;
+
+                        case NoDecidingCost:
+                            {
+                                var costs = Assert.IsType<JsonArray>(build["stepCost"]);
+                                var deciding = Assert.Single(costs.OfType<JsonObject>(), c => c["runtime"]?.GetValue<string>() == "chromium-worker" && c["vehicles"]?.GetValue<int>() == 1);
+                                Assert.True(costs.Remove(deciding));
+                                break;
+                            }
+
+                        case NoBrotliBytes:
+                            Assert.True(Assert.IsType<JsonObject>(build["download"]).Remove("brotliBytes"), $"{name}: {candidate}'s {mode} download should hold brotliBytes");
+                            break;
+
+                        default:
+                            throw new ArgumentOutOfRangeException(nameof(change), change, "Unknown change.");
+                    }
+                }
+            }
+        });
+
+        var result = DecisionRule.Decide(ParseElement(copy));
+
+        Assert.True(result.Record is null, $"{name} with {change} for {string.Join(", ", candidates)} in {string.Join(", ", modes)} gave a record; the rule cannot decide it");
+        Assert.Equal(problems, result.Problems.ToArray());
+    }
+
+    /// <summary>
     /// contracts/decision-record.md#fixture-reports: "The folder holds exactly the 24 cases below and no other
     /// <c>&lt;case&gt;.report.json</c>". Given <c>simcore/vehicles/fixtures/decision/</c>, When its files outside
     /// <c>evidence/</c> are listed, Then the cases of its <c>&lt;case&gt;.report.json</c> files and of its
@@ -454,11 +733,13 @@ public sealed partial class DecisionRuleTests
 
     /// <summary>
     /// The decision rule in <paramref name="mode"/> (contracts/decision-record.md, "The rule, per mode"), applied to the
-    /// report read as plain JSON with the committed band: Q the real candidates Qualified in the mode; L_c the lowest cost
-    /// among Q and T_c those whose cost x ≤ (1 + band) × L_c; one member wins; else L_d the fewest Brotli bytes among T_c
-    /// and T_d those whose bytes x ≤ (1 + band) × L_d; one member wins; else the lowest cost, then the fewest bytes, then
-    /// the order Bepu, Jolt, Rapier; BitExact. Otherwise Bepu NonExact when it is Diverged in the mode and every one of its
-    /// divergence results in the mode is <c>WithinBounds</c>. Otherwise None.
+    /// report read as plain JSON with the report's own band, its <c>tieBand</c>: Q the real candidates Qualified in the
+    /// mode; L_c the lowest cost among Q and T_c those whose cost x ≤ (1 + band) × L_c; one member wins; else L_d the fewest
+    /// Brotli bytes among T_c and T_d those whose bytes x ≤ (1 + band) × L_d; one member wins; else the lowest cost, then
+    /// the fewest bytes, then the order Bepu, Jolt, Rapier; BitExact. Otherwise Bepu NonExact when it is Diverged in the
+    /// mode, every one of its divergence results in the mode is <c>WithinBounds</c>, and each build of its status in the mode
+    /// has a result for at least one stream and for as many streams as that build compared (<c>streams.named</c> plus
+    /// <c>streams.generated</c>): FR-026's "within bounds on every stream and required build of that mode". Otherwise None.
     /// </summary>
     private static ModeDecision Rule(ReportView report, string mode)
     {
@@ -477,7 +758,7 @@ public sealed partial class DecisionRuleTests
                 brotli[candidate] = d.Value;
             }
 
-            var factor = 1m + Band.Value;
+            var factor = 1m + report.TieBand;
             var lowestCost = qualified.Min(candidate => cost[candidate]);
             var costTied = qualified.Where(candidate => cost[candidate] <= factor * lowestCost).ToArray();
             if (costTied.Length == 1)
@@ -507,7 +788,7 @@ public sealed partial class DecisionRuleTests
             Assert.True(
                 divergence.Length > 0,
                 $"{report.Name}: bepu is Diverged in {mode} with no qualifier, but the report holds no divergence result of bepu in {mode}, so the rule's every-result-within-bounds condition has nothing to judge");
-            if (divergence.All(result => StringOf(result, "verdict") == WithinBounds))
+            if (divergence.All(result => StringOf(result, "verdict") == WithinBounds) && BepuCoversEveryStream(report, mode))
             {
                 return new ModeDecision(mode, "nonExactBepu", NonExact, Bepu, qualified, null, null, null, null, false, none, none);
             }
@@ -936,6 +1217,7 @@ public sealed partial class DecisionRuleTests
                     Assert.Equal(Diverged, report.StatusOf(Bepu, mode));
                     Assert.All(Codes(report.Reasons(Bepu, mode)), code => Assert.Contains(code, CrossBuildCodes));
                     AssertBepuWithinBounds(name, report, mode);
+                    AssertBepuCoversEveryStream(name, report, mode);
                 }
 
                 Assert.True(record.GetProperty("provisional").GetProperty("flag").GetBoolean(), $"{name}: the record is not provisional");
@@ -1004,6 +1286,7 @@ public sealed partial class DecisionRuleTests
                         Assert.Contains(LicenseNotAllowed, codes);
                         Assert.Contains(RecordDiverged, codes);
                         AssertBepuWithinBounds(name, report, mode);
+                        AssertBepuCoversEveryStream(name, report, mode);
                     }
 
                     var listed = record.GetProperty("amendmentCandidates").EnumerateArray().Select(entry => AmendmentKey(entry, StringOf(entry, "neededBy"))).ToArray();
@@ -1050,6 +1333,7 @@ public sealed partial class DecisionRuleTests
                     if (mode == "aot")
                     {
                         AssertBepuWithinBounds(name, report, mode);
+                        AssertBepuCoversEveryStream(name, report, mode);
                     }
                     else
                     {
@@ -1163,8 +1447,9 @@ public sealed partial class DecisionRuleTests
         }
 
         // The deciding values, and the numbers a step may cite beside them, are none of the distractors.
-        var factor = 1m + Band.Value;
-        var allowed = new List<decimal> { Band.Value, factor, Band.Value * 100m, 1m, 16m, 64m, factor * decision.LowestCost!.Value };
+        var band = report.TieBand;
+        var factor = 1m + band;
+        var allowed = new List<decimal> { band, factor, band * 100m, 1m, 16m, 64m, factor * decision.LowestCost!.Value };
         allowed.AddRange(qualified.Select(candidate => decision.Cost[candidate]));
         allowed.AddRange(qualified.Select(candidate => decision.Brotli[candidate]));
         if (decision.LowestBrotli is { } lowestBrotli)
@@ -1298,6 +1583,26 @@ public sealed partial class DecisionRuleTests
         Assert.All(divergence, result => Assert.Equal(WithinBounds, StringOf(result, "verdict")));
     }
 
+    /// <summary>
+    /// The second half of FR-026's NonExact condition, "on every stream and required build of that mode": each build of
+    /// Bepu's status in <paramref name="mode"/> has a divergence result for at least one stream and for as many streams as
+    /// it compared.
+    /// </summary>
+    private static void AssertBepuCoversEveryStream(string name, ReportView report, string mode)
+    {
+        foreach (var (build, compared) in report.StreamsCompared(Bepu, mode))
+        {
+            var measured = report.MeasuredStreams(Bepu, mode, build);
+            Assert.True(
+                measured >= System.Math.Max(1, compared),
+                $"{name}: bepu has divergence results on {build} in {mode} for {measured} streams; that build compared {compared}");
+        }
+    }
+
+    /// <summary>Whether <see cref="AssertBepuCoversEveryStream"/> holds, for the reference rule.</summary>
+    private static bool BepuCoversEveryStream(ReportView report, string mode) =>
+        report.StreamsCompared(Bepu, mode).All(entry => report.MeasuredStreams(Bepu, mode, entry.Build) >= System.Math.Max(1, entry.Compared));
+
     private static void AssertConditional(string name, JsonElement record)
     {
         Assert.True(record.GetProperty("conditional").GetBoolean(), $"{name}: the record is not conditional");
@@ -1374,6 +1679,46 @@ public sealed partial class DecisionRuleTests
         var root = Assert.IsType<JsonObject>(JsonNode.Parse(json));
         change(root);
         return root.ToJsonString(Indented) + "\n";
+    }
+
+    /// <summary>
+    /// Bepu's divergence in <paramref name="mode"/> made to fall short on <paramref name="build"/>: every result there
+    /// removed, its <c>vseed-007</c> result removed, or its status counting 14 named and 50 generated streams compared.
+    /// </summary>
+    private static void LeaveADivergenceGap(JsonObject root, string mode, string change, string build)
+    {
+        var bepu = Assert.Single(Assert.IsType<JsonArray>(root["candidates"]).OfType<JsonObject>(), c => c["candidate"]?.GetValue<string>() == Bepu);
+        var divergence = Assert.IsType<JsonArray>(bepu["divergence"]);
+        bool OnBuild(JsonObject result) => result["mode"]?.GetValue<string>() == mode && result["build"]?.GetValue<string>() == build;
+        switch (change)
+        {
+            case BuildWithoutResults:
+                {
+                    var removed = divergence.OfType<JsonObject>().Where(OnBuild).ToArray();
+                    Assert.NotEmpty(removed);
+                    foreach (var result in removed)
+                    {
+                        divergence.Remove(result);
+                    }
+
+                    break;
+                }
+
+            case StreamWithoutAResult:
+                divergence.Remove(Assert.Single(divergence.OfType<JsonObject>(), result => OnBuild(result) && result["stream"]?.GetValue<string>() == "vseed-007"));
+                break;
+
+            case MoreStreamsCompared:
+                {
+                    var status = Assert.Single(Assert.IsType<JsonArray>(bepu["statuses"]).OfType<JsonObject>(), s => s["mode"]?.GetValue<string>() == mode);
+                    var entry = Assert.Single(Assert.IsType<JsonArray>(status["builds"]).OfType<JsonObject>(), b => b["build"]?.GetValue<string>() == build);
+                    entry["streams"] = new JsonObject { ["named"] = 14, ["generated"] = 50 };
+                    break;
+                }
+
+            default:
+                throw new ArgumentOutOfRangeException(nameof(change), change, "not a divergence gap of this test");
+        }
     }
 
     /// <summary>Both fixtures Qualified in every mode, with every step cost 0.001 µs and 1 Brotli byte, below any real candidate's.</summary>
@@ -1647,6 +1992,9 @@ public sealed partial class DecisionRuleTests
 
         public string[] CandidateNames { get; }
 
+        /// <summary>The report's <c>tieBand</c>, the band <c>decide</c> applies.</summary>
+        public decimal TieBand => Root.GetProperty("tieBand").GetDecimal();
+
         public static ReportView Parse(string name, string json) => new(name, ParseElement(json));
 
         public JsonElement Candidate(string candidate) => _candidates[candidate];
@@ -1720,6 +2068,20 @@ public sealed partial class DecisionRuleTests
             Candidate(candidate).TryGetProperty("divergence", out var divergence) && divergence.ValueKind == JsonValueKind.Array
                 ? [.. divergence.EnumerateArray().Where(result => StringOf(result, "mode") == mode)]
                 : [];
+
+        /// <summary>Each build of the candidate's status in <paramref name="mode"/>, with <c>streams.named</c> plus <c>streams.generated</c>.</summary>
+        public (string Build, int Compared)[] StreamsCompared(string candidate, string mode) =>
+        [
+            .. Status(candidate, mode).GetProperty("builds").EnumerateArray().Select(entry => (
+                StringOf(entry, "build") ?? string.Empty,
+                entry.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Object
+                    ? streams.GetProperty("named").GetInt32() + streams.GetProperty("generated").GetInt32()
+                    : 0)),
+        ];
+
+        /// <summary>The distinct streams of the candidate's divergence results on <paramref name="build"/> in <paramref name="mode"/>.</summary>
+        public int MeasuredStreams(string candidate, string mode, string build) =>
+            Divergence(candidate, mode).Where(result => StringOf(result, "build") == build).Select(result => StringOf(result, "stream")).Distinct(StringComparer.Ordinal).Count();
 
         public string? CheckVerdict(string candidate, string scenario) =>
             Candidate(candidate).TryGetProperty("checks", out var checks) && checks.ValueKind == JsonValueKind.Array

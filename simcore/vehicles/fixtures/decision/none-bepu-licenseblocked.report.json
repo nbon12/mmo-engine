@@ -311,24 +311,24 @@
               "build": "node-interp",
               "result": "Match",
               "streams": {
-                "named": 14,
-                "generated": 50
+                "named": 1,
+                "generated": 1
               }
             },
             {
               "build": "node-interp-nojit",
               "result": "Match",
               "streams": {
-                "named": 14,
-                "generated": 50
+                "named": 1,
+                "generated": 1
               }
             },
             {
               "build": "chromium-worker",
               "result": "Diverged",
               "streams": {
-                "named": 14,
-                "generated": 50
+                "named": 1,
+                "generated": 1
               }
             }
           ],
@@ -377,24 +377,24 @@
               "build": "node-interp-relinked",
               "result": "Match",
               "streams": {
-                "named": 14,
-                "generated": 50
+                "named": 1,
+                "generated": 1
               }
             },
             {
               "build": "node-interp-relinked-nojit",
               "result": "Match",
               "streams": {
-                "named": 14,
-                "generated": 50
+                "named": 1,
+                "generated": 1
               }
             },
             {
               "build": "chromium-worker-relinked",
               "result": "Diverged",
               "streams": {
-                "named": 14,
-                "generated": 50
+                "named": 1,
+                "generated": 1
               }
             }
           ],
@@ -443,16 +443,16 @@
               "build": "node-aot",
               "result": "Match",
               "streams": {
-                "named": 14,
-                "generated": 50
+                "named": 1,
+                "generated": 1
               }
             },
             {
               "build": "chromium-worker-aot",
               "result": "Diverged",
               "streams": {
-                "named": 14,
-                "generated": 50
+                "named": 1,
+                "generated": 1
               }
             }
           ],

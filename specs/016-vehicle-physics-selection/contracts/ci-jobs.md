@@ -113,8 +113,11 @@ passes with `decision record: none` when no record is committed; it then emits t
 | Gate plan | Legs |
 | --- | --- |
 | `NoRecord`, or `None` in every mode | no legs: the plan job writes the outcome to the job summary, and `vehicle-agreement` and `vehicle-winner-checks` are skipped |
-| `BitExact` | one leg per mode the record names a winner for; `vehicle-winner-checks` runs |
-| `NonExact` | the same legs, running the NonExact gate and printing the provisional flag in the log and summary |
+| `BitExact` | one leg per mode the record names a winner for, each with `outcome` `BitExact`; `vehicle-winner-checks` runs |
+| `NonExact` | one leg per mode the record names a winner for, each with its own mode's `outcome`: a NonExact leg runs the NonExact gate, and a BitExact leg (a conditional record that is BitExact in another mode) the BitExact gate; the plan job prints the provisional flag in the log and summary; `vehicle-winner-checks` runs |
+
+Each leg is gated by its own `outcome` (`matrix.leg.outcome`), never by the top-level `gate`, which only summarizes
+the legs (FR-029: "A conditional record gates each mode's winner in that mode").
 
 Each mode leg (`fail-fast: false`, `timeout-minutes: 15`):
 
@@ -126,15 +129,16 @@ Each mode leg (`fail-fast: false`, `timeout-minutes: 15`):
    the winner is `bepu`.
 4. The mode's required builds: Node runs with `AGREEMENT_BUILD` and the Chromium Worker with
    `AGREEMENT_MODE`.
-5. BitExact: `simcore agreement compare --work "$WORK" --require <the mode's builds> --summary
+5. A leg whose `outcome` is BitExact: `simcore agreement compare --work "$WORK" --require <the mode's builds> --summary
    "$GITHUB_STEP_SUMMARY"`, which fails on any divergent step (FR-029).
-   NonExact: `simcore streams verify --engine bepu` with the step-level pin (a missed committed hash fails),
+   A leg whose `outcome` is NonExact (its engine is always Bepu, the NonExact branch's):
+   `simcore streams verify --engine <the leg's engine>` with the step-level pin (a missed committed hash fails),
    `simcore vehicles divergence --work "$WORK" --require <builds>` (a bound exceeded fails) and
    `simcore agreement compare --work "$WORK" --require <builds> --compare v1-part` (any divergent step of
    the version 1 part hash fails), with the provisional flag echoed to the log and summary.
 
-`vehicle-winner-checks` (15 minutes) runs `simcore vehicles checks --engine <winner>` and `simcore
-vehicles lockcount --engine <winner>` (under `LD_PRELOAD` for a native winner, with the step-level pin for a
+`vehicle-winner-checks` (15 minutes) runs, for each distinct winner of the plan's legs, `simcore vehicles checks --engine
+<winner>` and `simcore vehicles lockcount --engine <winner>` (under `LD_PRELOAD` for a native winner, with the step-level pin for a
 Bepu winner) and fails on any failed check: the winner's checks are a real test on `main` (US1 scenario
 14).
 

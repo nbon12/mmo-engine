@@ -24,9 +24,10 @@ public sealed record DecisionResult(DecisionRecord? Record, IReadOnlyList<string
 /// the report's <c>tieBand</c> (the selection configuration's <c>decision.tieBand</c> when the run started). x ties with the
 /// lowest value L when x ≤ (1 + band) × L. Qualified candidates: the cost-tied set; one member wins; else the Brotli-tied
 /// set within it; one member wins; else the lowest cost, then the fewest Brotli bytes, then the order Bepu, Jolt, Rapier
-/// (rule step 1.4); BitExact. Otherwise Bepu wins NonExact when it is Diverged in m and holds at least one divergence result
-/// in m, every one <c>WithinBounds</c> (FR-026's "within bounds on every stream and required build": a mode with no result
-/// measured has nothing within bounds). Otherwise None.
+/// (rule step 1.4); BitExact. Otherwise Bepu wins NonExact when it is Diverged in m, every one of its divergence results in
+/// m is <c>WithinBounds</c>, and on each of m's required builds it has a result for every stream that build compared (its
+/// status's <c>streams.named</c> plus <c>streams.generated</c>), and at least one (FR-026's "within bounds on every stream
+/// and required build": a build or a stream with no result measured has nothing within bounds). Otherwise None.
 /// </para>
 /// <para>
 /// Only the real candidates take part (<c>candidates</c>); <c>fixtures</c> and <c>fixtureInputs</c> are never read, except
@@ -256,6 +257,37 @@ public static class DecisionRule
         }
 
         steps.Add($"every divergence result of {EngineCatalog.Bepu} in {mode} is {WithinBounds}");
+
+        // FR-026: within bounds "on every stream and required build of that mode". Each required build needs a result for
+        // every stream it compared (its status's streams, named and generated); a build or a stream with none has nothing
+        // within bounds.
+        var covered = new List<string>();
+        foreach (var build in StatusTable.RequiredBuilds(mode))
+        {
+            var measured = results
+                .Where(result => Text(result, "build") == build)
+                .Select(result => Text(result, "stream"))
+                .Distinct(StringComparer.Ordinal)
+                .Count();
+            var compared = bepu.StreamsCompared(mode, build);
+            if (measured == 0)
+            {
+                steps.Add($"{EngineCatalog.Bepu} has no divergence result on {build} in {mode}, so its divergence is not within bounds on every required build");
+                return NoneDecision(mode, steps);
+            }
+
+            if (measured < compared)
+            {
+                steps.Add(string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"{EngineCatalog.Bepu} has divergence results on {build} in {mode} for {measured} of the {compared} streams compared there, so its divergence is not within bounds on every stream"));
+                return NoneDecision(mode, steps);
+            }
+
+            covered.Add(string.Create(CultureInfo.InvariantCulture, $"{build} {measured}"));
+        }
+
+        steps.Add($"{EngineCatalog.Bepu}'s divergence results in {mode} cover every stream compared on each required build: {string.Join(", ", covered)}");
         steps.Add($"{EngineCatalog.Bepu} wins with {DecisionOutcome.NonExact}");
         return new ModeDecision(mode, DecisionBranch.NonExactBepu, DecisionOutcome.NonExact, EngineCatalog.Bepu, [], null, null, null, null, null, steps);
     }
@@ -406,6 +438,28 @@ public static class DecisionRule
                 ? NumberOf(download, "brotliBytes")
                 : null;
 
+        /// <summary>
+        /// The streams <paramref name="build"/> compared in <paramref name="mode"/>: its result's <c>streams.named</c> plus
+        /// <c>streams.generated</c> in the candidate's status, 0 where the report gives none.
+        /// </summary>
+        public int StreamsCompared(string mode, string build)
+        {
+            if (!StatusElement(mode).TryGetProperty("builds", out var builds) || builds.ValueKind != JsonValueKind.Array)
+            {
+                return 0;
+            }
+
+            foreach (var entry in builds.EnumerateArray())
+            {
+                if (Text(entry, "build") == build && entry.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Object)
+                {
+                    return Count(streams, "named") + Count(streams, "generated");
+                }
+            }
+
+            return 0;
+        }
+
         /// <summary>The candidate's <c>divergence[]</c> results in <paramref name="mode"/>, in the report's order.</summary>
         public JsonElement[] Divergence(string mode) =>
             Element.TryGetProperty("divergence", out var divergence) && divergence.ValueKind == JsonValueKind.Array
@@ -434,6 +488,11 @@ public static class DecisionRule
 
             return null;
         }
+
+        private static int Count(JsonElement parent, string member) =>
+            parent.TryGetProperty(member, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var count) && count > 0
+                ? count
+                : 0;
 
         private static Number? NumberOf(JsonElement parent, string member) =>
             parent.TryGetProperty(member, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number)

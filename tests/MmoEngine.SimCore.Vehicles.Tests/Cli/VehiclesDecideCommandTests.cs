@@ -395,6 +395,151 @@ public sealed class VehiclesDecideCommandTests
             candidates.Stdout);
     }
 
+    /// <summary>
+    /// contracts/decision-record.md: "A report the rule cannot decide fails as a report that fails validation does (exit 1,
+    /// its <c>path: problem</c> lines, nothing written): two or more Qualified candidates in a mode where one has no c
+    /// (<c>candidates[i].browser: has no &lt;mode&gt; stepCost meanMicros for chromium-worker at 1 vehicle, which the
+    /// decision rule compares between Qualified candidates</c>) [...] The rule never guesses a value a measurement did not
+    /// give". Given a copy of the committed fixture report <c>cheapest-wins</c>, whose three candidates are Qualified in every
+    /// mode, with Jolt's (<c>candidates[1]</c>) <c>interp-prebuilt</c> browser build unmeasured (<c>produced</c> false with
+    /// its reason, so it has no c) and which still validates, When <c>vehicles decide</c> runs on it, first with an
+    /// <c>--out</c> where no file is, then with an <c>--out</c> that holds an earlier record, Then each run exits 1 with no
+    /// parse error, stdout is exactly that one problem line, and nothing is written: the first <c>--out</c>'s folder stays
+    /// empty and the earlier record keeps its bytes and stays the one file of its folder. The rule-level rows, the cost-tied
+    /// candidate without Brotli bytes among them, are <c>DecisionRuleTests.AReportTheRuleCannotDecideGivesItsProblemsAndNoRecord</c>.
+    /// </summary>
+    [Fact]
+    public void AReportTheRuleCannotDecideExitsOneAndWritesNothing()
+    {
+        const string fixtureCase = "cheapest-wins";
+        var report = ReadObject(ReportPath(fixtureCase));
+        var candidates = Assert.IsType<JsonArray>(report["candidates"]);
+        Assert.Equal(RealCandidates, candidates.Select(entry => Text(entry?["candidate"])).ToArray());
+        foreach (var candidate in candidates)
+        {
+            Assert.Equal(
+                Modes.Select(mode => $"{mode} Qualified").ToArray(),
+                Assert.IsType<JsonArray>(candidate?["statuses"]).Select(status => $"{Text(status?["mode"])} {Text(status?["status"])}").ToArray());
+        }
+
+        Unmeasure(report, 1, "interp-prebuilt");
+        using var work = TempDirectories.Create("vehicles-decide-undecidable");
+        var copy = work.Combine("undecidable.report.json");
+        File.WriteAllText(copy, report.ToJsonString(Indented) + "\n", new UTF8Encoding(false));
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(copy));
+        Assert.True(
+            problems.Count == 0,
+            $"the copy of {fixtureCase} with jolt's interp-prebuilt unmeasured should validate, so that only the rule refuses it; it has:{Environment.NewLine}{string.Join(Environment.NewLine, problems)}");
+        const string expected =
+            "candidates[1].browser: has no interp-prebuilt stepCost meanMicros for chromium-worker at 1 vehicle, which the decision rule compares between Qualified candidates\n";
+
+        var absentFolder = Directory.CreateDirectory(work.Combine("absent")).FullName;
+        var first = Decide(copy, Path.Combine(absentFolder, "decision.json"));
+
+        Assert.True(first.Exit == 1, Log($"vehicles decide on {fixtureCase} with jolt's interp-prebuilt unmeasured, no file at --out", first.Exit, 1, first.Stdout, first.Stderr));
+        Assert.DoesNotContain(UnknownArgument, first.Stderr, StringComparison.Ordinal);
+        Assert.Equal(expected, first.Stdout);
+        Assert.True(
+            Directory.GetFileSystemEntries(absentFolder).Length == 0,
+            $"vehicles decide on a report it cannot decide wrote {string.Join(", ", Directory.GetFileSystemEntries(absentFolder))}; it must write nothing");
+
+        var existingFolder = Directory.CreateDirectory(work.Combine("existing")).FullName;
+        var existing = Path.Combine(existingFolder, "decision.json");
+        File.WriteAllBytes(existing, PreviousRecord);
+        var second = Decide(copy, existing);
+
+        Assert.True(second.Exit == 1, Log($"vehicles decide on {fixtureCase} with jolt's interp-prebuilt unmeasured, a record at --out", second.Exit, 1, second.Stdout, second.Stderr));
+        Assert.DoesNotContain(UnknownArgument, second.Stderr, StringComparison.Ordinal);
+        Assert.Equal(expected, second.Stdout);
+        Assert.Equal(PreviousRecord, File.ReadAllBytes(existing));
+        Assert.Equal([existing], Directory.GetFileSystemEntries(existingFolder));
+    }
+
+    /// <summary>
+    /// contracts/decision-record.md: "a lone qualifier wins without its numbers" (rule step 1: the cost band compares c
+    /// "between Qualified candidates", so one qualifier is the cost-tied set alone). Given a copy of the committed fixture
+    /// report <c>one-qualified</c>, whose one Qualified candidate in every mode is Jolt, with every browser build of Jolt's
+    /// unmeasured (<c>produced</c> false with its reason, so it has no c and no d), which still validates, When
+    /// <c>vehicles decide</c> runs on it, Then it exits 0, stdout is <c>&lt;mode&gt;: BitExact jolt</c> for each mode and
+    /// <c>decision: unconditional; provisional: no</c>, and in each mode the record's reasoning is the Qualified branch with
+    /// <c>qualified</c> and <c>costTied</c> Jolt alone, <c>lowestCost</c> Jolt with a null <c>meanMicros</c>, no Brotli band,
+    /// and exactly the steps <c>Qualified: jolt</c>, <c>jolt is the one qualifier, so the cost-tied set holds jolt
+    /// alone</c>, <c>jolt wins</c>.
+    /// </summary>
+    [Fact]
+    public void ALoneQualifierWinsWithoutItsNumbers()
+    {
+        const string fixtureCase = "one-qualified";
+        var report = ReadObject(ReportPath(fixtureCase));
+        var candidates = Assert.IsType<JsonArray>(report["candidates"]);
+        Assert.Equal(RealCandidates, candidates.Select(entry => Text(entry?["candidate"])).ToArray());
+        foreach (var mode in Modes)
+        {
+            Assert.Equal(
+                ["jolt"],
+                candidates.Where(candidate => Assert.IsType<JsonArray>(candidate?["statuses"]).Any(status => Text(status?["mode"]) == mode && Text(status?["status"]) == "Qualified"))
+                    .Select(candidate => Text(candidate?["candidate"]))
+                    .ToArray());
+            Unmeasure(report, 1, mode);
+        }
+
+        using var work = TempDirectories.Create("vehicles-decide-lone-qualifier");
+        var copy = work.Combine("lone-qualifier.report.json");
+        File.WriteAllText(copy, report.ToJsonString(Indented) + "\n", new UTF8Encoding(false));
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(copy));
+        Assert.True(
+            problems.Count == 0,
+            $"the copy of {fixtureCase} with jolt unmeasured should validate; it has:{Environment.NewLine}{string.Join(Environment.NewLine, problems)}");
+        var output = work.Combine("decision.json");
+
+        var (exit, stdout, stderr) = Decide(copy, output);
+
+        Assert.True(exit == 0, Log($"vehicles decide on {fixtureCase} with jolt unmeasured", exit, 0, stdout, stderr));
+        Assert.DoesNotContain(UnknownArgument, stderr, StringComparison.Ordinal);
+        Assert.Equal(
+            "interp-prebuilt: BitExact jolt\ninterp-relinked: BitExact jolt\naot: BitExact jolt\ndecision: unconditional; provisional: no\n",
+            stdout);
+        var record = ReadObject(output);
+        var reasoning = Assert.IsType<JsonArray>(record["reasoning"]);
+        Assert.Equal(Modes, reasoning.Select(entry => Text(entry?["mode"])).ToArray());
+        foreach (var entry in reasoning)
+        {
+            var mode = Text(entry?["mode"]);
+            Assert.Equal("qualified", Text(entry?["branch"]));
+            Assert.Equal(["jolt"], Assert.IsType<JsonArray>(entry?["qualified"]).Select(Text).ToArray());
+            Assert.Equal(["jolt"], Assert.IsType<JsonArray>(entry?["costTied"]).Select(Text).ToArray());
+            var lowestCost = Assert.IsType<JsonObject>(entry?["lowestCost"]);
+            Assert.Equal("jolt", Text(lowestCost["candidate"]));
+            Assert.True(lowestCost.ContainsKey("meanMicros") && lowestCost["meanMicros"] is null, $"{mode}: lowestCost.meanMicros should be null, since jolt has no c; it is {lowestCost["meanMicros"]?.ToJsonString() ?? "absent"}");
+            Assert.True(entry?["lowestBrotli"] is null, $"{mode}: lowestBrotli should be null; it is {entry?["lowestBrotli"]?.ToJsonString()}");
+            Assert.True(entry?["brotliTied"] is null, $"{mode}: brotliTied should be null; it is {entry?["brotliTied"]?.ToJsonString()}");
+            Assert.Equal(
+                ["Qualified: jolt", "jolt is the one qualifier, so the cost-tied set holds jolt alone", "jolt wins"],
+                Assert.IsType<JsonArray>(entry?["steps"]).Select(Text).ToArray());
+        }
+    }
+
+    /// <summary>
+    /// Leaves <paramref name="mode"/>'s browser build of <c>candidates[<paramref name="candidate"/>]</c> unmeasured: its
+    /// browser entry for the mode is replaced by <c>produced</c> false with a reason and null measurements, an unmeasured
+    /// mode (contracts/selection-report.md: "A mode or candidate that could not be measured has <c>produced: false</c> and
+    /// its reason"), so it has no step cost and no download.
+    /// </summary>
+    private static void Unmeasure(JsonObject report, int candidate, string mode)
+    {
+        var browser = Assert.IsType<JsonArray>(report["candidates"]?[candidate]?["browser"]);
+        var index = browser.Select((entry, i) => (entry, i)).Single(pair => Text(pair.entry?["mode"]) == mode).i;
+        browser[index] = new JsonObject
+        {
+            ["mode"] = mode,
+            ["produced"] = false,
+            ["reason"] = "the browser build of this mode was not produced for this test",
+            ["download"] = null,
+            ["startup"] = null,
+            ["stepCost"] = null,
+        };
+    }
+
     /// <summary>One mode's entry of the record's <c>outcomes</c>.</summary>
     private sealed record ModeOutcome(string Mode, string Outcome, string? Winner);
 

@@ -24,9 +24,16 @@ repository. x **ties** with L when x ≤ (1 + band) × L.
    5. Outcome **BitExact**.
 2. **Otherwise, NonExact Bepu**, when both hold: Bepu's status in m is Diverged (so every reason is
    `RecordDiverged` or `ResetDiverged`, and every server-side check passed, server reset equivalence
-   included), and every divergence result of Bepu in m, on every stream and required build, is
-   `WithinBounds`, and there is at least one such result (a mode with no divergence result measured has nothing within
-   bounds). Bepu wins with outcome **NonExact**, and the record is provisional.
+   included), and its divergence is within bounds on every stream and required build of m: every divergence result of
+   Bepu in m is `WithinBounds`, and on each of m's required builds (FR-018) Bepu has a result for at least one stream and
+   for as many streams as that build compared, its status's `streams.named` plus `streams.generated` (a build or a stream
+   with no result measured has nothing within bounds). Bepu wins with outcome **NonExact**, and the record is
+   provisional. The steps check the verdicts first (`bepu's divergence is BeyondBounds on <stream> (<build>)` ends the
+   mode), then the builds in FR-018's order: the first that falls short ends the mode with `bepu has no divergence result
+   on <build> in <mode>, so its divergence is not within bounds on every required build` or `bepu has divergence results
+   on <build> in <mode> for <k> of the <n> streams compared there, so its divergence is not within bounds on every
+   stream`; when none does, `bepu's divergence results in <mode> cover every stream compared on each required build:
+   <build> <k>, …` precedes `bepu wins with NonExact`.
 3. **Otherwise** the outcome is **None**, with no winner.
 
 `conditional` is true when the outcome or the winner differs between any two modes.
@@ -156,7 +163,8 @@ Output: `stale: <input>: record <old>, repository <new>` per changed input, then
 carries the flag (FR-028). `<input>` is `engine <engine>`, `vehicleRulesRevision` (a decimal integer),
 `vehicleConfig`, `selectionConfig` or `stream <path>`, each value as the fingerprint writes it, and `none` for a null
 engine fingerprint or a stream on one side only (added or removed). The lines come in the fingerprint's order: the
-engines in the record's order, the revision, the two configurations, then the streams in ordinal path order. With no `--record` and no file at the default path, it prints
+engines in the record's order (then any engine only the repository names), the revision, the two configurations, then
+the streams in ordinal path order. With no `--record` and no file at the default path, it prints
 `decision record: none` and exits 0: nothing is committed to go stale, and the plan job then reaches
 `gate-plan`'s `NoRecord` (the slice-2 pull request runs the gate jobs before its record is committed). A
 record named with `--record` that does not exist, or any record that fails to parse or validate (no `fingerprint`, a
@@ -169,11 +177,14 @@ true), and a `fingerprint` of the shape above.
 ## Gate plan
 
 `simcore vehicles decision gate-plan [--record …]` prints one JSON line for CI's matrix:
-`{"gate":"BitExact"|"NonExact"|"None","legs":[{"mode":"interp-prebuilt","engine":"jolt","require":"node-interp,node-interp-nojit,chromium-worker"}],"provisional":false}`.
+`{"gate":"BitExact"|"NonExact"|"None","legs":[{"mode":"interp-prebuilt","engine":"jolt","outcome":"BitExact","require":"node-interp,node-interp-nojit,chromium-worker"}],"provisional":false}`.
 With no committed record it prints `{"gate":"NoRecord","legs":[],"provisional":false}`. A conditional
-record yields each mode's own winner in its leg (FR-029). The line has no whitespace, its members in that order, and
-ends with a line feed; it exits 0. `gate` is `NonExact` when any mode is NonExact (the record is provisional and its legs
-run the NonExact gate), else `BitExact` when any mode is BitExact, else `None`. A record named with `--record` that does
+record yields each mode's own winner and outcome in its leg (FR-029: "A conditional record gates each mode's winner in
+that mode"). The line has no whitespace, its members in that order, and ends with a line feed; it exits 0. Each leg's
+`outcome` is its mode's, `BitExact` or `NonExact`, and the leg runs that outcome's gate ([ci-jobs.md](ci-jobs.md#vehicle-agreement)),
+so a BitExact mode is gated on every divergent step even when another mode is NonExact. `gate` summarizes the legs:
+`NonExact` when any mode is NonExact (the record is provisional, and the plan job prints the flag), else `BitExact` when
+any mode is BitExact, else `None`. A record named with `--record` that does
 not exist, or a record that fails to parse or validate, exits 2 as `check-stale` does. One leg per mode with a winner,
 in the record's mode order (none when every mode is None), each `require` that mode's required builds (FR-018): `interp-prebuilt`
 `node-interp,node-interp-nojit,chromium-worker`, `interp-relinked`
@@ -207,11 +218,11 @@ record. `DecisionRuleTests.EachFixtureReportGivesItsExpectedRecord` decides each
 | `deciding-metric-distractors` | US3.2 and US3.3, the deciding values: Jolt is the cheapest on `chromium-worker` at 1 vehicle (`meanMicros`) but the dearest on `node`'s mean, on every `p99Micros` and at 16 and 64 vehicles, and the smallest on `brotliBytes` but the largest on `rawBytes` and `gzipBytes`; Jolt wins, and `reasoning[].steps` cite only those two values |
 | `cost-tie-brotli-decides`, `both-tie-lowest-cost-wins`, `exact-equal-fixed-order` | US3.3, including Jolt 100 µs / 500 KB against Bepu 109 µs / 540 KB |
 | `equal-cost-fewest-brotli-wins` | US3.3's third level (rule step 1.4): two qualifiers with exactly equal c and different d inside the band, so both tie on cost and on Brotli; the one with fewer d wins, and `tieBreak` names the Brotli comparison |
-| `nonexact-bepu` | US3.4, with the provisional flag |
+| `nonexact-bepu` | US3.4, with the provisional flag: Bepu's builds each compared one named and one generated stream, and Bepu has a `WithinBounds` result for both on every required build |
 | `none-bepu-beyond-bound`, `none-bepu-failed`, `none-every-mode` | US3.5 |
-| `none-bepu-notbuilt`, `none-bepu-licenseblocked` | US3.5's "any status but Diverged": no qualifier, Bepu NotBuilt (one required build `BuildNotRun`) or LicenseBlocked (`LicenseNotAllowed`), with `RecordDiverged` reasons and every divergence result `WithinBounds`; the outcome is still None. `none-bepu-licenseblocked`'s `amendmentCandidates` lists that component with `neededBy` `bepu` |
+| `none-bepu-notbuilt`, `none-bepu-licenseblocked` | US3.5's "any status but Diverged": no qualifier, Bepu NotBuilt (one required build `BuildNotRun`) or LicenseBlocked (`LicenseNotAllowed`), with `RecordDiverged` reasons and every divergence result `WithinBounds` (`none-bepu-licenseblocked` with a result for every stream each build compared); the outcome is still None. `none-bepu-licenseblocked`'s `amendmentCandidates` lists that component with `neededBy` `bepu` |
 | `nottested-license-blocked` | FR-031's amendment candidate for a candidate that is not LicenseBlocked: Rapier NotTested in every mode with `FitCheckFailed` `{criterion: "c"}` and `LicenseNotAllowed` `{foldhash, 0.2.0, Zlib}`, Jolt Qualified; Jolt wins BitExact, and `amendmentCandidates` lists foldhash with `neededBy` `rapier` |
-| `mixed-mode` | US3.6: no qualifier; Bepu within bounds in `aot` only (NonExact in `aot`, None in the interpreted modes: the outcomes differ) |
+| `mixed-mode` | US3.6: no qualifier; Bepu within bounds in `aot` only, a result for each of the two streams each of its builds compared (NonExact in `aot`, None in the interpreted modes: the outcomes differ) |
 | `mixed-winners` | US3.6 with different winners and one outcome: Bepu BitExact in `interp-prebuilt` and `interp-relinked`, Jolt BitExact in `aot`; `conditional` true with its `conditionalOn`, `gate9.vehicleExitCriterionMet` true, and the statement names each mode with its winner |
 | `partial-bitexact` | the `gate9` rule: Jolt BitExact in `interp-prebuilt` and `interp-relinked`, None in `aot` (no qualifier, Bepu beyond a bound); `conditional` true, `vehicleExitCriterionMet` false, and the statement names the two BitExact modes with their winner |
 | `cost-100-110`, `cost-100-110.01`, `cost-100-109-115`, `brotli-100-110`, `brotli-100-110.01`, `brotli-100-109-115` | US3.10, the band boundaries |
