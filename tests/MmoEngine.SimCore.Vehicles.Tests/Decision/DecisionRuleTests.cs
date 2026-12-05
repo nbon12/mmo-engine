@@ -57,7 +57,9 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Decision;
 /// criterion" when a mode is NonExact, and "gate 9's vehicle exit criterion is not met" when every mode is None (FR-027,
 /// US3 scenarios 4 and 5); <c>provenance.engines</c> holds each candidate's <c>identity</c>, in the report's order; a
 /// <c>decidingNumbers[]</c> entry names its <c>mode</c> and <c>candidate</c> and gives <c>meanMicros</c> and
-/// <c>brotliBytes</c> as the report does, one per candidate with either in the mode; <c>amendmentCandidates[]</c> lists each
+/// <c>brotliBytes</c> as the report does and <c>divergence</c> as each quantity's largest <c>max</c> among the candidate's
+/// results in the mode (null with none), one per candidate with any of them in the mode, in the report's order and no other;
+/// <c>amendmentCandidates[]</c> lists each
 /// blocked component once per candidate that needs it.
 /// </para>
 /// <para>
@@ -242,6 +244,9 @@ public sealed partial class DecisionRuleTests
 
     /// <summary>The members of a <c>fingerprint</c>, in the contract's order (contracts/selection-report.md#fields).</summary>
     private static readonly string[] FingerprintMembers = ["engines", "vehicleRulesRevision", "vehicleConfig", "selectionConfig", "streams"];
+
+    /// <summary>The members of a <c>decidingNumbers[]</c> entry's <c>divergence</c>, in the contract's order.</summary>
+    private static readonly string[] DivergenceQuantities = ["position", "orientation", "linearVelocity"];
 
     /// <summary>Writes a changed report copy with two-space indentation, LF and only the escapes JSON requires.</summary>
     private static readonly JsonSerializerOptions Indented = new()
@@ -590,6 +595,95 @@ public sealed partial class DecisionRuleTests
         }
 
         Assert.Equal(None, decisions.Single(d => d.Mode == mode).Outcome);
+        AssertRecordFollowsTheRule(report, record, decisions);
+    }
+
+    /// <summary>
+    /// contracts/decision-record.md, Record: "<c>decidingNumbers[]</c> | per mode, every candidate that had a cost, Brotli
+    /// bytes or divergence maxima, once, in the report's candidate order: <c>{mode, candidate, meanMicros, brotliBytes,
+    /// divergence}</c>, the report's values, null where it has none; <c>divergence</c> is <c>{position, orientation,
+    /// linearVelocity}</c>, each the largest <c>max</c> among the candidate's divergence results in the mode" (FR-027's
+    /// divergence maxima). Given a copy of the committed <c>nonexact-bepu</c> report in which, in <c>interp-prebuilt</c>,
+    /// Bepu's two <c>chromium-worker</c> results hold maxima no committed report holds, placed so that a quantity's largest
+    /// is not simply the mode's last result and position's result is not orientation's (<c>flat-accel-30hz</c>, before
+    /// <c>vseed-007</c>: position 0.015625, orientation 0.125, linear velocity 0.09375; <c>vseed-007</c>, the mode's last
+    /// result: position 0.00390625, orientation 0.375, linear velocity 0.03125; every other result 0 and every verdict still
+    /// <c>WithinBounds</c>), and in <c>aot</c> Bepu's browser build unmeasured (<c>produced</c> false with its reason), so
+    /// Bepu has divergence results there but no cost or Brotli bytes, When <c>vehicles decide</c> runs on the copy, Then it
+    /// exits 0 with the reference rule's lines (Bepu NonExact in every mode, provisional), <c>interp-prebuilt</c>'s Bepu
+    /// entry's <c>divergence</c> is exactly <c>{position 0.015625, orientation 0.375, linearVelocity 0.09375}</c> (neither
+    /// the last result's values nor those of position's result), <c>aot</c>'s Bepu entry is there with <c>meanMicros</c>
+    /// and <c>brotliBytes</c> null and the committed record's divergence maxima, and the whole record follows the reference
+    /// rule, which recomputes every entry quantity by quantity.
+    /// </summary>
+    [Fact]
+    public void EachDivergenceMaximumIsTheLargestOfItsQuantity()
+    {
+        const string name = "nonexact-bepu";
+        const string label = name + " with bepu's divergence maxima spread over its results and its aot browser build unmeasured";
+        var committed = ParseElement(ReadFixtureBytes(name + ExpectedSuffix));
+        var copy = Mutate(ReadFixtureText(name + ReportSuffix), root =>
+        {
+            var bepu = Assert.Single(Assert.IsType<JsonArray>(root["candidates"]).OfType<JsonObject>(), c => c["candidate"]?.GetValue<string>() == Bepu);
+            var results = Assert.IsType<JsonArray>(bepu["divergence"]).OfType<JsonObject>()
+                .Where(result => result["mode"]?.GetValue<string>() == "interp-prebuilt")
+                .ToArray();
+            JsonObject Result(string stream) => Assert.Single(
+                results,
+                result => result["build"]?.GetValue<string>() == ChromiumWorker && result["stream"]?.GetValue<string>() == stream);
+            var earlier = Result("flat-accel-30hz");
+            var last = Result("vseed-007");
+            Assert.Same(last, results[^1]);
+            Assert.NotSame(earlier, results[^1]);
+            SetMaxima(earlier, step: 30, vehicle: 1, position: 0.015625m, orientation: 0.125m, linearVelocity: 0.09375m);
+            SetMaxima(last, step: 41, vehicle: 2, position: 0.00390625m, orientation: 0.375m, linearVelocity: 0.03125m);
+
+            var browser = Assert.IsType<JsonArray>(bepu["browser"]);
+            var aot = browser.Select((entry, i) => (entry, i)).Single(pair => pair.entry?["mode"]?.GetValue<string>() == "aot").i;
+            browser[aot] = new JsonObject
+            {
+                ["mode"] = "aot",
+                ["produced"] = false,
+                ["reason"] = "the browser measurement of this mode was not made for this test",
+                ["download"] = null,
+                ["startup"] = null,
+                ["stepCost"] = null,
+            };
+        });
+        AssertValid(label, copy);
+
+        // Given: Bepu wins NonExact in every mode as committed; in interp-prebuilt each quantity's largest max sits where the
+        // row put it, every result still within bounds; in aot Bepu has divergence results but no cost or Brotli bytes.
+        var report = ReportView.Parse(label, copy);
+        var decisions = report.Modes.Select(m => Rule(report, m)).ToArray();
+        Assert.All(decisions, d => Assert.Equal($"{NonExact} {Bepu}", $"{d.Outcome} {d.Winner}"));
+        var prebuiltResults = report.Divergence(Bepu, "interp-prebuilt");
+        Assert.All(prebuiltResults, result => Assert.Equal(WithinBounds, StringOf(result, "verdict")));
+        Assert.Equal([0.00390625m, 0.375m, 0.03125m], DivergenceQuantities.Select(quantity => MaxOf(prebuiltResults[^1], quantity)).ToArray());
+        Assert.Equal([0.015625m, 0.375m, 0.09375m], DivergenceQuantities.Select(quantity => LargestMax(prebuiltResults, quantity)).ToArray());
+        Assert.Null(report.Cost(Bepu, "aot"));
+        Assert.Null(report.Brotli(Bepu, "aot"));
+        Assert.NotEmpty(report.Divergence(Bepu, "aot"));
+
+        using var work = TempDirectories.Create("decision-divergence-maxima");
+        var reportPath = work.Combine(name + ReportSuffix);
+        File.WriteAllText(reportPath, copy, new UTF8Encoding(false));
+        var (bytes, stdout) = Decide(label, reportPath, work.Combine(name + ".decision.json"));
+        var record = ParseElement(bytes);
+
+        Assert.Equal(SummaryLines(decisions), Lines(stdout));
+        JsonElement BepuEntry(JsonElement source, string mode) => Assert.Single(
+            source.GetProperty("decidingNumbers").EnumerateArray(),
+            e => StringOf(e, "mode") == mode && StringOf(e, "candidate") == Bepu);
+        var prebuilt = BepuEntry(record, "interp-prebuilt").GetProperty("divergence");
+        Assert.Equal(["0.015625", "0.375", "0.09375"], DivergenceQuantities.Select(quantity => prebuilt.GetProperty(quantity).GetRawText()).ToArray());
+        var aotEntry = BepuEntry(record, "aot");
+        Assert.Equal(JsonValueKind.Null, aotEntry.GetProperty("meanMicros").ValueKind);
+        Assert.Equal(JsonValueKind.Null, aotEntry.GetProperty("brotliBytes").ValueKind);
+        var committedAot = BepuEntry(committed, "aot").GetProperty("divergence");
+        Assert.True(
+            JsonElement.DeepEquals(committedAot, aotEntry.GetProperty("divergence")),
+            $"{label}: aot's bepu divergence maxima are {Compact(aotEntry.GetProperty("divergence"))}; the committed record's, from the same results, are {Compact(committedAot)}");
         AssertRecordFollowsTheRule(report, record, decisions);
     }
 
@@ -1131,27 +1225,70 @@ public sealed partial class DecisionRuleTests
         }
     }
 
-    /// <summary><c>decidingNumbers[]</c>: per mode, each candidate with a cost or Brotli bytes in the mode, with the report's values.</summary>
+    /// <summary>
+    /// <c>decidingNumbers[]</c> (contracts/decision-record.md, Record: "per mode, every candidate that had a cost, Brotli bytes
+    /// or divergence maxima, once, in the report's candidate order [...] <c>divergence</c> is <c>{position, orientation,
+    /// linearVelocity}</c>, each the largest <c>max</c> among the candidate's divergence results in the mode, as the report
+    /// writes it"): exactly one entry per mode and candidate with a cost, Brotli bytes or a divergence result in the mode, in
+    /// mode order and then the report's candidate order, and no other entry; each with the report's c and d (null where it
+    /// has none) and <c>divergence</c> null when the candidate has no divergence result in the mode, else exactly those three
+    /// members, each the largest of that quantity's <c>max</c> over all of the candidate's results in the mode, computed here
+    /// quantity by quantity (null where no result gives a number), written as a result that holds it writes it.
+    /// </summary>
     private static void AssertDecidingNumbers(ReportView report, JsonElement record)
     {
         var numbers = record.GetProperty("decidingNumbers").EnumerateArray().ToArray();
+        var expected = new List<string>();
         foreach (var mode in report.Modes)
         {
             foreach (var candidate in report.CandidateNames)
             {
                 var cost = report.Cost(candidate, mode);
                 var brotli = report.Brotli(candidate, mode);
-                if (cost is null && brotli is null)
+                var results = report.Divergence(candidate, mode);
+                if (cost is null && brotli is null && results.Length == 0)
                 {
                     continue;
                 }
 
+                expected.Add($"{mode} {candidate}");
+                var context = $"{report.Name}: decidingNumbers {mode} {candidate}";
                 var entry = Assert.Single(numbers, e => StringOf(e, "mode") == mode && StringOf(e, "candidate") == candidate);
                 Assert.Equal(cost, DecimalOf(entry, "meanMicros"));
                 Assert.Equal(brotli, DecimalOf(entry, "brotliBytes"));
+                var divergence = Member(entry, "divergence", context);
+                if (results.Length == 0)
+                {
+                    Assert.True(divergence.ValueKind == JsonValueKind.Null, $"{context}: divergence is {Compact(divergence)}; the report holds no divergence result of {candidate} in {mode}, so it must be null");
+                    continue;
+                }
+
+                Assert.True(divergence.ValueKind == JsonValueKind.Object, $"{context}: divergence is {Compact(divergence)}; {candidate} has {results.Length} divergence results in {mode}");
+                Assert.Equal(DivergenceQuantities, Names(divergence));
+                foreach (var quantity in DivergenceQuantities)
+                {
+                    var largest = LargestMax(results, quantity);
+                    var written = Member(divergence, quantity, context);
+                    Assert.True(
+                        largest == DecimalOf(divergence, quantity) && (largest is not null || written.ValueKind == JsonValueKind.Null),
+                        $"{context}: divergence.{quantity} is {Compact(written)}; the largest {quantity}.max among its {results.Length} results in the mode is {largest?.ToString(CultureInfo.InvariantCulture) ?? "none"}");
+                    if (largest is not null)
+                    {
+                        Assert.Contains(written.GetRawText(), results.Where(result => MaxOf(result, quantity) == largest).Select(result => result.GetProperty(quantity).GetProperty("max").GetRawText()));
+                    }
+                }
             }
         }
+
+        Assert.Equal(expected, numbers.Select(e => $"{StringOf(e, "mode")} {StringOf(e, "candidate")}").ToArray());
     }
+
+    /// <summary>A divergence result's <c>&lt;quantity&gt;.max</c>, or null where it gives no number.</summary>
+    private static decimal? MaxOf(JsonElement result, string quantity) =>
+        result.TryGetProperty(quantity, out var value) ? DecimalOf(value, "max") : null;
+
+    /// <summary>The largest <c>&lt;quantity&gt;.max</c> among <paramref name="results"/>, or null where none gives a number.</summary>
+    private static decimal? LargestMax(JsonElement[] results, string quantity) => results.Select(result => MaxOf(result, quantity)).Max();
 
     /// <summary><c>provenance</c>: the report's runner class, commit and CI run, and each candidate's identity.</summary>
     private static void AssertProvenance(ReportView report, JsonElement record)
@@ -1866,6 +2003,26 @@ public sealed partial class DecisionRuleTests
         var root = Assert.IsType<JsonObject>(JsonNode.Parse(json));
         change(root);
         return root.ToJsonString(Indented) + "\n";
+    }
+
+    /// <summary>
+    /// Sets a divergence result's three maxima, each <c>p99</c> half its <c>max</c>, and the step and vehicle where each
+    /// occurs (linear velocity's one step later), the shape the committed results have; the verdict stays
+    /// <c>WithinBounds</c>.
+    /// </summary>
+    private static void SetMaxima(JsonObject result, int step, int vehicle, decimal position, decimal orientation, decimal linearVelocity)
+    {
+        JsonObject Quantity(decimal max, int at) => new()
+        {
+            ["max"] = JsonValue.Create(max),
+            ["p99"] = JsonValue.Create(max / 2),
+            ["step"] = at,
+            ["vehicle"] = vehicle,
+        };
+        result["position"] = Quantity(position, step);
+        result["orientation"] = Quantity(orientation, step);
+        result["linearVelocity"] = Quantity(linearVelocity, step + 1);
+        Assert.Equal(WithinBounds, result["verdict"]?.GetValue<string>());
     }
 
     /// <summary>

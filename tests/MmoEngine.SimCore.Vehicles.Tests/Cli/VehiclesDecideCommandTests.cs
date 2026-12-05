@@ -507,6 +507,80 @@ public sealed class VehiclesDecideCommandTests
     }
 
     /// <summary>
+    /// contracts/decision-record.md: "With <c>--fixtures</c> [...] the pair in its order (<c>fixture</c>,
+    /// <c>fixture-perturbed</c>) takes the candidates' place in the rule, [...] <c>reasoning[].tieBreak</c> [...]: rule step
+    /// 1.4's order is the pair's, so a tie it breaks gives <c>tieBreak</c> <c>order fixture, fixture-perturbed</c>"; and the
+    /// <c>reasoning[]</c> row: "<c>tieBreak</c> [...] names the comparison that decided: <c>lowest cost</c>, <c>fewest Brotli
+    /// bytes</c>, or <c>order</c> followed by the decided-over candidates in their order". Given a copy of the committed
+    /// <c>none-every-mode</c> report whose <c>fixture-perturbed</c> has <c>fixture</c>'s Qualified statuses and, in every
+    /// mode, <c>fixture</c>'s exact c (12.500 µs) beside the same d (150000 bytes), a valid report, When <c>vehicles decide
+    /// --fixtures</c> runs on it, Then it exits 0 with <c>fixture</c> BitExact in every mode, and each mode's reasoning is
+    /// the <c>qualified</c> branch with both fixtures qualified, cost-tied and Brotli-tied, <c>tieBreak</c> exactly
+    /// <c>order fixture, fixture-perturbed</c>, and exactly the steps that state both thresholds, the exact tie and the
+    /// pair's order giving <c>fixture</c>.
+    /// </summary>
+    [Fact]
+    public void FixturesFlagBreaksAnExactTieInThePairsOrder()
+    {
+        const string fixtureCase = "none-every-mode";
+        var report = ReadObject(ReportPath(fixtureCase));
+        AssertTheFixturePairIsQualifiedAndDiverged(fixtureCase, report);
+        var fixtures = Assert.IsType<JsonArray>(report["fixtures"]);
+        var perturbed = Assert.IsType<JsonObject>(fixtures[1]);
+        perturbed["statuses"] = fixtures[0]?["statuses"]?.DeepClone();
+        foreach (var mode in Modes)
+        {
+            JsonObject Cost(JsonNode? fixture) => Assert.IsType<JsonObject>(Assert.Single(
+                Assert.IsType<JsonArray>(Assert.Single(Assert.IsType<JsonArray>(fixture?["browser"]), entry => Text(entry?["mode"]) == mode)?["stepCost"]),
+                cost => Text(cost?["runtime"]) == "chromium-worker" && cost?["vehicles"]?.GetValue<int>() == 1));
+            JsonNode? Brotli(JsonNode? fixture) =>
+                Assert.Single(Assert.IsType<JsonArray>(fixture?["browser"]), entry => Text(entry?["mode"]) == mode)?["download"]?["brotliBytes"];
+            Assert.Equal("12.500", Cost(fixtures[0])["meanMicros"]?.ToJsonString());
+            Assert.NotEqual("12.500", Cost(perturbed)["meanMicros"]?.ToJsonString());
+            Assert.Equal("150000", Brotli(fixtures[0])?.ToJsonString());
+            Assert.Equal("150000", Brotli(perturbed)?.ToJsonString());
+            Cost(perturbed)["meanMicros"] = Cost(fixtures[0])["meanMicros"]?.DeepClone();
+        }
+
+        using var work = TempDirectories.Create("vehicles-decide-fixture-tie");
+        var reportPath = work.Combine(fixtureCase + ".fixture-tie.report.json");
+        File.WriteAllText(reportPath, report.ToJsonString(Indented) + "\n", new UTF8Encoding(false));
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(reportPath));
+        Assert.True(
+            problems.Count == 0,
+            $"the copy of {fixtureCase} with the fixture pair exactly tied should validate; it has:{Environment.NewLine}{string.Join(Environment.NewLine, problems)}");
+        var output = work.Combine("fixtures.decision.json");
+
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "decide", "--report", reportPath, "--out", output, "--fixtures");
+
+        Assert.True(exit == 0, Log($"vehicles decide --fixtures on {fixtureCase} with the fixture pair exactly tied", exit, 0, stdout, stderr));
+        Assert.Equal(
+            "interp-prebuilt: BitExact fixture\ninterp-relinked: BitExact fixture\naot: BitExact fixture\ndecision: unconditional; provisional: no\n",
+            stdout);
+        var record = ReadObject(output);
+        var reasoning = Assert.IsType<JsonArray>(record["reasoning"]);
+        Assert.Equal(Modes, reasoning.Select(entry => Text(entry?["mode"])).ToArray());
+        string[] Names(JsonNode? set) => [.. Assert.IsType<JsonArray>(set).Select(Text)];
+        foreach (var entry in reasoning)
+        {
+            Assert.Equal("qualified", Text(entry?["branch"]));
+            Assert.Equal(["fixture", "fixture-perturbed"], Names(entry?["qualified"]));
+            Assert.Equal(["fixture", "fixture-perturbed"], Names(entry?["costTied"]));
+            Assert.Equal(["fixture", "fixture-perturbed"], Names(entry?["brotliTied"]));
+            Assert.Equal("order fixture, fixture-perturbed", Text(entry?["tieBreak"]));
+            Assert.Equal(
+                [
+                    "Qualified: fixture, fixture-perturbed",
+                    "lowest cost fixture 12.500 µs; ties up to 13.75 µs: fixture, fixture-perturbed",
+                    "fewest Brotli bytes fixture 150000; ties up to 165000: fixture, fixture-perturbed",
+                    "fixture, fixture-perturbed at the same cost 12.500 µs and the same Brotli bytes 150000; the order fixture, fixture-perturbed gives fixture",
+                    "fixture wins",
+                ],
+                Assert.IsType<JsonArray>(entry?["steps"]).Select(Text).ToArray());
+        }
+    }
+
+    /// <summary>
     /// contracts/decision-record.md: "A report the rule cannot decide fails as a report that fails validation does (exit 1,
     /// its <c>path: problem</c> lines, nothing written): two or more Qualified candidates in a mode where one has no c
     /// (<c>candidates[i].browser: has no &lt;mode&gt; stepCost meanMicros for chromium-worker at 1 vehicle, which the

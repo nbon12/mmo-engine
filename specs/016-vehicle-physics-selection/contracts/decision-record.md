@@ -122,7 +122,7 @@ The values are placeholders that show the shape. Rules:
 | --- | --- |
 | `outcomes[]` | one per mode, in the report's mode order |
 | `conditional`, `conditionalOn` | when true, `conditionalOn` is `"gate 9's WebAssembly build-mode decision"` |
-| `reasoning[]` | one per mode: `branch` (`qualified`, `nonExactBepu` or `none`), every set the rule formed, and `steps`, one sentence per comparison, in the rule's order, never empty, the last naming the winner (`<winner> wins`, `bepu wins with NonExact`) or saying `no winner`. The steps state each threshold the rule used (`lowest cost jolt 41.250 µs; ties up to 45.375 µs: jolt`, `fewest Brotli bytes jolt 402113; ties up to 442324.3: bepu, jolt`), the values as the report writes them and each threshold as the exact decimal with no trailing zero. `lowestCost` is `{candidate, meanMicros}` and `lowestBrotli` `{candidate, brotliBytes}`, the values as the report writes them; `lowestBrotli` and `brotliTied` are null when `costTied` has one member; `tieBreak` is non-null exactly when rule step 1.4 decides, and names the comparison that decided: `lowest cost`, `fewest Brotli bytes`, or `order bepu, jolt, rapier`. The `nonExactBepu` and `none` branches form no set: `qualified` is `[]`, and `lowestCost`, `costTied`, `lowestBrotli`, `brotliTied` and `tieBreak` are null |
+| `reasoning[]` | one per mode: `branch` (`qualified`, `nonExactBepu` or `none`), every set the rule formed, and `steps`, one sentence per comparison, in the rule's order, never empty, the last naming the winner (`<winner> wins`, `bepu wins with NonExact`) or saying `no winner`. The steps state each threshold the rule used (`lowest cost jolt 41.250 µs; ties up to 45.375 µs: jolt`, `fewest Brotli bytes jolt 402113; ties up to 442324.3: bepu, jolt`), the values as the report writes them and each threshold as the exact decimal with no trailing zero. `lowestCost` is `{candidate, meanMicros}` and `lowestBrotli` `{candidate, brotliBytes}`, the values as the report writes them; `lowestBrotli` and `brotliTied` are null when `costTied` has one member; `tieBreak` is non-null exactly when rule step 1.4 decides, and names the comparison that decided: `lowest cost`, `fewest Brotli bytes`, or `order` followed by the decided-over candidates in their order, `order bepu, jolt, rapier` (with `--fixtures`, `order fixture, fixture-perturbed`). The `nonExactBepu` and `none` branches form no set: `qualified` is `[]`, and `lowestCost`, `costTied`, `lowestBrotli`, `brotliTied` and `tieBreak` are null |
 | `candidates[]` | every real candidate, every mode, every reason |
 | `decidingNumbers[]` | per mode, every candidate that had a cost, Brotli bytes or divergence maxima, once, in the report's candidate order: `{mode, candidate, meanMicros, brotliBytes, divergence}`, the report's values, null where it has none; `divergence` is `{position, orientation, linearVelocity}`, each the largest `max` among the candidate's divergence results in the mode, as the report writes it |
 | `provenance` | from the report: its `runnerClass`, `commit` and `ciRun`, and `engines`, each real candidate's `identity` in the report's order |
@@ -149,8 +149,9 @@ is `vehicles decide: --out <file>: the file cannot be written (…)` on stderr, 
 `decision: <conditional|unconditional>; provisional: <yes|no>`. With `--fixtures`, it decides over the
 report's fixture pair instead of the real candidates, which the selection's fixture self-check uses: the pair in its order
 (`fixture`, `fixture-perturbed`) takes the candidates' place in the rule, `candidates[]`, `decidingNumbers[]`,
-`provenance.engines`, `evidence.parallelPhases` and `amendmentCandidates[]`, and the NonExact branch, which is Bepu's,
-does not apply (a mode without a qualifier is None); `evidence.bepuVectorPin` is still Bepu's.
+`provenance.engines`, `evidence.parallelPhases`, `amendmentCandidates[]` and `reasoning[].tieBreak`: rule step 1.4's
+order is the pair's, so a tie it breaks gives `tieBreak` `order fixture, fixture-perturbed`. The NonExact branch, which
+is Bepu's, does not apply (a mode without a qualifier is None); `evidence.bepuVectorPin` is still Bepu's.
 
 ## Staleness check
 
@@ -250,7 +251,13 @@ record. `DecisionRuleTests.EachFixtureReportGivesItsExpectedRecord` decides each
 The `simcore/vehicles/fixtures/decision/evidence/` cases (`evidence-made`, `evidence-not-made`,
 `winner-server-reset`, `bepu-vector-pin`) pin the `evidence` block:
 `DecisionRecordEvidenceTests.EvidenceBlockComesFromTheReport` decides each and requires every
-`evidence` member to equal the report's values it is copied from (FR-027).
+`evidence` member to equal the report's values it is copied from (FR-027). Each row also decides a copy with
+those values changed, through `vehicles decide`, except `winner-server-reset`'s: under FR-019 and FR-037 a
+winner's `US1.10` is always `Pass` (a failed check makes the candidate Failed), so only a copy that keeps a winner
+Qualified beside a failed `US1.10`, which no selection run writes, shows that `serverResetEquivalent` is copied.
+`validate-report` does not cross-check `checks[]` against statuses, but the test does not rely on that: it decides
+that copy with `DecisionRule.Decide` and writes it with `DecisionRecordWriter.Write`, after showing the two give
+the committed report the command's bytes.
 
 `DecisionRuleTests.TheRecordsFingerprintIsTheReports` decides a copy of each fixture report whose
 `fingerprint` names values no repository has, and requires the record's `fingerprint` to equal the copy's.

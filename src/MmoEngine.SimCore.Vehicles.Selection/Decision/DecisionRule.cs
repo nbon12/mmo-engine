@@ -220,7 +220,8 @@ public static class DecisionRule
             return new ModeDecision(mode, DecisionBranch.Qualified, DecisionOutcome.BitExact, brotliTied[0].Name, names, lowestCostValue, costTiedNames, lowestBrotliValue, brotliTiedNames, null, steps);
         }
 
-        // Rule step 1.4: the lowest cost, then the fewest Brotli bytes, then the order of the candidates (Bepu, Jolt, Rapier).
+        // Rule step 1.4: the lowest cost, then the fewest Brotli bytes, then the order of the candidates decided over (Bepu,
+        // Jolt, Rapier, or with --fixtures the pair's), which tieBreak names as "order <that order>".
         var minCost = brotliTied.Min(entry => costs[entry.Name].Value);
         var atMinCost = brotliTied.Where(entry => costs[entry.Name].Value == minCost).ToArray();
         Entry winner;

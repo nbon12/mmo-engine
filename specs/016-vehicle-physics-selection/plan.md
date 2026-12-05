@@ -1870,7 +1870,8 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   nothing written, as for a report that fails validation; a lone qualifier wins without its numbers (the fixture
   self-check's `decide --fixtures` on a slice-1 report, which has no `browser[]` yet). `decidingNumbers[].divergence` is
   `{position, orientation, linearVelocity}`, each the largest `max` among the candidate's results in the mode.
-  `tieBreak` is `lowest cost`, `fewest Brotli bytes` or `order bepu, jolt, rapier`; the steps state each threshold as
+  `tieBreak` is `lowest cost`, `fewest Brotli bytes` or `order bepu, jolt, rapier` (`order fixture, fixture-perturbed`
+  with `--fixtures`); the steps state each threshold as
   the exact decimal with no trailing zero and end with `<winner> wins`, `bepu wins with NonExact` or `no winner`. With
   `--fixtures` the pair takes the candidates' place everywhere but `evidence.bepuVectorPin`, and the NonExact branch,
   Bepu's, does not apply.
@@ -1979,3 +1980,32 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   recomputes, still giving the record's plan. The `decide` row of vehicles-cli.md now also lists the T101 exits: 1 for a
   report the rule cannot decide, 2 for an `--out` that cannot be written. The finding that `CommittedDecisionRecord`
   accepted repeated or out-of-order modes and a NonExact mode without the flag had already been fixed in the second round.
+- T101 (Phase 5 review, fifth round): with `--fixtures`, rule step 1.4's order is the fixture pair's, so an exact tie of
+  the pair gives `tieBreak` `order fixture, fixture-perturbed`, a value neither decision-record.md's `reasoning[]` row
+  (which listed only `order bepu, jolt, rapier`) nor its `--fixtures` paragraph named. The code already wrote it, and it is
+  the defensible reading (`tieBreak` names the comparison, here the order of the candidates decided over), so the docs
+  changed, not the code: the `reasoning[]` row says `order` followed by the decided-over candidates in their order, the
+  `--fixtures` paragraph adds `reasoning[].tieBreak` to what the pair replaces, and the T101 bullet above lists the value.
+  `VehiclesDecideCommandTests.FixturesFlagBreaksAnExactTieInThePairsOrder` pins it.
+- T096 (Phase 5 review, fifth round): test-only. `AssertDecidingNumbers` checked only `meanMicros` and `brotliBytes`, and in
+  every fixture report each quantity's largest divergence `max` was the mode's last result, with orientation's and linear
+  velocity's on position's result, so a `decide` that took the last result, or position's result for all three, passed.
+  It now requires exactly the contract's entries in order (a candidate with only divergence results in a mode included)
+  and recomputes each of `position`, `orientation` and `linearVelocity` as that quantity's largest `max`, and
+  `EachDivergenceMaximumIsTheLargestOfItsQuantity` decides a copy of `nonexact-bepu` that spreads the maxima over Bepu's
+  `interp-prebuilt` results and leaves its `aot` browser build unmeasured. The copy's spread maxima sit on the
+  `chromium-worker` build, the one its status already counts as Diverged, and stay within `selection.json`'s bounds
+  (0.05 m, 1°), so every verdict stays `WithinBounds`. No committed fixture changed, so the 28 records stay byte for byte
+  what `vehicles decide` writes.
+- T100a (Phase 5 review, fifth round): the `winner-server-reset` changed copy turns each winner's `US1.10` to `Fail` and
+  keeps it Qualified, which FR-037 rules out (a failed check makes the candidate Failed), and it was decided through
+  `vehicles decide` only because `validate-report` does not cross-check `checks[]` against statuses. That report is the
+  only way to show `serverResetEquivalent` is copied rather than always true, so it stays, documented as deliberately
+  inconsistent, and is decided in process by `DecisionRule.Decide` and written by `DecisionRecordWriter.Write`, which the
+  row first shows give the committed report the command's bytes. No validator rule was added: mapping each failed check
+  to its FR-037 reason (a check that fails on a step fault gives `StepFaulted`, not the check's own reason) is a rule of
+  its own, beyond this finding, and the decision only reads statuses, which the validator already holds to their reasons.
+  contracts/decision-record.md#fixture-reports and T100a say so. The finding that `GatePlanTests` lacked the
+  `partial-bitexact` and `mixed-mode` rows and any `gate-plan` exit-2 row needed no change: the rows were added in the
+  first round, and exit 2 for a missing, unparseable or invalid record is asserted by
+  `StalenessTests.ANamedMissingOrAnInvalidRecordExitsTwo` (third round, both commands) and `GatePlanTests.AnInvalidRecordExitsTwo`.

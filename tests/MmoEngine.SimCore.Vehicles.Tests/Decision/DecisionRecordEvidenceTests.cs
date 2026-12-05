@@ -3,6 +3,7 @@ using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MmoEngine.SimCore.Tests.Support;
+using MmoEngine.SimCore.Vehicles.Selection.Decision;
 using static MmoEngine.SimCore.Vehicles.Tests.Decision.EvidenceAssertions;
 
 namespace MmoEngine.SimCore.Vehicles.Tests.Decision;
@@ -47,6 +48,18 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Decision;
 /// decide, it differs from the committed report's record in that one <c>evidence</c> member and nowhere else: the rule reads
 /// statuses, costs, Brotli bytes and Bepu's divergence verdicts (contracts/decision-record.md#the-rule-per-mode), never a
 /// check, the evidence run or the pin.
+/// </para>
+/// <para>
+/// The <c>winner-server-reset</c> copy is deliberately inconsistent with FR-037, and is decided in process. Under FR-019
+/// and FR-037 a failed <c>US1.10</c> check adds its reason in every mode and makes the candidate Failed, so in any report a
+/// selection run can write each winner's <c>US1.10</c> is <c>Pass</c> and <c>serverResetEquivalent</c> is true; only a
+/// winner whose check says <c>Fail</c> while its status stays Qualified can show that the value is copied from the check and
+/// not written as a constant. <c>validate-report</c> does not cross-check <c>checks[]</c> against the statuses
+/// (contracts/selection-report.md, What <c>validate-report</c> checks), but the row does not lean on that: the copy goes
+/// straight to <see cref="DecisionRule.Decide"/>, which applies the rule to a report the validator is assumed to have
+/// accepted, and its record is written with <see cref="DecisionRecordWriter.Write"/>. The row first shows that this
+/// in-process pair gives the committed report exactly the bytes <c>vehicles decide</c> wrote, so the copy is decided as the
+/// command decides.
 /// </para>
 /// </remarks>
 public sealed class DecisionRecordEvidenceTests
@@ -95,7 +108,11 @@ public sealed class DecisionRecordEvidenceTests
     /// list is empty. <c>bepu-vector-pin</c>: Given Bepu's top-level <c>vectorPin</c>, Then <c>evidence.bepuVectorPin</c>
     /// equals it. In every row the command exits 0, the whole <c>evidence</c> block comes from the report decided, the record
     /// equals the committed <c>&lt;case&gt;.expected.json</c> byte for byte, and the copy of the report with the row's values
-    /// changed gives a record that follows the copy and differs from the first only in the row's <c>evidence</c> member.
+    /// changed gives a record that follows the copy and differs from the first only in the row's <c>evidence</c> member. The
+    /// <c>winner-server-reset</c> copy, each winner's <c>US1.10</c> turned from <c>Pass</c> to <c>Fail</c> with its status
+    /// still Qualified (a report FR-037 rules out, made only to show the value is copied), is decided by
+    /// <see cref="DecisionRule.Decide"/> and written by <see cref="DecisionRecordWriter.Write"/>, which give the committed
+    /// report the command's bytes, and each winner's <c>serverResetEquivalent</c> is then false.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
@@ -119,9 +136,30 @@ public sealed class DecisionRecordEvidenceTests
         Assert.Equal(RepoPaths.ReadAllBytes(Split($"{EvidenceFixtures}/{evidenceCase}.expected.json")), bytes);
 
         var copy = Changed(evidenceCase, reportText, committed);
-        var copyPath = work.Combine("changed.report.json");
-        File.WriteAllText(copyPath, copy.ToJsonString(Indented) + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        var (changed, _) = Decide($"{evidenceCase} with its row's values changed", copyPath, work.Combine("changed.decision.json"));
+        JsonObject changed;
+        if (evidenceCase == "winner-server-reset")
+        {
+            // The copy contradicts FR-037 on purpose (see the class remarks), so it is decided in process by the rule and
+            // the writer the command uses, which give the committed report the command's own bytes.
+            Assert.Equal(bytes, DecideInProcess(evidenceCase, reportText).Bytes);
+            AssertEachWinnerFailsItsResetCheckWhileQualified(evidenceCase, copy, committed);
+            (changed, _) = DecideInProcess($"{evidenceCase} with its row's values changed", copy.ToJsonString(Indented));
+            foreach (var winner in Winners(committed))
+            {
+                var entry = Assert.Single(
+                    Assert.IsType<JsonArray>(changed["evidence"]?["winnerLoadsExactlyOnServer"]),
+                    item => Text(item?["candidate"]) == winner);
+                Assert.True(
+                    entry?["serverResetEquivalent"]?.GetValueKind() == JsonValueKind.False,
+                    $"{evidenceCase}: {winner}'s US1.10 is Fail in the copy, so its serverResetEquivalent must be false; it is {Shown(entry?["serverResetEquivalent"])}");
+            }
+        }
+        else
+        {
+            var copyPath = work.Combine("changed.report.json");
+            File.WriteAllText(copyPath, copy.ToJsonString(Indented) + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            (changed, _) = Decide($"{evidenceCase} with its row's values changed", copyPath, work.Combine("changed.decision.json"));
+        }
 
         AssertEvidenceIsTheReports($"{evidenceCase} with its row's values changed", copy, changed);
         AssertOnlyTheRowsEvidenceDiffers(evidenceCase, committed, changed);
@@ -248,7 +286,9 @@ public sealed class DecisionRecordEvidenceTests
     /// A copy of the committed report with the row's copied values changed to values no committed file holds: each made
     /// run's <c>sameHashes</c> negated, each not-made run's reason extended, each winner's <c>US1.10</c> verdict turned to the
     /// other of <c>Pass</c> and <c>Fail</c>, or Bepu's <c>vectorPin</c> extended. Statuses, costs, Brotli bytes and divergence
-    /// verdicts stay as they were, so the copy decides as the report does.
+    /// verdicts stay as they were, so the copy decides as the report does. The <c>winner-server-reset</c> copy keeps each
+    /// winner Qualified beside its now failed <c>US1.10</c>, which FR-037 rules out; it exists only to show the value is
+    /// copied, and is decided in process.
     /// </summary>
     private static JsonObject Changed(string evidenceCase, string reportText, JsonObject record)
     {
@@ -299,6 +339,43 @@ public sealed class DecisionRecordEvidenceTests
         }
 
         return copy;
+    }
+
+    /// <summary>
+    /// The <c>winner-server-reset</c> copy's Given: each winner of the committed record has its <c>US1.10</c> check
+    /// <c>Fail</c> in the copy (it was <c>Pass</c> in the committed report, as FR-037 requires of a winner) while its status
+    /// stays Qualified in every mode it won, the inconsistency the copy is made of.
+    /// </summary>
+    private static void AssertEachWinnerFailsItsResetCheckWhileQualified(string evidenceCase, JsonObject copy, JsonObject record)
+    {
+        var outcomes = Assert.IsType<JsonArray>(record["outcomes"]);
+        foreach (var winner in Winners(record))
+        {
+            Assert.Equal("Fail", Text(ResetCheck(copy, winner)["verdict"]));
+            var won = outcomes.Where(outcome => Text(outcome?["winner"]) == winner).Select(outcome => Text(outcome?["mode"])).ToArray();
+            Assert.NotEmpty(won);
+            foreach (var mode in won)
+            {
+                var status = Assert.Single(Assert.IsType<JsonArray>(Candidate(copy, winner)["statuses"]), entry => Text(entry?["mode"]) == mode);
+                Assert.True(
+                    Text(status?["status"]) == "Qualified",
+                    $"{evidenceCase}: the copy should keep {winner} Qualified in {mode}, which it won, beside its failed US1.10; it is {Shown(status)}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// <see cref="DecisionRule.Decide"/> on the report <paramref name="json"/> over its real candidates, the record written
+    /// by <see cref="DecisionRecordWriter.Write"/> as <c>vehicles decide</c> writes it; the rule must give a record.
+    /// </summary>
+    private static (JsonObject Record, byte[] Bytes) DecideInProcess(string label, string json)
+    {
+        using var document = JsonDocument.Parse(json);
+        var result = DecisionRule.Decide(document.RootElement);
+        Assert.True(result.Problems.Count == 0, $"the decision rule refused {label}:\n{string.Join('\n', result.Problems)}");
+        Assert.NotNull(result.Record);
+        var bytes = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false).GetBytes(DecisionRecordWriter.Write(result.Record));
+        return (ParseObject(Encoding.UTF8.GetString(bytes)), bytes);
     }
 
     /// <summary>Runs <c>simcore vehicles decide --report &lt;report&gt; --out &lt;output&gt;</c> in process; it must exit 0.</summary>
