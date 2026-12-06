@@ -7,8 +7,8 @@ using MmoEngine.SimCore.Vehicles.Server;
 namespace MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 
 /// <summary>
-/// The selection run's build-outcome, license and agreement phases (tasks.md T095; contracts/selection-report.md, phases 2,
-/// 3 and 7, and #build-outcome-files).
+/// The selection run's build-outcome, license, agreement and divergence phases (tasks.md T095, T113;
+/// contracts/selection-report.md, phases 2, 3, 7 and 8, and #build-outcome-files).
 /// </summary>
 /// <remarks>
 /// <para>
@@ -42,6 +42,18 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 /// whose comparison names no stream (its cross-build tables differed) is <c>Diverged</c> on the stream <c>tables</c>, step
 /// 0, with the tables' first mismatch as its one field. A prepare or compare child that fails makes the builds it would
 /// have covered <c>NotRun</c> with its reason.
+/// </para>
+/// <para>
+/// <b>Windowed runs and divergence</b> (phase 8, US5; tasks.md T113): each required build's windowed runs are the
+/// <c>&lt;build&gt;/&lt;stream&gt;.windows</c> files its <see cref="IAgreementRunner"/> run wrote in phase 7, beside its
+/// <c>.records</c>, so the phase starts no runner of its own. For each mode with a build whose agreement result is
+/// <c>Match</c> or <c>Diverged</c>, <c>simcore vehicles divergence --work &lt;work&gt;/&lt;candidate&gt;/agreement --require</c>
+/// those builds, in a child process with the candidate's environment, read back from <c>report/divergence.json</c>: one
+/// result per build and stream the manifest names, which are the streams the build compared. A child that exits otherwise
+/// than 0 or 1 (a <c>.windows</c> file missing or not whole, as a build whose windowed run faulted leaves it), runs past
+/// <see cref="DivergenceTimeout"/> or writes a file that cannot be read gives that mode no result, which the decision
+/// rule reads as not within bounds; the phase decides no status. A status input's entry holds only its statuses, so the
+/// phase runs for the candidates and the fixture pair only.
 /// </para>
 /// </remarks>
 public static partial class SelectionRun
@@ -491,6 +503,62 @@ public static partial class SelectionRun
 
     [GeneratedRegex(@"^  (?<path>[A-Za-z][A-Za-z0-9_.\[\]]*)  server ", RegexOptions.CultureInvariant)]
     private static partial Regex FieldLine();
+
+    // ------------------------------------------------------------------------- phase 8: windowed runs and divergence
+
+    /// <summary>The divergence phase's name, on its children.</summary>
+    public const string DivergencePhaseName = "divergence";
+
+    /// <summary>How long one mode's <c>vehicles divergence</c> may take for one candidate.</summary>
+    public static readonly TimeSpan DivergenceTimeout = TimeSpan.FromMinutes(15);
+
+    /// <summary>
+    /// Phase 8: per mode, <c>vehicles divergence</c> over the agreement's work directory for the mode's builds that ran, its
+    /// results read back; a mode whose child failed has none.
+    /// </summary>
+    private static CandidateResult DivergencePhase(RunUnit unit, RunContext context, CandidateResult result)
+    {
+        var candidate = unit.Candidate;
+        var work = Path.Combine(unit.Work, "agreement");
+        var file = Path.Combine([work, .. DivergenceResultJson.WorkFile.Split('/')]);
+        var environment = CandidateEnvironment(candidate, context.Environment);
+        var divergence = new List<DivergenceResult>();
+        foreach (var mode in StatusTable.Modes)
+        {
+            var builds = StatusTable.RequiredBuilds(mode)
+                .Where(build => result.Agreement.Any(r => r.Mode == mode && r.Build == build && r.Result != PerBuildResult.NotRun))
+                .ToArray();
+            if (builds.Length == 0)
+            {
+                continue;
+            }
+
+            // A mode's results are never another mode's left behind.
+            if (File.Exists(file))
+            {
+                File.Delete(file);
+            }
+
+            List<string> args = ["vehicles", "divergence", "--work", work, "--require", string.Join(',', builds)];
+            var measured = Launch(context, candidate, DivergencePhaseName, args, environment, DivergenceTimeout);
+            if (measured.TimedOut || measured.ExitCode is not (0 or 1) || !File.Exists(file))
+            {
+                continue;
+            }
+
+            try
+            {
+                divergence.AddRange(DivergenceResultJson.Read(File.ReadAllText(file))
+                    .Where(r => r.Mode == mode && builds.Contains(r.Build, StringComparer.Ordinal)));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException)
+            {
+                // A file that cannot be read gives the mode no result, as a failed child does.
+            }
+        }
+
+        return result with { Divergence = divergence };
+    }
 
     /// <summary>A stream-fault status input's streams: a copy of the fixture's committed streams with the mutation applied.</summary>
     private static string MutatedStreams(RunUnit unit, RunContext context, StreamMutation mutation)

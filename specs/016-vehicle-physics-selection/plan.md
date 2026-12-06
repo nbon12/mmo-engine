@@ -2251,3 +2251,20 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   numbers JSON numbers, else it lacks that member. The command reads the configuration itself through `BoundedRead`
   before `SelectionConfigValidator.Check`, so a file that cannot be read or holds more than 1 MiB is exit 2 (a file it
   cannot check) rather than `SelectionConfigValidator.Load`'s root-path error line and exit 1; the contract row says so.
+- T113: The windowed runs are the `.windows` files each required build's `IAgreementRunner` run writes in phase 7
+  beside its `.records` (the runner's contract writes both), so phase 8 starts no second runner; it runs
+  `simcore vehicles divergence` once per mode, `--require` the mode's builds whose agreement result is `Match` or
+  `Diverged`, in a child process with the candidate's environment and a 15-minute timeout, and reads
+  `report/divergence.json` back. One child per mode, not one per candidate, so a build whose windows cannot be measured
+  (its `<stream>.windows.error.txt` in place of the windows makes `vehicles divergence` exit 2) costs only its own mode's
+  results; a mode with no result is None under the decision rule, never NonExact, and the phase decides no status, since
+  FR-037 has no divergence row. The phase runs for the candidates and the fixture pair, not for the status inputs, whose
+  `fixtureInputs[]` entries hold only statuses. `validate-report` requires `divergence[]` and checks each result's
+  members and types, a build required in its mode, `p99` at most `max`, `step` and `vehicle` null exactly when `max` is
+  0, no repeated mode, build and stream, and no build with results on more streams than its status compared. It does not
+  require one result per compared stream: a run whose divergence child failed must still give a valid report, and the
+  decision rule's coverage check is what turns fewer results into None. `max` and `p99` must be finite but need not fit
+  `System.Decimal`, so a blown-up build's large error still validates; `DecisionRule`'s divergence maxima are therefore
+  compared as `double`, the type the measurement wrote, rather than skipping a value `decimal` cannot hold. The 28
+  committed decision fixture reports already satisfy these rules, so neither they nor their `<case>.expected.json`
+  changed.

@@ -192,8 +192,8 @@ public sealed class SelectionRunOptions
 /// nothing run, when it cannot start: no runner class, a work directory that is not empty, an <c>--engines</c>,
 /// <c>--publish</c> or <c>--status-inputs</c> that does not exist, a candidate named twice, an unknown engine, a fault on
 /// another engine than the fixture or outside its fault table, a status input the fault table does not name or whose
-/// mutation is refused, or inputs the fingerprint or the license phase cannot read. The build-outcome, license and
-/// agreement phases and the status inputs are <c>SelectionRun.Phases.cs</c>'s (tasks.md T095).
+/// mutation is refused, or inputs the fingerprint or the license phase cannot read. The build-outcome, license,
+/// agreement and divergence phases and the status inputs are <c>SelectionRun.Phases.cs</c>'s (tasks.md T095, T113).
 /// </para>
 /// </remarks>
 public static partial class SelectionRun
@@ -504,8 +504,9 @@ public static partial class SelectionRun
 
     /// <summary>
     /// One candidate's or status input's phases, in the contract's order: the build outcomes (phase 2), the license scan
-    /// (phase 3), the server-side phases (4 to 6) and the agreement (phase 7). The server-side phases are skipped when the
-    /// build outcomes and the license already decide every mode, and the agreement when the phases before it do; a skipped
+    /// (phase 3), the server-side phases (4 to 6), the agreement (phase 7) and, for a candidate or fixture once the agreement
+    /// ran, the windowed runs' divergence (phase 8). The server-side phases are skipped when the build outcomes and the
+    /// license already decide every mode, and the agreement and the windowed runs when the phases before it do; a skipped
     /// phase's checks are <c>NotRun</c> with the reason <c>skipped: &lt;status&gt; decides every mode</c> and its results
     /// add no reason (contracts/selection-report.md#statuses). The measurement phase (phase 9) is skipped when the phases
     /// before it decide every mode, the agreement included once it ran: <c>server</c> null and every mode unmeasured, with
@@ -567,8 +568,14 @@ public static partial class SelectionRun
 
         // The agreement ran, so its results decide with the rest: a candidate it leaves with no Qualified mode has nothing
         // the decision rule's costs could compare, and its measurements are skipped. The windowed runs are not: a Diverged
-        // Bepu's divergence results are the NonExact branch's input (contracts/decision-record.md#the-rule-per-mode).
+        // Bepu's divergence results are the NonExact branch's input (contracts/decision-record.md#the-rule-per-mode). A
+        // status input's entry holds only its statuses, so it has no divergence to measure.
         result = AgreementPhase(unit, context, result);
+        if ((context.Phases & SelectionPhases.Windowed) != 0 && unit.Input is null)
+        {
+            result = DivergencePhase(unit, context, result);
+        }
+
         return DecidesEveryMode(result, agreementRan: true)
             ? result with
             {

@@ -47,7 +47,18 @@ is the exception: it decides no status, so its child's failure is only the evide
    makes `allocation` `{bytesPer1000Steps: null, reason}` and nothing else (tasks.md T105).
 7. **Agreement per mode**: `simcore agreement prepare --engine`, the required builds' runners, and
    `simcore agreement compare` with that mode's `--require` set.
-8. **Windowed runs and divergence** per required build and mode (US5, research R23).
+8. **Windowed runs and divergence** per required build and mode (US5, research R23). Each required build's
+   windowed runs are the `<build>/<stream>.windows` files its runner wrote in phase 7: one `IAgreementRunner` run per
+   mode and build writes its `.records` and its `.windows`, so this phase starts no runner of its own. For each mode with
+   a build whose agreement result is `Match` or `Diverged`, `simcore vehicles divergence --work <work>/<candidate>/agreement
+   --require <those builds>` runs in a child process with the candidate's environment and a 15-minute timeout, and its
+   `report/divergence.json` is read into `divergence[]`: one result per build and stream of the manifest, which are the
+   streams the build compared. A child that exits otherwise than 0 or 1 (a `.windows` file missing or not whole, as a
+   build whose windowed run faulted leaves it), runs past its timeout or writes a file that cannot be read gives that
+   mode no result, which the decision rule reads as not within bounds, so the mode is never NonExact
+   ([decision-record.md](decision-record.md#the-rule-per-mode)); the phase decides no status. It runs once the agreement
+   ran, even when the agreement leaves no Qualified mode, and for the candidates and the fixture pair only: a status
+   input's entry holds only its statuses (tasks.md T113).
 9. **Measurements**: the server benchmarks (one process per candidate) and `lib/measure-vehicles.mjs`
    per mode.
 10. **Parallel-phase evidence** (FR-027; research R27), outside every status: Bepu's committed streams
@@ -297,7 +308,7 @@ tasks.md T183a's run (`made`, `threads` and `sameHashes`); its `documented` is r
 | `allocation` | phase 6's zero-allocation evidence (FR-025): `{bytesPer1000Steps}`, the count of `simcore vehicles allocation`'s window scaled to 1,000 steps and rounded up, at least 0; `{bytesPer1000Steps: null, reason}` when the evidence run failed, `reason` `allocation evidence: <what happened>`; null when phase 6 did not run, because the run did not select it or because the server-side phases were skipped (an earlier status decides every mode, as the checks' `skipped: <status> decides every mode` reason says). It decides no status: FR-037 has no allocation row (phase 6; tasks.md T105) |
 | `coverage` | the generated streams' coverage check (FR-010; `CoverageCheck`, named `coverage` among the server checks' results, after US1 scenarios 1 to 11): `verdict` and `misses[]`, each `{seed, condition}`, in seed order, a seed's `every vehicle travels at least 50 m` before its `at least one vehicle contact event`, and last, when no seed of the run has a vehicle with all four wheels out of contact, `at least one seed has a vehicle with all four wheels out of contact` naming the last seed evaluated; a `Fail` with a miss is `CoverageNotMet` with the first miss's seed and condition (tasks.md T083), and a step that faults while a seed's stream is generated is `StepFaulted` `{stream, step, fault}` naming that `vseed-<nnn>` (the first faulting seed in order), with no miss; null for a candidate whose checks did not run |
 | `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`, a `NotRun` with its `reason`) with the streams compared on that build (`streams: {named, generated}`, both 0 for `NotRun`; SC-001), and the browser reset result per required build |
-| `divergence[]` | per mode, required build and stream: maxima, p99s, their step and vehicle, the window in steps, and the verdict; one result for each stream the build compared (its `streams.named` plus `streams.generated`), since the decision rule's NonExact branch requires a result for every stream compared on every required build |
+| `divergence[]` | per mode, required build and stream: maxima, p99s, their step and vehicle, the window in steps, and the verdict; one result for each stream the build compared (its `streams.named` plus `streams.generated`), since the decision rule's NonExact branch requires a result for every stream compared on every required build. Each entry is `vehicles divergence`'s ([vehicles-cli.md](vehicles-cli.md#vehicles-commands)), in mode order, then the mode's required builds in order, then the manifest's stream order. A mode whose divergence child failed has no result, and the array is empty for an entry whose agreement did not run (phase 8) |
 | `server` | the benchmarks at 1, 16, 64 and 256 vehicles, `label: "measurement"`; Bepu's carries `vectorPin`; null for a candidate or fixture whose benchmarks did not run (Rapier NotTested, or every mode decided before the measurement phase), beside its `serverReason` |
 | `serverReason` | why `server` is null, so a candidate whose benchmarks did not run is named with the reason (US4 scenario 5, FR-024): a non-blank string beside a null `server`, for example `skipped: <status> decides every mode`, the measurement phase's reason for a benchmark run that failed, or `the measurement phase gave no server result` when the run names none; null beside a measured one |
 | `browser[]` | per mode: `produced` and its `reason`; download added (raw, Brotli, gzip); startup over 10 cold starts; step cost in `node` and `chromium-worker` at 1, 16 and 64 vehicles, `meanMicros` and `p99Micros` with three decimals; a produced mode's `reason` is null; an unmeasured mode is `produced` false with its `reason`, `download` and `startup` null and `stepCost` empty (or null); every member is present in both; a mode the run has no measurement of is unmeasured with `the measurement phase gave no result for this mode`. Until tasks.md T170 adds the measurement phase, `select run` writes `server` null and every mode unmeasured with `the measurement phase is not built yet`, or with `skipped: <status> decides every mode` when the phases before it, 2 to 7, decide every mode: the build outcomes, the license and the server-side phases before the agreement, or the agreement once it ran (a candidate it leaves with no Qualified mode has no cost the decision reads; the windowed runs still run, since a Diverged Bepu's divergence is the NonExact branch's input). That reason is the `serverReason` too |
@@ -452,6 +463,20 @@ report with every divergence result is larger than a measurement report. It chec
   (`candidates[i].allocation.bytesPer1000Steps: is -1; must be at least 0, or null with a reason`,
   `candidates[i].allocation.reason: is required`, `candidates[i].allocation.reason: is ""; must not be empty`;
   Phase 6 review);
+- `divergence[]` present on every candidate and fixture, an array (`candidates[i].divergence: is required`), each
+  result an object with its `mode`, a `build` required in that mode (`candidates[i].divergence[j].build: is "node-aot";
+  must be node-interp, node-interp-nojit or chromium-worker`), a non-empty `stream`, a positive whole `windowSteps`,
+  `position`, `orientation` and `linearVelocity` each with `max` and `p99` finite numbers at least 0
+  (`candidates[i].divergence[j].position.max: is 1e400; must be a finite number at least 0`), `p99` at most `max`
+  (`… .position.p99: is 0.05; must be at most max, 0.031`), and `step` and `vehicle` whole numbers from 0 to 4294967295
+  naming the maximum, null exactly when `max` is 0 (`… .position.step: is required when max is above 0`,
+  `… .orientation.vehicle: must be null when max is 0`), and a `verdict` `WithinBounds` or `BeyondBounds`; each mode,
+  build and stream at most once (`candidates[i].divergence[j]: repeats the result of interp-prebuilt chromium-worker
+  flat-accel-30hz`); and no build with results on more streams than its status compared
+  (`candidates[i].divergence: has results on chromium-worker in interp-prebuilt for 2 streams; its status compared 1`).
+  A build may have fewer, or none: a mode whose divergence child failed has no result, and the decision rule reads a
+  build or stream with no result as not within bounds ([decision-record.md](decision-record.md#the-rule-per-mode);
+  tasks.md T113);
 - `fingerprint` present, consistent with the top-level fingerprints and each candidate's identity, its
   streams in path order;
 - `tieBand` present, a number from 0 to 1 (`tieBand: is <value>; must be a number from 0 to 1`);

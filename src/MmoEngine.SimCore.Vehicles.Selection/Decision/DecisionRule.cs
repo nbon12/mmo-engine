@@ -409,16 +409,20 @@ public static class DecisionRule
         return [.. numbers];
     }
 
-    /// <summary>The largest <c>&lt;quantity&gt;.max</c> among <paramref name="results"/>, as the report writes it, or null.</summary>
+    /// <summary>
+    /// The largest <c>&lt;quantity&gt;.max</c> among <paramref name="results"/>, as the report writes it, or null. The maxima
+    /// are compared as <see cref="double"/>, the type the measurement wrote them in: validation admits any finite error at
+    /// least 0 (tasks.md T113), and one beyond <see cref="decimal"/>'s range, from a build that blew up, is still the largest.
+    /// </summary>
     private static string? Largest(JsonElement[] results, string quantity)
     {
         string? text = null;
-        var largest = decimal.MinValue;
+        var largest = double.MinValue;
         foreach (var result in results)
         {
             if (result.TryGetProperty(quantity, out var value) && value.ValueKind == JsonValueKind.Object
                 && value.TryGetProperty("max", out var max) && max.ValueKind == JsonValueKind.Number
-                && max.TryGetDecimal(out var number) && (text is null || number > largest))
+                && max.TryGetDouble(out var number) && (text is null || number > largest))
             {
                 largest = number;
                 text = max.GetRawText();

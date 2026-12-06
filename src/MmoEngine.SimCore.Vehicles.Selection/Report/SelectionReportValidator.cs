@@ -37,7 +37,12 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// count, an unmeasured one with its <c>reason</c>; every step cost, step time, startup time and download size from 0 to
 /// <see cref="decimal.MaxValue"/>, since the decision rule reads them as <see cref="decimal"/>, and every download size a
 /// whole number. So every candidate and fixture either holds each measurement or names why it does not (Phase 6 review).
-/// No number is judged against a threshold (Principle VI). The member tasks.md T113 adds (<c>divergence</c>) is not read until that task adds its rules.
+/// The divergence results (tasks.md T113; US5): <c>divergence[]</c>, required, each result with a mode, a build required
+/// in it, a stream, a positive whole <c>windowSteps</c>, each quantity's <c>max</c> and <c>p99</c> finite and at least 0
+/// with <c>p99</c> at most <c>max</c> and its <c>step</c> and <c>vehicle</c> null exactly when <c>max</c> is 0, and a
+/// verdict; each mode, build and stream once, and no build with results on more streams than its status compared. A build
+/// may have fewer, or none: the decision rule reads a build or stream with no result as not within bounds.
+/// No number is judged against a threshold (Principle VI).
 /// </para>
 /// <para>
 /// A candidate's <c>identity.release</c> and <c>identity.fingerprint</c> are null when its pin file is not committed
@@ -92,6 +97,15 @@ public static partial class SelectionReportValidator
 
     /// <summary>The <c>browser[]</c> members an unmeasured mode has null.</summary>
     private static readonly string[] UnmeasuredNull = ["download", "startup"];
+
+    /// <summary>A divergence result's quantities, each <c>{max, p99, step, vehicle}</c>.</summary>
+    private static readonly string[] DivergenceQuantities = ["position", "orientation", "linearVelocity"];
+
+    /// <summary>A divergence result's verdicts.</summary>
+    private static readonly string[] DivergenceVerdicts = System.Enum.GetNames<DivergenceVerdict>();
+
+    /// <summary>The members of a divergence statistic that name its maximum.</summary>
+    private static readonly string[] MaximumPlace = ["step", "vehicle"];
 
     /// <summary>
     /// The problem of a measurement above <see cref="decimal.MaxValue"/>: the decision rule reads the report's numbers as
@@ -283,6 +297,8 @@ public static partial class SelectionReportValidator
             {
                 ModeStatuses(statuses, path + ".statuses");
             }
+
+            Divergence(entry, path);
 
             Nullable(entry, "server", path + ".server", value => Server(value, path + ".server", name));
             ServerReason(entry, path);
@@ -849,6 +865,186 @@ public static partial class SelectionReportValidator
                     Problems.Add($"{at}: holds {build} twice");
                 }
             }
+        }
+
+        /// <summary>
+        /// <c>divergence[]</c> (contracts/selection-report.md, Fields and What <c>validate-report</c> checks; tasks.md T113):
+        /// an array of results, each an object with its <c>mode</c>, a <c>build</c> required in that mode, a non-empty
+        /// <c>stream</c>, a positive whole <c>windowSteps</c>, each quantity (<see cref="DivergenceStatistic"/>) and a
+        /// <c>verdict</c>; each mode, build and stream at most once; and no build with results on more streams than its
+        /// status's <c>streams.named</c> plus <c>streams.generated</c>. Fewer is valid: a mode whose <c>vehicles divergence</c>
+        /// child failed has none, and the decision rule reads a build or stream with no result as not within bounds.
+        /// </summary>
+        private void Divergence(JsonElement entry, string path)
+        {
+            var at = path + ".divergence";
+            if (ArrayOf(entry, "divergence", at) is not { } results)
+            {
+                return;
+            }
+
+            var seen = new HashSet<(string Mode, string Build, string Stream)>();
+            var measured = new Dictionary<(string Mode, string Build), int>();
+            var index = 0;
+            foreach (var result in results.EnumerateArray())
+            {
+                var r = Index(at, index++);
+                if (result.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{r}: must be an object");
+                    continue;
+                }
+
+                var mode = Enum(result, "mode", r + ".mode", StatusTable.Modes);
+                var build = Text(result, "build", r + ".build", _ => true, string.Empty);
+                var required = build is not null && mode is not null && StatusTable.RequiredBuilds(mode).Contains(build, StringComparer.Ordinal);
+                if (build is not null && mode is not null && !required)
+                {
+                    Problems.Add($"{r}.build: is {Quoted(build)}; must be {OneOf(StatusTable.RequiredBuilds(mode))}");
+                }
+
+                var stream = Text(result, "stream", r + ".stream", v => v.Length > 0, "must not be empty");
+                if (Member(result, "windowSteps", r + ".windowSteps") is { } windowSteps
+                    && (windowSteps.ValueKind != JsonValueKind.Number || !windowSteps.TryGetInt32(out var steps) || steps < 1))
+                {
+                    Problems.Add($"{r}.windowSteps: is {Shown(windowSteps)}; must be a positive whole number");
+                }
+
+                foreach (var quantity in DivergenceQuantities)
+                {
+                    if (Object(result, quantity, $"{r}.{quantity}") is { } statistic)
+                    {
+                        DivergenceStatistic(statistic, $"{r}.{quantity}");
+                    }
+                }
+
+                Enum(result, "verdict", r + ".verdict", DivergenceVerdicts);
+                if (required && stream is { Length: > 0 })
+                {
+                    if (!seen.Add((mode!, build!, stream)))
+                    {
+                        Problems.Add($"{r}: repeats the result of {mode} {build} {stream}");
+                    }
+                    else
+                    {
+                        measured[(mode!, build!)] = measured.GetValueOrDefault((mode!, build!)) + 1;
+                    }
+                }
+            }
+
+            var compared = StreamsCompared(entry);
+            foreach (var mode in StatusTable.Modes)
+            {
+                foreach (var build in StatusTable.RequiredBuilds(mode))
+                {
+                    var count = measured.GetValueOrDefault((mode, build));
+                    var streams = compared.GetValueOrDefault((mode, build));
+                    if (count > streams)
+                    {
+                        Problems.Add(string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"{at}: has results on {build} in {mode} for {count} {(count == 1 ? "stream" : "streams")}; its status compared {streams}"));
+                    }
+                }
+            }
+        }
+
+        /// <summary>
+        /// One divergence quantity, <c>{max, p99, step, vehicle}</c>: <c>max</c> and <c>p99</c> finite numbers at least 0,
+        /// <c>p99</c> at most <c>max</c> (a nearest-rank p99 is one of the samples), and <c>step</c> and <c>vehicle</c> whole
+        /// numbers from 0 to <see cref="uint.MaxValue"/> naming the maximum, or null exactly when <c>max</c> is 0, which names
+        /// no sample.
+        /// </summary>
+        private void DivergenceStatistic(JsonElement statistic, string path)
+        {
+            var max = Error(statistic, "max", path + ".max");
+            var p99 = Error(statistic, "p99", path + ".p99");
+            if (max is { } maximum && p99 is { } percentile && percentile > maximum)
+            {
+                Problems.Add($"{path}.p99: is {statistic.GetProperty("p99").GetRawText()}; must be at most max, {statistic.GetProperty("max").GetRawText()}");
+            }
+
+            foreach (var member in MaximumPlace)
+            {
+                var at = $"{path}.{member}";
+                if (Member(statistic, member, at) is not { } value)
+                {
+                    continue;
+                }
+
+                if (value.ValueKind == JsonValueKind.Null)
+                {
+                    if (max > 0)
+                    {
+                        Problems.Add($"{at}: is required when max is above 0");
+                    }
+                }
+                else if (value.ValueKind != JsonValueKind.Number || !value.TryGetUInt32(out _))
+                {
+                    Problems.Add(string.Create(CultureInfo.InvariantCulture, $"{at}: is {Shown(value)}; must be a whole number from 0 to {uint.MaxValue}, or null"));
+                }
+                else if (max == 0)
+                {
+                    Problems.Add($"{at}: must be null when max is 0");
+                }
+            }
+        }
+
+        /// <summary>A divergence error: a finite number at least 0, or null with its problem.</summary>
+        private double? Error(JsonElement parent, string name, string path)
+        {
+            if (Member(parent, name, path) is not { } value)
+            {
+                return null;
+            }
+
+            if (value.ValueKind == JsonValueKind.Number && value.TryGetDouble(out var error) && double.IsFinite(error) && error >= 0)
+            {
+                return error;
+            }
+
+            Problems.Add($"{path}: is {Shown(value)}; must be a finite number at least 0");
+            return null;
+        }
+
+        /// <summary>
+        /// The streams each required build compared, by mode and build: its status's <c>streams.named</c> plus
+        /// <c>streams.generated</c>, from the well-formed parts of <c>statuses[]</c> (the status rules report the rest).
+        /// </summary>
+        private static Dictionary<(string Mode, string Build), int> StreamsCompared(JsonElement entry)
+        {
+            var compared = new Dictionary<(string Mode, string Build), int>();
+            if (!entry.TryGetProperty("statuses", out var statuses) || statuses.ValueKind != JsonValueKind.Array)
+            {
+                return compared;
+            }
+
+            foreach (var status in statuses.EnumerateArray())
+            {
+                if (status.ValueKind != JsonValueKind.Object
+                    || !status.TryGetProperty("mode", out var mode) || mode.ValueKind != JsonValueKind.String
+                    || !status.TryGetProperty("builds", out var builds) || builds.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                foreach (var build in builds.EnumerateArray())
+                {
+                    if (build.ValueKind == JsonValueKind.Object
+                        && build.TryGetProperty("build", out var name) && name.ValueKind == JsonValueKind.String
+                        && build.TryGetProperty("streams", out var streams) && streams.ValueKind == JsonValueKind.Object)
+                    {
+                        compared[(mode.GetString()!, name.GetString()!)] = Count(streams, "named") + Count(streams, "generated");
+                    }
+                }
+            }
+
+            return compared;
+
+            static int Count(JsonElement streams, string member) =>
+                streams.TryGetProperty(member, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var count) && count > 0
+                    ? count
+                    : 0;
         }
 
         /// <summary>

@@ -235,7 +235,12 @@ version 3 (tasks.md T082a).
   started like every other child of the candidate with the candidate's environment, so Bepu's builds carry its vector
   pin and no other candidate's do, whatever environment `vehicles select run` itself has. One child computes a work
   directory, for its first required build, and the run copies those files to each later build; a child that exits
-  otherwise than 0 or runs past 30 minutes leaves the work directory's builds `NotRun` with its last message. The report is
+  otherwise than 0 or runs past 30 minutes leaves the work directory's builds `NotRun` with its last message. *Settled in
+  implementation (tasks.md T113):* the windowed runs are the `.windows` files those runs write, and the divergence phase
+  runs `simcore vehicles divergence --work <work>/<candidate>/agreement --require <builds>` once per mode, for the mode's
+  builds that ran, in a child process with the candidate's environment and a 15-minute timeout, for the candidates and
+  the fixture pair, never a status input; a mode whose child exits otherwise than 0 or 1 has no `divergence[]` result
+  ([selection-report.md](selection-report.md#how-the-report-is-produced), phase 8). The report is
   written atomically. When it fails validation, its `path: problem` lines follow the summary line on stdout and the
   run exits 1, the report left in place. `vehicles select validate-report` prints a `vehicles select
   validate-report: <file>: ` line on stderr for a file it cannot read or one over 16 MiB, and `vehicles decide`, which

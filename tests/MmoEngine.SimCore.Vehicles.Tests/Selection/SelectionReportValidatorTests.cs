@@ -37,8 +37,12 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// raw, Brotli and gzip bytes, its <c>startup</c> over 10 cold starts, and its <c>stepCost</c> in <c>chromium-worker</c> and
 /// <c>node</c> at 1, 16 and 64 vehicles) or unmeasured (<c>produced</c> false with its <c>reason</c>, <c>download</c> and
 /// <c>startup</c> null and <c>stepCost</c> empty: Bepu's <c>aot</c>, whose host publish failed, and Rapier's every mode).
-/// The member T113 adds (<c>divergence[]</c>) is not in it: that task adds it to <see cref="ValidReport"/> together with its
-/// rules.
+/// tasks.md T113 adds <c>divergence[]</c> with its rules (contracts/selection-report.md, Fields and What
+/// <c>validate-report</c> checks; US5): Bepu's holds four results, three in <c>interp-prebuilt</c> (one with no error, one
+/// within bounds with a maximum at a step and vehicle in every quantity, one beyond bounds) and one in
+/// <c>interp-relinked</c>, far fewer than the 64 streams each build compared, which is valid, since the decision rule
+/// reads a build or stream with no result as not within bounds; <c>fixture-perturbed</c>'s holds one result with no error;
+/// every other entry's is empty.
 /// </para>
 /// <para>
 /// The API these tests call beyond the contract, settled here (tasks.md T089, T094): in
@@ -463,6 +467,74 @@ public sealed partial class SelectionReportValidatorTests
     ];
 
     /// <summary>
+    /// One defect per <c>divergence[]</c> rule of contracts/selection-report.md's "What <c>validate-report</c> checks"
+    /// (tasks.md T113): the member present on every candidate and fixture, an array of objects; each result's <c>mode</c>
+    /// known and its <c>build</c> required in it; a non-empty <c>stream</c>; a positive whole <c>windowSteps</c>; each
+    /// quantity present, its <c>max</c> and <c>p99</c> present, finite and at least 0, <c>p99</c> at most <c>max</c>, and
+    /// its <c>step</c> and <c>vehicle</c> present, whole numbers from 0 to 4294967295 beside a maximum above 0 and null
+    /// beside one of 0; a known <c>verdict</c>; each mode, build and stream once; and no build with results on more streams
+    /// than its status compared. The change made to <see cref="ValidReport"/> and the <c>path: problem</c> line it must give.
+    /// </summary>
+    private static readonly Dictionary<string, Defect> DivergenceRules = new(StringComparer.Ordinal)
+    {
+        ["divergence-absent"] = new(r => Remove(r, "candidates[0].divergence"), "candidates[0].divergence: is required"),
+        ["divergence-absent-from-a-fixture"] = new(r => Remove(r, "fixtures[0].divergence"), "fixtures[0].divergence: is required"),
+        ["divergence-not-an-array"] = new(r => Set(r, "candidates[0].divergence", "none"), "candidates[0].divergence: must be an array"),
+        ["result-not-an-object"] = new(r => Set(r, "candidates[0].divergence[0]", 1), "candidates[0].divergence[0]: must be an object"),
+        ["unknown-mode"] = new(
+            r => Set(r, "candidates[0].divergence[0].mode", "interp"),
+            "candidates[0].divergence[0].mode: is \"interp\"; must be interp-prebuilt, interp-relinked or aot"),
+        ["build-of-another-mode"] = new(
+            r => Set(r, "candidates[0].divergence[1].build", "node-aot"),
+            "candidates[0].divergence[1].build: is \"node-aot\"; must be node-interp, node-interp-nojit or chromium-worker"),
+        ["stream-empty"] = new(r => Set(r, "candidates[0].divergence[1].stream", string.Empty), "candidates[0].divergence[1].stream: is \"\"; must not be empty"),
+        ["window-steps-zero"] = new(r => Set(r, "candidates[0].divergence[1].windowSteps", 0), "candidates[0].divergence[1].windowSteps: is 0; must be a positive whole number"),
+        ["window-steps-not-whole"] = new(r => Set(r, "candidates[0].divergence[1].windowSteps", 1.5), "candidates[0].divergence[1].windowSteps: is 1.5; must be a positive whole number"),
+        ["quantity-absent"] = new(r => Remove(r, "candidates[0].divergence[1].orientation"), "candidates[0].divergence[1].orientation: is required"),
+        ["max-below-0"] = new(
+            r => Set(r, "candidates[0].divergence[1].position.max", -0.031),
+            "candidates[0].divergence[1].position.max: is -0.031; must be a finite number at least 0"),
+        ["max-not-finite"] = new(
+            r => Set(r, "candidates[0].divergence[1].position.max", JsonNode.Parse("1e400")),
+            "candidates[0].divergence[1].position.max: is 1e400; must be a finite number at least 0"),
+        ["p99-absent"] = new(r => Remove(r, "candidates[0].divergence[1].linearVelocity.p99"), "candidates[0].divergence[1].linearVelocity.p99: is required"),
+        ["p99-above-max"] = new(
+            r => Set(r, "candidates[0].divergence[1].position.p99", 0.05),
+            "candidates[0].divergence[1].position.p99: is 0.05; must be at most max, 0.031"),
+        ["step-absent"] = new(r => Remove(r, "candidates[0].divergence[0].position.step"), "candidates[0].divergence[0].position.step: is required"),
+        ["step-null-beside-a-maximum"] = new(
+            r => Set(r, "candidates[0].divergence[1].position.step", null),
+            "candidates[0].divergence[1].position.step: is required when max is above 0"),
+        ["vehicle-null-beside-a-maximum"] = new(
+            r => Set(r, "candidates[0].divergence[2].position.vehicle", null),
+            "candidates[0].divergence[2].position.vehicle: is required when max is above 0"),
+        ["vehicle-beside-a-zero-maximum"] = new(
+            r => Set(r, "candidates[0].divergence[0].orientation.vehicle", 1),
+            "candidates[0].divergence[0].orientation.vehicle: must be null when max is 0"),
+        ["step-negative"] = new(
+            r => Set(r, "candidates[0].divergence[1].linearVelocity.step", -1),
+            "candidates[0].divergence[1].linearVelocity.step: is -1; must be a whole number from 0 to 4294967295, or null"),
+        ["vehicle-not-whole"] = new(
+            r => Set(r, "candidates[0].divergence[1].orientation.vehicle", 1.5),
+            "candidates[0].divergence[1].orientation.vehicle: is 1.5; must be a whole number from 0 to 4294967295, or null"),
+        ["unknown-verdict"] = new(
+            r => Set(r, "candidates[0].divergence[2].verdict", "Beyond"),
+            "candidates[0].divergence[2].verdict: is \"Beyond\"; must be WithinBounds or BeyondBounds"),
+        ["unknown-verdict-on-a-fixture"] = new(
+            r => Set(r, "fixtures[1].divergence[0].verdict", "Within"),
+            "fixtures[1].divergence[0].verdict: is \"Within\"; must be WithinBounds or BeyondBounds"),
+        ["result-repeated"] = new(
+            r => Node(r, "candidates[0].divergence").AsArray().Add(Node(r, "candidates[0].divergence[1]").DeepClone()),
+            "candidates[0].divergence[4]: repeats the result of interp-prebuilt chromium-worker flat-accel-30hz"),
+        ["results-on-a-build-that-did-not-run"] = new(
+            r => Node(r, "candidates[0].divergence").AsArray().Add(DivergenceResult("aot", "node-aot", "flat-accel-30hz", NoError(), NoError(), NoError(), "WithinBounds")),
+            "candidates[0].divergence: has results on node-aot in aot for 1 stream; its status compared 0"),
+        ["results-on-more-streams-than-compared"] = new(
+            r => Set(r, "candidates[0].statuses[0].builds[2].streams", new JsonObject { ["named"] = 1, ["generated"] = 0 }),
+            "candidates[0].divergence: has results on chromium-worker in interp-prebuilt for 2 streams; its status compared 1"),
+    };
+
+    /// <summary>
     /// One defect per rule of contracts/selection-report.md's "What <c>validate-report</c> checks" that tasks.md T089 lists,
     /// by row name: the change made to <see cref="ValidReport"/> and the <c>path: problem</c> line it must give.
     /// </summary>
@@ -688,6 +760,9 @@ public sealed partial class SelectionReportValidatorTests
 
     /// <summary>One row per measurement rule beyond the missing measurements and the values below 0, by name.</summary>
     public static TheoryData<string> MeasurementRuleRows => [.. MeasurementRules.Keys];
+
+    /// <summary>One row per <c>divergence[]</c> rule, by name.</summary>
+    public static TheoryData<string> DivergenceRuleRows => [.. DivergenceRules.Keys];
 
     /// <summary>
     /// FR-018, SC-001 and the contract's "a valid fixture report passing": Given the valid report of this class (three
@@ -982,6 +1057,63 @@ public sealed partial class SelectionReportValidatorTests
     }
 
     /// <summary>
+    /// The <c>divergence[]</c> rules (contracts/selection-report.md, What <c>validate-report</c> checks; tasks.md T113; US5
+    /// scenario 2: "it gives, for each stream, required build and build mode, the maximum and p99 of each error, and the
+    /// step and vehicle of each maximum"), one row per defect: Given the valid report with the row's one defect
+    /// (<c>divergence</c> absent from a candidate or a fixture, or not an array; a result that is not an object; an unknown
+    /// <c>mode</c>; a <c>build</c> another mode requires; an empty <c>stream</c>; a <c>windowSteps</c> of 0 or 1.5; a quantity
+    /// or its <c>p99</c> or <c>step</c> absent; a <c>max</c> of -0.031 or <c>1e400</c>; a <c>p99</c> above its <c>max</c>; a
+    /// null <c>step</c> or <c>vehicle</c> beside a maximum above 0, or a <c>vehicle</c> beside a maximum of 0; a <c>step</c>
+    /// of -1 or a <c>vehicle</c> of 1.5; an unknown <c>verdict</c> on a candidate or a fixture; a mode, build and stream
+    /// twice; a result on a build that did not run; or results on more streams than the build's status compared), When it
+    /// is validated, Then <c>simcore vehicles select validate-report</c> exits 1, every line it prints is a <c>path:
+    /// problem</c> line, the row's line is among them, and <c>SelectionReportValidator.ValidateUtf8</c> gives exactly the
+    /// lines the command printed.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(DivergenceRuleRows))]
+    public void ADivergenceRuleFails(string row)
+    {
+        var defect = DivergenceRules[row];
+        var report = ValidReport();
+        defect.Mutate(report);
+
+        AssertFailsWith(row, report, [defect.Line]);
+    }
+
+    /// <summary>
+    /// contracts/selection-report.md, What <c>validate-report</c> checks: "A build may have fewer, or none" divergence
+    /// results than the streams it compared, since the decision rule reads a build or stream with no result as not within
+    /// bounds (contracts/decision-record.md#the-rule-per-mode; tasks.md T113). Given the valid report with one
+    /// <c>divergence[]</c> result for Jolt, on <c>chromium-worker-aot</c> in <c>aot</c>, where that build compared 64
+    /// streams and <c>node-aot</c> compared 64 and has none, and Bepu's four results on two of the 64 streams its builds
+    /// compared, When it is validated, Then <c>SelectionReportValidator.ValidateUtf8</c> gives no problem and <c>simcore
+    /// vehicles select validate-report</c> exits 0 with nothing on stdout.
+    /// </summary>
+    [Fact]
+    public void DivergenceResultsMayCoverFewerStreamsThanABuildCompared()
+    {
+        var report = ValidReport();
+        Set(report, "candidates[1].divergence", new JsonArray(DivergenceResult(
+            "aot",
+            "chromium-worker-aot",
+            "vseed-001",
+            Statistic(0.0125, 0.00625, 33, 2),
+            NoError(),
+            NoError(),
+            "WithinBounds")));
+        using var directory = TempDirectories.Create("selection-report-fewer-divergence");
+        var path = Write(directory, report);
+
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(path));
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "select", "validate-report", path);
+
+        Assert.True(problems.Count == 0, $"the report has problems:{Environment.NewLine}{string.Join(Environment.NewLine, problems)}");
+        Assert.True(exit == 0, $"validate-report exited {exit}, not 0; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(string.Empty, stdout);
+    }
+
+    /// <summary>
     /// Writes <paramref name="report"/> and asserts that <c>validate-report</c> exits 1 printing only <c>path: problem</c>
     /// lines, among them every line of <paramref name="expected"/>, and that <c>ValidateUtf8</c> gives exactly those lines.
     /// </summary>
@@ -1101,6 +1233,7 @@ public sealed partial class SelectionReportValidatorTests
                 NotRunResults("aot", BepuAotFailed),
                 NotRunResets("aot", BepuAotFailed)),
         ],
+        divergence: BepuDivergence(),
         server: MeasuredServer(VectorPin),
         serverReason: null,
         browser: [MeasuredMode("interp-prebuilt"), MeasuredMode("interp-relinked"), UnmeasuredMode("aot", BepuAotFailed)],
@@ -1136,6 +1269,7 @@ public sealed partial class SelectionReportValidatorTests
         allocation: new JsonObject { ["bytesPer1000Steps"] = 0 },
         coverage: CoveragePassed(),
         statuses: [Qualified("interp-prebuilt", 14, 50), Qualified("interp-relinked", 14, 50), Qualified("aot", 14, 50)],
+        divergence: [],
         server: MeasuredServer(vectorPin: null),
         serverReason: null,
         browser: MeasuredInEveryMode(),
@@ -1194,6 +1328,7 @@ public sealed partial class SelectionReportValidatorTests
             ],
             NotRunResults(mode, "skipped: NotTested decides every mode"),
             NotRunResets(mode, "skipped: NotTested decides every mode")))],
+        divergence: [],
         server: null,
         serverReason: RapierNotTested,
         browser: [.. Modes.Select(mode => (JsonNode)UnmeasuredMode(mode, RapierNotTested))],
@@ -1219,6 +1354,7 @@ public sealed partial class SelectionReportValidatorTests
         allocation: new JsonObject { ["bytesPer1000Steps"] = 0 },
         coverage: CoveragePassed(),
         statuses: [Qualified("interp-prebuilt", 14, 50), Qualified("interp-relinked", 14, 50), Qualified("aot", 14, 50)],
+        divergence: [],
         server: MeasuredServer(vectorPin: null),
         serverReason: null,
         browser: MeasuredInEveryMode(),
@@ -1252,6 +1388,7 @@ public sealed partial class SelectionReportValidatorTests
                 [Reason("BuildNotRun", new JsonObject { ["build"] = "server", ["reason"] = ScanReason })],
                 NotRunResults(mode, Skipped),
                 NotRunResets(mode, Skipped)))],
+            divergence: [],
             server: null,
             serverReason: Skipped,
             browser: [.. Modes.Select(mode => (JsonNode)UnmeasuredMode(mode, Skipped))],
@@ -1281,6 +1418,7 @@ public sealed partial class SelectionReportValidatorTests
         allocation: new JsonObject { ["bytesPer1000Steps"] = 0 },
         coverage: CoveragePassed(),
         statuses: [.. Modes.Select(mode => (JsonNode)Perturbed(mode, 14, 50))],
+        divergence: [DivergenceResult("interp-prebuilt", "chromium-worker", "flat-accel-30hz", NoError(), NoError(), NoError(), "WithinBounds")],
         server: MeasuredServer(vectorPin: null),
         serverReason: null,
         browser: MeasuredInEveryMode(),
@@ -1322,6 +1460,7 @@ public sealed partial class SelectionReportValidatorTests
         JsonNode? allocation,
         JsonNode? coverage,
         JsonNode[] statuses,
+        JsonNode[] divergence,
         JsonNode? server,
         string? serverReason,
         JsonNode[] browser,
@@ -1338,12 +1477,66 @@ public sealed partial class SelectionReportValidatorTests
             ["allocation"] = allocation,
             ["coverage"] = coverage,
             ["statuses"] = new JsonArray(statuses),
+            ["divergence"] = new JsonArray(divergence),
             ["server"] = server,
             ["serverReason"] = serverReason,
             ["browser"] = new JsonArray(browser),
             ["parallelEvidence"] = parallelEvidence,
             ["vectorPin"] = vectorPin,
         };
+
+    /// <summary>
+    /// Bepu's <c>divergence[]</c> (US5; tasks.md T113): in <c>interp-prebuilt</c>, <c>node-interp</c> on
+    /// <c>flat-accel-30hz</c> with no error, <c>chromium-worker</c> on <c>flat-accel-30hz</c> within bounds with each
+    /// quantity's maximum at a step and vehicle, and <c>chromium-worker</c> on <c>vseed-001</c> beyond bounds; in
+    /// <c>interp-relinked</c>, <c>chromium-worker-relinked</c> on <c>flat-accel-30hz</c> with no error. Two of the 64 streams
+    /// each build compared, and none in <c>aot</c>, whose builds did not run.
+    /// </summary>
+    private static JsonNode[] BepuDivergence() =>
+    [
+        DivergenceResult("interp-prebuilt", "node-interp", "flat-accel-30hz", NoError(), NoError(), NoError(), "WithinBounds"),
+        DivergenceResult(
+            "interp-prebuilt",
+            "chromium-worker",
+            "flat-accel-30hz",
+            Statistic(0.031, 0.0125, 40, 1),
+            Statistic(0.5, 0.25, 40, 1),
+            Statistic(0.75, 0.5, 41, 2),
+            "WithinBounds"),
+        DivergenceResult("interp-prebuilt", "chromium-worker", "vseed-001", Statistic(0.0625, 0.03125, 52, 3), NoError(), NoError(), "BeyondBounds"),
+        DivergenceResult("interp-relinked", "chromium-worker-relinked", "flat-accel-30hz", NoError(), NoError(), NoError(), "WithinBounds"),
+    ];
+
+    /// <summary>One <c>divergence[]</c> result, its members in the contract example's order, over 15 steps (30 Hz).</summary>
+    private static JsonObject DivergenceResult(string mode, string build, string stream, JsonObject position, JsonObject orientation, JsonObject linearVelocity, string verdict) => new()
+    {
+        ["mode"] = mode,
+        ["build"] = build,
+        ["stream"] = stream,
+        ["windowSteps"] = 15,
+        ["position"] = position,
+        ["orientation"] = orientation,
+        ["linearVelocity"] = linearVelocity,
+        ["verdict"] = verdict,
+    };
+
+    /// <summary>A divergence quantity whose maximum is above 0, at <paramref name="step"/> and <paramref name="vehicle"/>.</summary>
+    private static JsonObject Statistic(double max, double p99, int step, int vehicle) => new()
+    {
+        ["max"] = max,
+        ["p99"] = p99,
+        ["step"] = step,
+        ["vehicle"] = vehicle,
+    };
+
+    /// <summary>A divergence quantity with no error: <c>max</c> and <c>p99</c> 0, naming no step or vehicle.</summary>
+    private static JsonObject NoError() => new()
+    {
+        ["max"] = 0.0,
+        ["p99"] = 0.0,
+        ["step"] = null,
+        ["vehicle"] = null,
+    };
 
     /// <summary>
     /// A measured <c>server</c> (FR-023; contracts/selection-report.md, Fields and Example): <c>label: "measurement"</c> and

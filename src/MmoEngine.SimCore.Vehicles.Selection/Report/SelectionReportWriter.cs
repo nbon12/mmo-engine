@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using MmoEngine.SimCore.Vehicles.Selection.License;
 using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
+using MmoEngine.SimCore.Vehicles.Server;
 using MmoEngine.SimCore.Vehicles.Server.Checks;
 
 namespace MmoEngine.SimCore.Vehicles.Selection.Report;
@@ -13,13 +14,14 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// Writes a <see cref="SelectionReport"/> in the shape of specs/016-vehicle-physics-selection/contracts/selection-report.md
 /// (Example and Fields): the top-level members in the example's order, each candidate's and fixture's entry
 /// (<c>candidate</c>, <c>identity</c>, <c>fitCheck</c>, <c>builds</c>, <c>license</c>, <c>checks</c>, <c>lock</c>,
-/// <c>allocation</c>, <c>coverage</c>, <c>statuses</c>, <c>server</c>, <c>serverReason</c>, <c>browser</c>,
+/// <c>allocation</c>, <c>coverage</c>, <c>statuses</c>, <c>divergence</c>, <c>server</c>, <c>serverReason</c>, <c>browser</c>,
 /// <c>parallelEvidence</c>, <c>vectorPin</c>), and each status input as <c>{input, statuses}</c>. Each status is <see cref="StatusTable.Decide"/>'s
 /// for the mode. UTF-8, two-space indentation, LF, a final line feed, strings with only the escapes JSON requires.
 /// </summary>
 /// <remarks>
-/// The member tasks.md T113 adds (<c>divergence</c>) is not written yet; neither is Rapier's <c>fitCheck</c>, which
-/// tasks.md T119 fills, so a report with a Rapier entry validates from T119 on. <c>browser[]</c> holds one entry per
+/// <c>divergence</c> is the result's divergence results in order, each as <see cref="DivergenceResultJson"/> writes it
+/// (tasks.md T113), and empty for a candidate whose windowed runs did not run. Rapier's <c>fitCheck</c> is not written
+/// yet: tasks.md T119 fills it, so a report with a Rapier entry validates from T119 on. <c>browser[]</c> holds one entry per
 /// mode, in mode order: the result's measurement of the mode, or the mode unmeasured with <see cref="NoBrowserResult"/>.
 /// <c>serverReason</c> is null beside a measured <c>server</c>, and beside a null one the result's
 /// <see cref="CandidateResult.ServerReason"/>, or <see cref="NoServerResult"/> when it names none.
@@ -117,6 +119,7 @@ public static class SelectionReportWriter
         WriteAllocation(writer, result);
         WriteCoverage(writer, result);
         WriteStatuses(writer, result);
+        DivergenceResultJson.WriteArray(writer, result.Divergence);
         WriteServer(writer, result.Server);
         writer.WriteString("serverReason", result.Server is null ? result.ServerReason ?? NoServerResult : null);
         WriteBrowser(writer, result);

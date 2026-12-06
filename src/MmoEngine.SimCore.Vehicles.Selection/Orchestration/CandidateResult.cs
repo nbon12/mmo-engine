@@ -1,6 +1,7 @@
 using MmoEngine.SimCore.Vehicles.Selection.License;
 using MmoEngine.SimCore.Vehicles.Selection.Locks;
 using MmoEngine.SimCore.Vehicles.Selection.Report;
+using MmoEngine.SimCore.Vehicles.Server;
 using MmoEngine.SimCore.Vehicles.Server.Checks;
 
 namespace MmoEngine.SimCore.Vehicles.Selection.Orchestration;
@@ -164,8 +165,9 @@ public sealed record CandidateIdentity(string Engine, string? Release, string? F
 /// lock test), the checks its server-checks phase ran beyond them (<see cref="AdditionalChecks"/>, the generated
 /// streams' coverage from tasks.md T092), its lock test's count, its allocation evidence, the server-side phases
 /// that crashed or timed out, its fit check's failed criteria, its build outcomes, its unproduced modes, its license
-/// result per target, its agreement and reset results per mode and required build, the phases the run skipped
-/// because an earlier status decided every mode, and its server and browser measurements, which no status reads.
+/// result per target, its agreement and reset results per mode and required build, its divergence results, the phases
+/// the run skipped because an earlier status decided every mode, and its server and browser measurements, which no
+/// status reads.
 /// <see cref="StatusTable.Decide"/> turns it into a status per mode.
 /// </summary>
 public sealed record CandidateResult
@@ -214,6 +216,13 @@ public sealed record CandidateResult
 
     /// <summary>The browser reset results per mode and required build.</summary>
     public IReadOnlyList<ResetResult> Reset { get; init; } = [];
+
+    /// <summary>
+    /// The windowed runs' divergence results (phase 8, US5; the report's <c>divergence[]</c>), in mode, required-build and
+    /// stream order: one per mode, required build that ran and stream it compared, none for a mode whose
+    /// <c>vehicles divergence</c> child failed; no status reads them, the decision rule's NonExact branch does.
+    /// </summary>
+    public IReadOnlyList<DivergenceResult> Divergence { get; init; } = [];
 
     /// <summary>The phases the run skipped because an earlier status decided every mode.</summary>
     public SelectionPhases SkippedPhases { get; init; }
