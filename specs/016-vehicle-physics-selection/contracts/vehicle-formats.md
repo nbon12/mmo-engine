@@ -470,6 +470,8 @@ listed in each case's JSON):
 Tests in `tests/MmoEngine.SimCore.Tests/Formats/`: the round trips (US7 scenario 1); one Theory row per
 refusal, asserting code, offset and field and no partial result (US7 scenarios 3 to 5), with version 2
 rows in 015's hostile-header Theory for "nothing allocated before every count is bounded"; the version 1
-fixtures still decoding (US7 scenario 2); a Theory over every vehicle float field for the −0 and
-non-finite rules (US7 scenario 6); and the version 1 part hash of `characters-and-vehicles` against the
-same stream with its vehicles removed (US7 scenario 7).
+fixtures still decoding (US7 scenario 2); and the version 1 part hash of `characters-and-vehicles` against
+the same stream with its vehicles removed (US7 scenario 7). US7 scenario 6 is a step's rule, so its two
+Theories are in `tests/MmoEngine.SimCore.Tests/World/VehicleCanonicalisationTests.cs`, each over every
+vehicle `f32` field of two vehicles (a body field set by the engine, a wheel field injected into the next
+state): −0 committed and hashed as +0, and NaN, +∞ and −∞ refusing the step naming the field.

@@ -253,6 +253,24 @@ public sealed class GoldenJsonTests
         { Edited(V2OneVehicleCase(), "steps", root => root["steps"]![0]!.AsObject().Remove("expectedV1PartHash")), "$.steps[0].expectedV1PartHash: is required" },
         { Edited(V2OneVehicleCase(), "vehicleCount", root => root["vehicleCount"] = 2), "$.vehicleCount: 2 is not the initial state's vehicleCount, 1" },
         { Edited(Node(V2HeaderLengthJson), "engine", root => root["engine"] = "fixture"), "$.engine: only a case refused at open names an engine" },
+
+        // A version 2 case refused at open with no engine member: it must name the factory it is opened with, or null for none.
+        { Edited(Node(V2EngineIdentityJson), "refusedAt", root => root.Remove("engine")), "$.engine: is required for a version 2 case refused at open" },
+
+        // An engine that is no engine's name: an open case may also write null (v2-engine-missing), a valid case may not, since its
+        // stream's header names one engine.
+        { Edited(Node(V2EngineIdentityJson), "engine", root => root["engine"] = "havok"), "$.engine: must be \"fixture\", \"bepu\", \"jolt\", \"rapier\" or null" },
+        { Edited(Node(V2EngineIdentityJson), "engine", root => root["engine"] = "Fixture"), "$.engine: must be \"fixture\", \"bepu\", \"jolt\", \"rapier\" or null" },
+        { Edited(V2OneVehicleCase(), "engine", root => root["engine"] = "havok"), "$.engine: must be \"fixture\", \"bepu\", \"jolt\" or \"rapier\"" },
+        { Edited(V2OneVehicleCase(), "engine", root => root["engine"] = null), "$.engine: must be \"fixture\", \"bepu\", \"jolt\" or \"rapier\"" },
+
+        // A release EngineIdentity refuses: a space (0x20, below the printable range), empty, and 33 characters (one past 32).
+        { Edited(V2OneVehicleCase(), "release", root => root["release"] = "fixture 1"), "$.release: \"fixture 1\" is not 1 to 32 printable ASCII characters (0x21 to 0x7E)" },
+        { Edited(V2OneVehicleCase(), "release", root => root["release"] = string.Empty), "$.release: \"\" is not 1 to 32 printable ASCII characters (0x21 to 0x7E)" },
+        { Edited(V2OneVehicleCase(), "release", root => root["release"] = new string('r', 33)), $"$.release: \"{new string('r', 33)}\" is not 1 to 32 printable ASCII characters (0x21 to 0x7E)" },
+
+        // A vehicle config entry whose path is not its field's, as 015's config row for movement.gravity.
+        { Edited(V2OneVehicleCase(), "vehicleConfig", root => root["vehicleConfig"]![0]!["path"] = "vehicles.gravity"), "$.vehicleConfig[0].path: \"vehicles.gravity\" is not field 0x8001's path \"vehicles.maxVehicles\"" },
     };
 
     /// <summary>
@@ -377,14 +395,16 @@ public sealed class GoldenJsonTests
     /// version 2 valid case with <c>v2-one-vehicle</c>'s shape (015's members plus <c>vehicleRulesRevision</c>,
     /// <c>engine</c> <c>"fixture"</c>, <c>release</c>, <c>engineFingerprint</c>, <c>vehicleCount</c>,
     /// <c>vehicleConfigLength</c> and <c>vehicleConfig</c>, and per step <c>vehicleCommands</c> and
-    /// <c>expectedV1PartHash</c>), a version 2 decode refusal with no <c>engine</c>, and a version 2 open refusal
-    /// with <c>"engine": "fixture"</c>, When each is parsed, Then the valid case is a version 2
+    /// <c>expectedV1PartHash</c>), a version 2 decode refusal with no <c>engine</c>, a version 2 open refusal
+    /// with <c>"engine": "fixture"</c>, and the same open refusal with <c>"engine": null</c>, as
+    /// <c>v2-engine-missing</c> writes it, When each is parsed, Then the valid case is a version 2
     /// <see cref="StreamValidCase"/> whose stream has the fixture's identity (<c>fixture-1</c>,
     /// <c>0123456789abcdef</c>), vehicle rules revision 1, 0 characters and 1 vehicle, the placeholder vehicle
     /// configuration, the <c>Forward</c> command for vehicle index 0 in step 1 and version 1 part hashes 3 and 4,
-    /// and whose encoding is the file the contract's layout gives, byte for byte; and both refusals parse as
-    /// version 2 <see cref="GoldenRefusalCase"/>s with their stage, collision fixtures and expected errors.
-    /// These are the bases the version 2 malformed rows edit.
+    /// and whose encoding is the file the contract's layout gives, byte for byte; and the refusals parse as
+    /// version 2 <see cref="GoldenRefusalCase"/>s with their stage, collision fixtures, expected errors and
+    /// engine: none for the decode refusal, <see cref="EngineCode.Fixture"/> for the open refusal, and none for
+    /// the one opened with no engine factory. These are the bases the version 2 malformed rows edit.
     /// </summary>
     [Fact]
     public void ParsesTheVersion2Shape()
@@ -414,6 +434,7 @@ public sealed class GoldenJsonTests
         Assert.Equal("v2-one-vehicle", decodeRefusal.Base);
         Assert.Null(decodeRefusal.RefusedAt);
         Assert.Empty(decodeRefusal.CollisionFixtures);
+        Assert.Null(decodeRefusal.Engine);
         Assert.Equal(new GoldenExpectedError(FormatErrorCode.Inconsistent, 6, "headerLength"), decodeRefusal.ExpectedError);
 
         var openRefusal = Assert.IsType<GoldenRefusalCase>(Parse(V2EngineIdentityJson));
@@ -421,7 +442,12 @@ public sealed class GoldenJsonTests
         Assert.Equal("open", openRefusal.RefusedAt);
         string[] fixtures = ["tiny-world"];
         Assert.Equal(fixtures, openRefusal.CollisionFixtures);
+        Assert.Equal(EngineCode.Fixture, openRefusal.Engine);
         Assert.Equal(new GoldenExpectedError(FormatErrorCode.EngineIdentityMismatch, 22, "engine"), openRefusal.ExpectedError);
+
+        var noEngine = Assert.IsType<GoldenRefusalCase>(Parse(Edited(Node(V2EngineIdentityJson), "engine", root => root["engine"] = null)));
+        Assert.Equal("open", noEngine.RefusedAt);
+        Assert.Null(noEngine.Engine);
     }
 
     /// <summary>
@@ -443,7 +469,10 @@ public sealed class GoldenJsonTests
     /// ascending, that miss a field, or whose <c>path</c> is not their field's; uppercase state hex; and,
     /// for the version 2 shape (FR-016), a case with no <c>vehicleConfig</c> or with a step missing its
     /// <c>expectedV1PartHash</c> (<c>is required</c>), a <c>vehicleCount</c> that is not the initial
-    /// state's, and an <c>engine</c> on a refusal case not refused at open.
+    /// state's, an <c>engine</c> on a refusal case not refused at open, a version 2 case refused at open with no
+    /// <c>engine</c>, an <c>engine</c> that is no engine's name (an open case may also write null, a valid case
+    /// may not), a <c>release</c> that is not 1 to 32 printable ASCII characters, and a
+    /// <c>vehicleConfig</c> entry whose <c>path</c> is not its field's.
     /// </summary>
     [Theory]
     [MemberData(nameof(MalformedValues))]

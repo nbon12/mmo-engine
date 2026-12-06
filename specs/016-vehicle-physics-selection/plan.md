@@ -2512,3 +2512,16 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   messages showed a rear wheel's refusal naming its range as `[-0, 0]`, the −0 a canonical state never holds coming
   from negating the rear limit 0; `SimWorld.CheckVehicleFits` now gives a rear wheel the bounds +0 and +0, so the
   message names `[0, 0]`. Which angles it refuses is unchanged, since x < −0 and x < +0 agree for every float.
+- T124 (Phase 9 review, second round): contracts/vehicle-formats.md listed US7 scenario 6's Theory among the tests in
+  `tests/MmoEngine.SimCore.Tests/Formats/`, but T124 put both of its Theories in
+  `tests/MmoEngine.SimCore.Tests/World/VehicleCanonicalisationTests.cs`, beside 015's `CanonicalisationTests`, since
+  the −0 and finite rules are a step's, not a decoder's. The contract now names that file and what each Theory covers
+  (every vehicle `f32`, wheel fields injected); the tests do not move.
+- T120 (Phase 9 review, second round): `GoldenJsonTests` had no row for four of the version 2 reading rules
+  T127 added (a version 2 open case with no `engine`, an engine name that is none, a `release` `EngineIdentity`
+  refuses, a `vehicleConfig` path that is not its field's), and `ParsesTheVersion2Shape` never read a refusal's
+  `Engine`, so any of them could be dropped with every test passing. Each rule now has rows asserting its whole
+  message, the two engine-name messages (an open case's allows null, a valid case's does not) each with their own,
+  and the parse test reads `Engine` on a decode, an open and a `"engine": null` refusal. 015's `golden write`
+  example total in `specs/015-shared-simulation-core/contracts/simcore-cli.md` now reads 120 cases, the count the
+  command prints since T127, with a "016 prevails" note.

@@ -117,12 +117,13 @@ rules](input-command-format.md#shared-fixture-rules). This is the only code that
    before it stay written.
 
 The command does not check `expectedError`; the format tests do (US6 scenarios 2 to 5). Output, one
-line per case, then a total:
+line per case, then a total (120 cases since 016, which prevails: 015's 92 and 016's 28 version 2 stream
+cases, [vehicle-formats.md](../../016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures)):
 
 ```text
 input/example: unchanged, 17 bytes
 collision/tiny-world: written, 188 bytes
-golden write: 92 cases, 1 written, 91 unchanged
+golden write: 120 cases, 1 written, 119 unchanged
 ```
 
 The test `GoldenWriteReproducesTheCommittedFixtures` runs it on a copy of `simcore/golden/` in a
