@@ -373,6 +373,49 @@ public sealed partial class SelectionReportValidatorTests
             r => Set(r, "candidates[0].browser[2].stepCost", Node(r, "candidates[0].browser[0].stepCost").DeepClone()),
             ["candidates[0].browser[2].stepCost: must be empty or null when produced is false"]),
 
+        // Every member of a browser[] entry present (Phase 6 review): an unmeasured mode's download, startup and stepCost,
+        // and a produced mode's reason, which is null.
+        ["unmeasured-without-its-download-member"] = new(
+            r => Remove(r, "candidates[0].browser[2].download"),
+            ["candidates[0].browser[2].download: is required"]),
+        ["unmeasured-without-its-startup-member"] = new(
+            r => Remove(r, "candidates[0].browser[2].startup"),
+            ["candidates[0].browser[2].startup: is required"]),
+        ["unmeasured-without-its-step-cost-member"] = new(
+            r => Remove(r, "candidates[0].browser[2].stepCost"),
+            ["candidates[0].browser[2].stepCost: is required"]),
+        ["produced-without-its-reason-member"] = new(
+            r => Remove(r, "candidates[1].browser[0].reason"),
+            ["candidates[1].browser[0].reason: is required"]),
+        ["produced-with-a-reason"] = new(
+            r => Set(r, "candidates[1].browser[0].reason", JoltNotMeasured),
+            ["candidates[1].browser[0].reason: must be null when produced is true"]),
+
+        // A step cost has at most three decimals (Fields: "meanMicros and p99Micros with three decimals"; Phase 6 review).
+        ["step-cost-mean-with-five-decimals"] = new(
+            r => Set(r, "candidates[1].browser[0].stepCost[0].meanMicros", 12.34567m),
+            ["candidates[1].browser[0].stepCost[0].meanMicros: is 12.34567; must have at most three decimals"]),
+        ["step-cost-p99-with-four-decimals"] = new(
+            r => Set(r, "candidates[1].browser[1].stepCost[4].p99Micros", 77.5004m),
+            ["candidates[1].browser[1].stepCost[4].p99Micros: is 77.5004; must have at most three decimals"]),
+
+        // allocation (phase 6, FR-025): null, or {bytesPer1000Steps} at least 0, or {bytesPer1000Steps: null, reason}.
+        ["allocation-not-an-object"] = new(
+            r => Set(r, "candidates[1].allocation", 0),
+            ["candidates[1].allocation: must be an object or null"]),
+        ["allocation-without-its-count"] = new(
+            r => Remove(r, "candidates[1].allocation.bytesPer1000Steps"),
+            ["candidates[1].allocation.bytesPer1000Steps: is required"]),
+        ["allocation-below-0"] = new(
+            r => Set(r, "candidates[1].allocation.bytesPer1000Steps", -1),
+            ["candidates[1].allocation.bytesPer1000Steps: is -1; must be at least 0, or null with a reason"]),
+        ["allocation-null-without-a-reason"] = new(
+            r => Remove(r, "candidates[0].allocation.reason"),
+            ["candidates[0].allocation.reason: is required"]),
+        ["allocation-null-with-an-empty-reason"] = new(
+            r => Set(r, "candidates[0].allocation.reason", string.Empty),
+            ["candidates[0].allocation.reason: is \"\"; must not be empty"]),
+
         // Every measurement a number System.Decimal holds, since the decision rule reads them as System.Decimal (research
         // R25), and every download size a whole number (Phase 6 review): a JSON number above decimal.MaxValue, 1e400 among
         // them, which is not even a finite double, and a byte count with a fraction.
@@ -909,16 +952,21 @@ public sealed partial class SelectionReportValidatorTests
     /// <c>serverReason</c> beside it; Bepu's <c>server.vectorPin</c>, absent or null for every other entry; a benchmark at each
     /// of 1, 16, 64 and 256 vehicles and no other count, each once; <c>browser[]</c> an array with every mode once, in mode
     /// order, each with a known <c>mode</c> and its <c>produced</c>; a produced mode's <c>stepCost</c> present, with only the
-    /// runtimes <c>chromium-worker</c> and <c>node</c> and the counts 1, 16 and 64, each once; an unmeasured mode with a
-    /// null <c>download</c> and <c>startup</c> and no step cost; and every measurement a number System.Decimal holds, every
-    /// download size a whole number. Given the valid report with the row's one defect (<c>server</c> absent or a string; its
+    /// runtimes <c>chromium-worker</c> and <c>node</c> and the counts 1, 16 and 64, each once; a produced mode's
+    /// <c>reason</c> present and null; an unmeasured mode with its <c>download</c> and <c>startup</c> present and null and its
+    /// <c>stepCost</c> present and empty; every measurement a number System.Decimal holds, every download size a whole
+    /// number and every step cost at most three decimals; and <c>allocation</c> null, or an object whose
+    /// <c>bytesPer1000Steps</c> is at least 0, or null beside a non-empty <c>reason</c>. Given the valid report with the row's one defect (<c>server</c> absent or a string; its
     /// <c>label</c> <c>"benchmark"</c>; a <c>serverReason</c> beside a measured <c>server</c>; Bepu's <c>server.vectorPin</c>
     /// absent, null or blank, or Jolt's or <c>fixture</c>'s set; the 16-vehicle benchmark twice, or one at 32 vehicles;
     /// <c>browser</c> a string, its first two modes swapped, a mode twice, an unknown mode or a mode without
     /// <c>produced</c>; a produced mode's <c>stepCost</c> null, a cost in <c>firefox</c>, at 256 vehicles or twice; Bepu's
-    /// unmeasured <c>aot</c> with a download, a startup or step costs; a step cost, a download size, a startup time or a
-    /// server step time above System.Decimal's range, <c>1e400</c> among them; a download size of 1.5 bytes), When it is
-    /// validated, Then <c>simcore vehicles select
+    /// unmeasured <c>aot</c> with a download, a startup or step costs, or without its <c>download</c>, <c>startup</c> or
+    /// <c>stepCost</c> member; Jolt's produced <c>interp-prebuilt</c> without its <c>reason</c> member or with a reason; a
+    /// step cost, a download size, a startup time or a server step time above System.Decimal's range, <c>1e400</c> among
+    /// them; a download size of 1.5 bytes; a step cost of 12.34567 or 77.5004 microseconds, more than three decimals; an
+    /// <c>allocation</c> that is a number, without its <c>bytesPer1000Steps</c>, at -1 bytes, or null without its
+    /// <c>reason</c> member or with an empty one), When it is validated, Then <c>simcore vehicles select
     /// validate-report</c> exits 1, every line it prints is a <c>path: problem</c> line, each of the row's lines is among them,
     /// and <c>SelectionReportValidator.ValidateUtf8</c> gives exactly the lines the command printed.
     /// </summary>

@@ -550,6 +550,60 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     }
 
     /// <summary>
+    /// The measurement phase skipped once the agreement decides every mode (contracts/selection-report.md, Fields:
+    /// <c>server</c> is "null for a candidate or fixture whose benchmarks did not run (…, or every mode decided before the
+    /// measurement phase)", and <c>browser[]</c> unmeasured "with <c>skipped: &lt;status&gt; decides every mode</c> when the
+    /// earlier phases decide every mode"; FR-024; Phase 6 review): Given the shared run, whose <c>fixture-perturbed</c>
+    /// passes the phases before the agreement and diverges at step 15 on its required builds, so the agreement makes it
+    /// Diverged in every mode, and whose <c>fixture</c> stays Qualified in every mode, When the run ends, Then
+    /// <c>fixture-perturbed</c>'s report entry has <c>server</c> null beside <c>serverReason</c> <c>skipped: Diverged decides
+    /// every mode</c> and every mode's <c>browser[]</c> entry <c>produced</c> false with that reason, a null
+    /// <c>download</c> and <c>startup</c> and an empty <c>stepCost</c>, while <c>fixture</c>'s, whose measurement phase is
+    /// not skipped, has <c>the measurement phase is not built yet</c> in each of those places.
+    /// </summary>
+    [Fact]
+    public void AnAgreementThatDecidesEveryModeSkipsTheMeasurements()
+    {
+        var shared = _run.Value;
+        AssertExitedZero(shared);
+        var perturbed = Assert.Single(shared.Result.Candidates, candidate => candidate.Candidate == SelectionRunOptions.FixturePerturbed);
+        var fixture = Assert.Single(shared.Result.Candidates, candidate => candidate.Candidate == EngineCatalog.Fixture);
+        foreach (var mode in Modes)
+        {
+            var diverged = StatusTable.Decide(perturbed, mode);
+            Assert.True(diverged.Status == CandidateStatus.Diverged, $"fixture-perturbed is {diverged.Status} in {mode}, not Diverged: {Describe(diverged.Reasons)}{shared.Log}");
+            var qualified = StatusTable.Decide(fixture, mode);
+            Assert.True(qualified.Status == CandidateStatus.Qualified, $"fixture is {qualified.Status} in {mode}, not Qualified: {Describe(qualified.Reasons)}{shared.Log}");
+        }
+
+        AssertMeasurementsSkipped(Entry(shared.Report, SelectionRunOptions.FixturePerturbed), "skipped: Diverged decides every mode");
+        AssertMeasurementsSkipped(Entry(shared.Report, EngineCatalog.Fixture), SelectionRun.MeasurementsNotBuilt);
+    }
+
+    /// <summary>
+    /// A report entry with no measurement and <paramref name="reason"/> for it: <c>server</c> null beside
+    /// <c>serverReason</c> <paramref name="reason"/>, and every mode's <c>browser[]</c> entry, in mode order,
+    /// <c>produced</c> false with <paramref name="reason"/>, <c>download</c> and <c>startup</c> null and <c>stepCost</c> empty.
+    /// </summary>
+    private static void AssertMeasurementsSkipped(JsonObject entry, string reason)
+    {
+        var name = Text(entry["candidate"]);
+        Assert.True(entry.ContainsKey("server") && entry["server"] is null, $"{name}.server: should be null");
+        Assert.Equal(reason, OptionalText(entry["serverReason"]));
+        var browser = entry["browser"]!.AsArray();
+        Assert.Equal(Modes, browser.Select(item => Text(item!["mode"])));
+        Assert.All(browser, item =>
+        {
+            var measurement = item!.AsObject();
+            Assert.False(measurement["produced"]!.GetValue<bool>(), $"{name} {Text(measurement["mode"])}: should be unmeasured");
+            Assert.Equal(reason, OptionalText(measurement["reason"]));
+            Assert.True(measurement.ContainsKey("download") && measurement["download"] is null, $"{name} {Text(measurement["mode"])}.download: should be null");
+            Assert.True(measurement.ContainsKey("startup") && measurement["startup"] is null, $"{name} {Text(measurement["mode"])}.startup: should be null");
+            Assert.Empty(measurement["stepCost"]!.AsArray());
+        });
+    }
+
+    /// <summary>
     /// The US2 Independent Test's status inputs ("the denial scenarios (9 to 11) run through the real harness with the
     /// fixture engine and fixture license inputs"; contracts/selection-report.md#how-the-report-is-produced; data-model.md,
     /// Selection report): Given the shared run with <c>--status-inputs</c> the committed folder, which holds one input per

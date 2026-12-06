@@ -2059,8 +2059,8 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `GC.GetAllocatedBytesForCurrentThread`, the lock test's window on the catalog's engine rather than an instrumented
   copy, and `bytesPer1000Steps` is that count scaled to 1,000 steps and rounded up, so a window that allocated is never
   0. The task did not say what a failed evidence run makes; FR-037 has no allocation row, so phase 6 decides no status:
-  a step fault, a crash, unreadable output or a timeout makes `allocation` null with an `allocation evidence: ...`
-  reason and is never a phase failure, unlike phases 4 and 5, whose failures are `BuildNotRun`
+  a step fault, a crash, unreadable output or a timeout makes `allocation` `{bytesPer1000Steps: null, reason}` with an
+  `allocation evidence: ...` reason and is never a phase failure, unlike phases 4 and 5, whose failures are `BuildNotRun`
   (contracts/selection-report.md now says so). `vehicles lockcount` and `vehicles allocation` share the loading of
   the steady-state inputs, with each command's name in its messages, so `vehicles lockcount`'s output is unchanged.
 - T106: the measurement members are records beside `SelectionReport` (`ServerMeasurement`, `ServerBenchmark`,
@@ -2146,3 +2146,46 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   fixture on both `steady-16` and `steady-64`. Rejected: a `steady-16` row per engine and rate
   (six rows of about a minute each in the serialized zero-allocation collection, plus their `SteadyStateSourceTests`
   rows, and still not the 64 vehicles the sizing is for).
+- T106 (Phase 6 review, third round): the validator let a `browser[]` entry leave out members the contract's Fields
+  list: an unmeasured mode without `download`, `startup` or `stepCost`, and a produced mode without `reason` or with a
+  reason, all passed. Now a missing member is `<entry>.<member>: is required` (015's convention for a missing field),
+  an unmeasured mode's `download` and `startup` stay null and its `stepCost` empty or null, and a produced mode's
+  `reason` is null (`<entry>.reason: must be null when produced is true`). The writer, the test helpers and the 28
+  decision fixture reports already write every member, so none changed. Tests: five `AMeasurementRuleFails` rows.
+- T106 (Phase 6 review, third round): the Fields row's "`meanMicros` and `p99Micros` with three decimals" was a writer
+  rule only, so a report with a cost of 12.34567 validated. It is now a `validate-report` rule too, checked on the value
+  as `System.Decimal` reads it (`v == decimal.Round(v, 3)`), not on the JSON text:
+  `<path>: is 12.34567; must have at most three decimals`. Rejected: counting digits in the raw text, which would
+  refuse `41.2500` and handle the exponent form `7.9e28` that `AValueTheRuleCannotCompareExitsOneAndWritesNothing`
+  needs to validate inconsistently; and leaving it a writer rule, since every other format the Fields table states
+  (a whole download size, the decimal range) is a validation rule. Tests: two `AMeasurementRuleFails` rows.
+- T106 (Phase 6 review, third round): the selection run checked whether the earlier phases decide every mode only
+  before the agreement, so a candidate the agreement left with no Qualified mode (`fixture-perturbed`, Diverged in every
+  mode) still had `the measurement phase is not built yet` as its `server` and `browser[]` reason, though the contract
+  skips the measurement phase "when the earlier phases decide every mode". `SelectionRun` now checks again after the
+  agreement, with its results as they are (not as a skipped agreement, whose missing results add no reason), and gives
+  `server` null and every mode the reason `skipped: <status> decides every mode`, adding `Measurements` to the skipped
+  phases. The windowed runs (phase 8) are not skipped there: a Diverged Bepu's divergence results are the decision
+  rule's NonExact input. The check runs only when the agreement ran, so a run that does not select it keeps the
+  not-built reason. Tests: `SelectionReportMeasurementTests.TheRunWritesNoServerAndEveryModeUnmeasuredWithItsReason`'s
+  new row (the agreement's prepare child crashes: NotBuilt in every mode by the agreement) and
+  `SelectionRunInputTests.AnAgreementThatDecidesEveryModeSkipsTheMeasurements` (the shared run's `fixture-perturbed`,
+  `skipped: Diverged decides every mode`, beside `fixture`'s not-built reason).
+- T105 (Phase 6 review, third round): contracts/selection-report.md's Fields table had no `allocation` row and its
+  validation list no `allocation` rule, though the validator checks one and the writer writes a bare null when the
+  server-side phases are skipped. The Fields table now has the row (`{bytesPer1000Steps}`, `{bytesPer1000Steps: null,
+  reason}` for a failed evidence run, null when phase 6 did not run), the validation list the rule and its lines, and
+  the validator five `AMeasurementRuleFails` rows for them. A skipped phase 6 stays a bare null: the checks beside it
+  already carry the skip's reason, and the record never reads `allocation`.
+- T105 (Phase 6 review, third round): `AllocationCountResult.PerThousandSteps` checked only its multiplication, so a
+  count such as 9,223,372,036,854,775 bytes over 1,000 steps passed `SelectionRun`'s guard (`bytes > long.MaxValue /
+  1000`) and its rounding addition wrapped to a negative `bytesPer1000Steps`; and `AllocationCount.Count` accepted 0
+  steps, giving a result whose `BytesPer1000Steps` (and so its `ToString`) threw. The whole expression is now checked
+  (`OverflowException`), `AllocationCountResult.ScalesPerThousandSteps` states the exact bound
+  (`bytes × 1000 + steps − 1` at most `long.MaxValue`) and is the guard `SelectionRun` uses, so such a line is `its output
+  is not the allocation count's`, and `Count` refuses fewer than 1 step or vehicle, as the command already did. Tests:
+  `VehiclesAllocationCommandTests.ACountTooLargeToScaleThrowsInsteadOfWrapping`, `ACountOfNoStepOrNoVehicleIsOutOfRange`,
+  and two `SelectionRunAllocationEvidenceTests` rows at the bound.
+- T105 (Phase 6 review, third round): contracts/engine-adapter.md described Bepu's `Load` without the sizing step T105
+  added; it now says that `Load` ends with one `Timestep` of `maxVehicles` packed chassis, then `Clear` and the
+  pair-cache mapping's clear. tasks.md's T105 text and research.md R17's Risks already said so (the second round).

@@ -40,7 +40,11 @@ public static class AllocationCount
     /// <paramref name="vehicleConfig"/>) and <paramref name="world"/>, all on the calling thread.
     /// </summary>
     /// <exception cref="ArgumentException">An argument is null or empty.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">A count is out of range.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// A count is out of range: <paramref name="vehicles"/> or <paramref name="steps"/> below 1, as the command refuses them,
+    /// so a result's <see cref="AllocationCountResult.BytesPer1000Steps"/> always has a window to scale, or
+    /// <paramref name="warmupSteps"/> below 0.
+    /// </exception>
     /// <exception cref="InvalidOperationException">The engine or the world refuses to load.</exception>
     public static AllocationCountRun Count(
         string engine,
@@ -54,8 +58,9 @@ public static class AllocationCount
     {
         ArgumentException.ThrowIfNullOrEmpty(engine);
         ArgumentNullException.ThrowIfNull(factory);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(vehicles);
         ArgumentOutOfRangeException.ThrowIfNegative(warmupSteps);
-        ArgumentOutOfRangeException.ThrowIfNegative(steps);
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(steps);
         ArgumentNullException.ThrowIfNull(config);
         ArgumentNullException.ThrowIfNull(vehicleConfig);
         ArgumentNullException.ThrowIfNull(world);
@@ -122,12 +127,25 @@ public sealed record AllocationCountResult(string Engine, string Source, int War
 
     /// <summary><paramref name="bytes"/> over <paramref name="steps"/> steps, scaled to 1,000 steps and rounded up.</summary>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="bytes"/> is negative or <paramref name="steps"/> is not positive.</exception>
+    /// <exception cref="OverflowException">
+    /// The scaled count, before its division, is beyond <see cref="long.MaxValue"/>: <see cref="ScalesPerThousandSteps"/> is
+    /// false.
+    /// </exception>
     public static long PerThousandSteps(long bytes, int steps)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(bytes);
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(steps);
-        return ((checked(bytes * 1000L) + steps) - 1L) / steps;
+        return checked((bytes * 1000L) + (steps - 1L)) / steps;
     }
+
+    /// <summary>
+    /// Whether <see cref="PerThousandSteps"/> scales <paramref name="bytes"/> over <paramref name="steps"/> steps without
+    /// overflow: <paramref name="bytes"/> at least 0, <paramref name="steps"/> at least 1, and
+    /// <c>bytes × 1000 + steps − 1</c> at most <see cref="long.MaxValue"/>, the bound a reader of the command's line checks
+    /// before it scales the line's count (Phase 6 review).
+    /// </summary>
+    public static bool ScalesPerThousandSteps(long bytes, int steps) =>
+        bytes >= 0 && steps >= 1 && bytes <= (long.MaxValue - (steps - 1L)) / 1000L;
 }
 
 /// <summary>

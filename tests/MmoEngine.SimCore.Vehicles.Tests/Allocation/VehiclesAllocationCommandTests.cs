@@ -1,8 +1,13 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using MmoEngine.SimCore.Cli.Commands;
+using MmoEngine.SimCore.Config;
+using MmoEngine.SimCore.Formats;
+using MmoEngine.SimCore.Server;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Selection.Allocation;
+using MmoEngine.SimCore.Vehicles.Server;
+using MmoEngine.SimCore.Vehicles.Tests.Support;
 using Serilog.Core;
 
 namespace MmoEngine.SimCore.Vehicles.Tests.Allocation;
@@ -174,8 +179,62 @@ public sealed partial class VehiclesAllocationCommandTests
     [InlineData(999L, 999, 1000L)]
     public void BytesPer1000StepsIsTheCountScaledAndRoundedUp(long bytes, int steps, long expected)
     {
+        Assert.True(AllocationCountResult.ScalesPerThousandSteps(bytes, steps), $"{bytes} bytes over {steps} steps should scale");
         Assert.Equal(expected, AllocationCountResult.PerThousandSteps(bytes, steps));
         Assert.Equal(expected, new AllocationCountResult("fixture", "steady-8", 300, steps, 0, bytes).BytesPer1000Steps);
+    }
+
+    /// <summary>
+    /// The scaling's edge (Phase 6 review): Given a byte count whose <c>bytes × 1000 + steps − 1</c> is exactly
+    /// <see cref="long.MaxValue"/> (9,223,372,036,854,775 bytes over 808 steps) or the largest count a window of 1,000 steps
+    /// scales (9,223,372,036,854,774 bytes), When <c>AllocationCountResult.PerThousandSteps</c> scales it, Then
+    /// <c>ScalesPerThousandSteps</c> is true and the result is the count per 1,000 steps rounded up, 11,415,064,402,047,989
+    /// and 9,223,372,036,854,774; and Given one step or one byte more (809 steps, or 9,223,372,036,854,775 bytes over 1,000
+    /// steps, which wrapped to a negative count before), Then <c>ScalesPerThousandSteps</c> is false and
+    /// <c>PerThousandSteps</c> throws <see cref="OverflowException"/>, never a wrapped value.
+    /// </summary>
+    [Theory]
+    [InlineData(9223372036854775L, 808, 11415064402047989L)]
+    [InlineData(9223372036854774L, 1000, 9223372036854774L)]
+    [InlineData(9223372036854775L, 809, null)]
+    [InlineData(9223372036854775L, 1000, null)]
+    [InlineData(long.MaxValue, 1, null)]
+    public void ACountTooLargeToScaleThrowsInsteadOfWrapping(long bytes, int steps, long? expected)
+    {
+        Assert.Equal(expected is not null, AllocationCountResult.ScalesPerThousandSteps(bytes, steps));
+        if (expected is { } scaled)
+        {
+            Assert.Equal(scaled, AllocationCountResult.PerThousandSteps(bytes, steps));
+        }
+        else
+        {
+            Assert.Throws<OverflowException>(() => AllocationCountResult.PerThousandSteps(bytes, steps));
+        }
+    }
+
+    /// <summary>
+    /// <c>AllocationCount.Count</c>'s own refusals, which the command's <c>--steps 0</c> and <c>--vehicles 0</c> rows give
+    /// before it calls it (Phase 6 review): Given the fixture engine, the committed vehicle configuration and world, and the
+    /// row's vehicles and counted steps (8 vehicles over 0 steps, or 0 vehicles over 1,000 steps), When <c>Count</c> runs,
+    /// Then it throws <see cref="ArgumentOutOfRangeException"/> naming that argument, so no result has a window of no steps
+    /// whose <c>BytesPer1000Steps</c> cannot be scaled.
+    /// </summary>
+    [Theory]
+    [InlineData(8, 0, "steps")]
+    [InlineData(0, 1000, "vehicles")]
+    public void ACountOfNoStepOrNoVehicleIsOutOfRange(int vehicles, int steps, string parameter)
+    {
+        var load = SimConfigJson.Parse(RepoPaths.ReadAllText("simcore", "vehicles", "config", "default.json"));
+        Assert.Empty(load.Errors);
+        var config = Assert.IsType<SimConfig>(load.Config);
+        var vehicleConfig = Assert.IsType<VehicleConfig>(load.VehicleConfig);
+        var world = CollisionFile.Decode(VehicleRuns.ReadVehicleWorld());
+        var factory = EngineCatalog.Create(EngineCatalog.Fixture, RepoPaths.Root);
+
+        var thrown = Assert.Throws<ArgumentOutOfRangeException>(
+            () => AllocationCount.Count(EngineCatalog.Fixture, factory, vehicles, 300, steps, config, vehicleConfig, world));
+
+        Assert.Equal(parameter, thrown.ParamName);
     }
 
     /// <summary>The non-empty lines of <paramref name="text"/>, without line ends.</summary>

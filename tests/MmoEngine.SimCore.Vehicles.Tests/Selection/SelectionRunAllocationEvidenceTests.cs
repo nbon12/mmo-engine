@@ -32,6 +32,8 @@ public sealed class SelectionRunAllocationEvidenceTests
         { 0, Count0, string.Empty, false, 0L, null },
         { 1, Count280, string.Empty, false, 280L, null },
         { 1, "fixture: 1 bytes over 3 steps of steady-8 after 300 warm-up steps, 0 rejections\n", string.Empty, false, 334L, null },
+        { 1, "fixture: 9223372036854774 bytes over 1000 steps of steady-8 after 300 warm-up steps, 0 rejections\n", string.Empty, false, 9223372036854774L, null },
+        { 1, "fixture: 9223372036854775 bytes over 1000 steps of steady-8 after 300 warm-up steps, 0 rejections\n", string.Empty, false, null, "allocation evidence: simcore vehicles allocation exited 1: its output is not the allocation count's" },
         { 1, "fixture: steady-8 step 12 faulted: NonFinite at vehicles[0].linearVelocity.y\n", string.Empty, false, null, "allocation evidence: steady-8 step 12 faulted: NonFinite at vehicles[0].linearVelocity.y" },
         { 3, string.Empty, "Unhandled exception: boom\n", false, null, "allocation evidence: simcore vehicles allocation exited 3: Unhandled exception: boom" },
         { 2, Count0, "vehicles allocation: the counted window had 3 rejections; its steps must all be valid steady-state steps\n", false, null, "allocation evidence: simcore vehicles allocation exited 2: vehicles allocation: the counted window had 3 rejections; its steps must all be valid steady-state steps" },
@@ -47,10 +49,11 @@ public sealed class SelectionRunAllocationEvidenceTests
     /// Given a run of phase 6 only over the unfaulted fixture, through a launcher that answers its <c>vehicles
     /// allocation</c> child with a row's result, When the run ends, Then it exits 0; the launcher was asked for exactly
     /// <c>vehicles allocation --engine fixture</c>, phase <c>allocation evidence</c>, with the allocation timeout; the
-    /// fixture's <c>allocation</c> is the row's: a count's <c>bytesPer1000Steps</c> (0, 280, and 1 byte over 3 steps
-    /// rounded up to 334) with no reason, or null with the row's <c>allocation evidence: </c> reason for a step fault,
-    /// a crash, a rejection's exit 2, an exit code that disagrees with the count, output that is not the fixture's count,
-    /// and a timeout; and there is no phase failure, so no status reason in any mode names the phase.
+    /// fixture's <c>allocation</c> is the row's: a count's <c>bytesPer1000Steps</c> (0, 280, 1 byte over 3 steps
+    /// rounded up to 334, and 9,223,372,036,854,774 bytes over 1,000 steps, the largest count that scales) with no reason,
+    /// or null with the row's <c>allocation evidence: </c> reason for a step fault, a crash, a rejection's exit 2, an exit
+    /// code that disagrees with the count, output that is not the fixture's count, a count one byte too large to scale to
+    /// 1,000 steps (which wrapped to a negative count before; Phase 6 review), and a timeout; and there is no phase failure, so no status reason in any mode names the phase.
     /// </summary>
     [Theory]
     [MemberData(nameof(Answers))]

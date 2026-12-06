@@ -294,12 +294,13 @@ tasks.md T183a's run (`made`, `threads` and `sameHashes`); its `documented` is r
 | `builds[]` | one per target (`server`, `browser-module` for native engines, `browser-host` per mode), with `outcome` and `seconds` from its outcome file (`BuildFailed` for a fingerprint mismatch); a build that did not run is `BuildNotRun` with its reason and `seconds` null |
 | `license` | per target (`server`, `browser`), the shape of [license-scan.md](license-scan.md#output): `verdict`, `blocked[]` items `{component, version, expression, reason}`, `boundary[]` items `{component, expression, evidence}` (every boundary component the target's builds use, listed, never only counted; research R18) and `componentCount`; or null for a target whose scan could not run, only beside a `BuildNotRun` reason `{build: <target>, reason: "license scan: …"}` in every mode; for Rapier, criterion (c)'s scan of both targets, written by the fit check |
 | `checks[]` | exactly one per US1 scenario 1 to 12, in scenario order (`US1.1` to `US1.12`). A check that ran has `verdict` `Pass` or `Fail`, the stream, the measured values and the bounds ([Check values](#check-values)); a check that did not run has `verdict` `NotRun` and its `reason`, for example a candidate NotTested or NotBuilt in every mode |
+| `allocation` | phase 6's zero-allocation evidence (FR-025): `{bytesPer1000Steps}`, the count of `simcore vehicles allocation`'s window scaled to 1,000 steps and rounded up, at least 0; `{bytesPer1000Steps: null, reason}` when the evidence run failed, `reason` `allocation evidence: <what happened>`; null when phase 6 did not run, because the run did not select it or because the server-side phases were skipped (an earlier status decides every mode, as the checks' `skipped: <status> decides every mode` reason says). It decides no status: FR-037 has no allocation row (phase 6; tasks.md T105) |
 | `coverage` | the generated streams' coverage check (FR-010; `CoverageCheck`, named `coverage` among the server checks' results, after US1 scenarios 1 to 11): `verdict` and `misses[]`, each `{seed, condition}`, in seed order, a seed's `every vehicle travels at least 50 m` before its `at least one vehicle contact event`, and last, when no seed of the run has a vehicle with all four wheels out of contact, `at least one seed has a vehicle with all four wheels out of contact` naming the last seed evaluated; a `Fail` with a miss is `CoverageNotMet` with the first miss's seed and condition (tasks.md T083), and a step that faults while a seed's stream is generated is `StepFaulted` `{stream, step, fault}` naming that `vseed-<nnn>` (the first faulting seed in order), with no miss; null for a candidate whose checks did not run |
 | `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`, a `NotRun` with its `reason`) with the streams compared on that build (`streams: {named, generated}`, both 0 for `NotRun`; SC-001), and the browser reset result per required build |
 | `divergence[]` | per mode, required build and stream: maxima, p99s, their step and vehicle, the window in steps, and the verdict; one result for each stream the build compared (its `streams.named` plus `streams.generated`), since the decision rule's NonExact branch requires a result for every stream compared on every required build |
 | `server` | the benchmarks at 1, 16, 64 and 256 vehicles, `label: "measurement"`; Bepu's carries `vectorPin`; null for a candidate or fixture whose benchmarks did not run (Rapier NotTested, or every mode decided before the measurement phase), beside its `serverReason` |
 | `serverReason` | why `server` is null, so a candidate whose benchmarks did not run is named with the reason (US4 scenario 5, FR-024): a non-blank string beside a null `server`, for example `skipped: <status> decides every mode`, the measurement phase's reason for a benchmark run that failed, or `the measurement phase gave no server result` when the run names none; null beside a measured one |
-| `browser[]` | per mode: `produced` and its `reason`; download added (raw, Brotli, gzip); startup over 10 cold starts; step cost in `node` and `chromium-worker` at 1, 16 and 64 vehicles, `meanMicros` and `p99Micros` with three decimals; an unmeasured mode is `produced` false with its `reason`, `download` and `startup` null and `stepCost` empty (or null); a mode the run has no measurement of is unmeasured with `the measurement phase gave no result for this mode`. Until tasks.md T170 adds the measurement phase, `select run` writes `server` null and every mode unmeasured with `the measurement phase is not built yet`, or with `skipped: <status> decides every mode` when the earlier phases decide every mode, and that reason as the `serverReason` too |
+| `browser[]` | per mode: `produced` and its `reason`; download added (raw, Brotli, gzip); startup over 10 cold starts; step cost in `node` and `chromium-worker` at 1, 16 and 64 vehicles, `meanMicros` and `p99Micros` with three decimals; a produced mode's `reason` is null; an unmeasured mode is `produced` false with its `reason`, `download` and `startup` null and `stepCost` empty (or null); every member is present in both; a mode the run has no measurement of is unmeasured with `the measurement phase gave no result for this mode`. Until tasks.md T170 adds the measurement phase, `select run` writes `server` null and every mode unmeasured with `the measurement phase is not built yet`, or with `skipped: <status> decides every mode` when the phases before it, 2 to 7, decide every mode: the build outcomes, the license and the server-side phases before the agreement, or the agreement once it ran (a candidate it leaves with no Qualified mode has no cost the decision reads; the windowed runs still run, since a Diverged Bepu's divergence is the NonExact branch's input). That reason is the `serverReason` too |
 | `parallelEvidence` | FR-027's evidence, for every candidate and fixture: `documented` (with its `citation`), `made`, and when made `threads` [1, 4] and `sameHashes`, else the `reason` it was not made; the record copies it into `evidence.parallelPhases` |
 | `vectorPin` | Bepu only: the setting from its pin file and its server-wide effect (research R8); null for every other candidate and the fixtures; the record copies it into `evidence.bepuVectorPin` |
 | `fixtureInputs[]` | one per status input the run evaluated, in name order: `{input, statuses}`, `statuses` shaped as a candidate's; empty when the run was given none. `vehicles select check-fixtures` compares each with its input's `expected.json`; the decision never reads it |
@@ -411,14 +412,17 @@ report with every divergence result is larger than a measurement report. It chec
   present (`candidates[i].browser: is required`, `fixtures[i].browser: is required`), with an entry for every mode,
   once each and in mode order
   (`candidates[i].browser: has no aot entry`, one line per mode missing), each with its `mode` and `produced`;
-  a produced mode has its `download` and `startup` (`candidates[i].browser[j].download: is required when produced is
-  true`), the download's `rawBytes`, `brotliBytes` and `gzipBytes` (`… .download.gzipBytes: is required`), startup's
+  a produced mode has a `reason` member that is null (`candidates[i].browser[j].reason: is required`,
+  `candidates[i].browser[j].reason: must be null when produced is true`), its `download` and `startup`
+  (`candidates[i].browser[j].download: is required when produced is true`), the download's `rawBytes`, `brotliBytes` and `gzipBytes` (`… .download.gzipBytes: is required`), startup's
   `coldStarts` exactly 10 (`… .startup.coldStarts: is required`, `… .startup.coldStarts: is 9; must be 10`), and a
   `stepCost[]` entry for each runtime and vehicle count (`candidates[i].browser[j].stepCost: has no node cost at
   16 vehicles`, one line per runtime and count missing; no other runtime or count, each once); an unmeasured mode
   (`produced` false) has its `reason` (`candidates[i].browser[j].reason: is required when produced is false`), a
-  null `download` and `startup`, and a `stepCost` empty or null. So every candidate and fixture holds each
-  measurement or names why it does not (tasks.md T106, Phase 6 review);
+  `download` and `startup` present and null and a `stepCost` present and empty or null (`… .download: is required`
+  for a missing member, `… .download: must be null when produced is false`, `… .stepCost: must be empty or null when
+  produced is false`). So every candidate and fixture holds each measurement or names why it does not (tasks.md
+  T106, Phase 6 review);
 - every reason's details present for its code;
 - every `license` target with `verdict`, `blocked[]`, `boundary[]` and `componentCount`
   (`candidates[i].license.server: missing boundary`), or null when every mode's status has a `BuildNotRun` reason
@@ -440,6 +444,13 @@ report with every divergence result is larger than a measurement report. It chec
   and every download size a whole number (`candidates[i].browser[j].download.rawBytes: is 1.5; must be a whole
   number`). So a cost c or Brotli byte count d the rule reads is one it can compare; the rule's own guard stays for a
   lowest value whose threshold (1 + band) × L is outside that range, which a valid report can hold (decision-record.md;
+  Phase 6 review);
+- every `stepCost[]` `meanMicros` and `p99Micros` with at most three decimals, read from its value and not its text, so
+  `41.2500` and `7.9e28` pass (`candidates[i].browser[j].stepCost[k].meanMicros: is 12.34567; must have at most three
+  decimals`; Phase 6 review);
+- `allocation` null, or an object whose `bytesPer1000Steps` is a number at least 0, or null beside a non-empty `reason`
+  (`candidates[i].allocation.bytesPer1000Steps: is -1; must be at least 0, or null with a reason`,
+  `candidates[i].allocation.reason: is required`, `candidates[i].allocation.reason: is ""; must not be empty`;
   Phase 6 review);
 - `fingerprint` present, consistent with the top-level fingerprints and each candidate's identity, its
   streams in path order;

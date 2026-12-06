@@ -987,9 +987,17 @@ public static partial class SelectionReportValidator
             }
         }
 
-        /// <summary>A produced mode's <c>download</c>, <c>startup</c> and <c>stepCost[]</c>.</summary>
+        /// <summary>
+        /// A produced mode's null <c>reason</c>, its <c>download</c>, <c>startup</c> and <c>stepCost[]</c>: <c>&lt;entry&gt;.reason:
+        /// is required</c> when the member is missing and <c>must be null when produced is true</c> when it holds a value.
+        /// </summary>
         private void Produced(JsonElement entry, string path)
         {
+            if (Member(entry, "reason", path + ".reason") is { ValueKind: not JsonValueKind.Null })
+            {
+                Problems.Add($"{path}.reason: must be null when produced is true");
+            }
+
             if (RequiredWhenProduced(entry, "download", path) is { } download)
             {
                 foreach (var size in DownloadSizes)
@@ -1026,12 +1034,12 @@ public static partial class SelectionReportValidator
 
                 if (item.TryGetProperty("meanMicros", out _))
                 {
-                    Measurement(item, "meanMicros", at + ".meanMicros");
+                    Measurement(item, "meanMicros", at + ".meanMicros", thousandths: true);
                 }
 
                 if (item.TryGetProperty("p99Micros", out _))
                 {
-                    Measurement(item, "p99Micros", at + ".p99Micros");
+                    Measurement(item, "p99Micros", at + ".p99Micros", thousandths: true);
                 }
             });
             if (costs.ValueKind != JsonValueKind.Array)
@@ -1049,7 +1057,11 @@ public static partial class SelectionReportValidator
             }
         }
 
-        /// <summary>An unmeasured mode's <c>reason</c>, and no measurement beside it.</summary>
+        /// <summary>
+        /// An unmeasured mode's <c>reason</c>, and no measurement beside it: <c>download</c> and <c>startup</c> present and
+        /// null, <c>stepCost</c> present and empty or null. A missing member is <c>&lt;entry&gt;.&lt;member&gt;: is required</c>,
+        /// as every field of the contract is present (Phase 6 review).
+        /// </summary>
         private void Unmeasured(JsonElement entry, string path)
         {
             if (!entry.TryGetProperty("reason", out var reason) || reason.ValueKind != JsonValueKind.String || reason.GetString()!.Trim().Length == 0)
@@ -1059,13 +1071,13 @@ public static partial class SelectionReportValidator
 
             foreach (var member in UnmeasuredNull)
             {
-                if (entry.TryGetProperty(member, out var value) && value.ValueKind != JsonValueKind.Null)
+                if (Member(entry, member, $"{path}.{member}") is { ValueKind: not JsonValueKind.Null })
                 {
                     Problems.Add($"{path}.{member}: must be null when produced is false");
                 }
             }
 
-            if (entry.TryGetProperty("stepCost", out var costs) && costs.ValueKind != JsonValueKind.Null
+            if (Member(entry, "stepCost", path + ".stepCost") is { ValueKind: not JsonValueKind.Null } costs
                 && (costs.ValueKind != JsonValueKind.Array || costs.GetArrayLength() > 0))
             {
                 Problems.Add($"{path}.stepCost: must be empty or null when produced is false");
@@ -1129,13 +1141,15 @@ public static partial class SelectionReportValidator
 
         /// <summary>
         /// A measurement: a number from 0 to <see cref="decimal.MaxValue"/>, since the decision rule reads the report's
-        /// numbers as <see cref="decimal"/> (research R25), and a whole number when <paramref name="whole"/> (a byte count).
+        /// numbers as <see cref="decimal"/> (research R25), a whole number when <paramref name="whole"/> (a byte count), and
+        /// one with at most three decimals when <paramref name="thousandths"/> (a step cost in microseconds).
         /// <c>is required</c> when absent; else <c>is &lt;value&gt;; must be at least 0</c> for a value below 0 or one that is
         /// not a number, <c>must be at most 79228162514264337593543950335</c> for one above that range (a JSON number such
-        /// as <c>1e30</c>, or <c>1e400</c>, which is not even a finite double), and <c>must be a whole number</c> for a byte
-        /// count with a fraction.
+        /// as <c>1e30</c>, or <c>1e400</c>, which is not even a finite double), <c>must be a whole number</c> for a byte
+        /// count with a fraction, and <c>must have at most three decimals</c> for a step cost with a finer fraction. The
+        /// decimals are the value's, not its text's, so a cost written <c>7.9e28</c> or <c>41.2500</c> has none beyond three.
         /// </summary>
-        private void Measurement(JsonElement parent, string name, string path, bool whole = false)
+        private void Measurement(JsonElement parent, string name, string path, bool whole = false, bool thousandths = false)
         {
             if (Member(parent, name, path) is not { } value)
             {
@@ -1158,6 +1172,10 @@ public static partial class SelectionReportValidator
             else if (whole && number != decimal.Truncate(number))
             {
                 problem = "must be a whole number";
+            }
+            else if (thousandths && number != decimal.Round(number, 3))
+            {
+                problem = "must have at most three decimals";
             }
             else
             {

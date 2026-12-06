@@ -119,7 +119,11 @@ child (the configured half-extents as `HalfWidth`, `HalfHeight` and `HalfLength`
 with the identity orientation, never a box recentred by a compound builder. Unconstrained chassis are
 integrated over the solver's substeps like constrained ones (`AllowSubstepsForUnconstrainedBodies` true), and
 gravity is the pose integrator's only velocity change. `Load` releases any earlier `Simulation` and
-`BufferPool` before it builds its own, so an instance loaded twice starts from nothing (US1 scenario 9).
+`BufferPool` before it builds its own, so an instance loaded twice starts from nothing (US1 scenario 9). It then
+ends with a sizing step (FR-025; research R17, tasks.md T105): one `Timestep` of `maxVehicles` chassis packed in a
+lattice, each overlapping its neighbours, in four fixed orientations, then `Clear` and the pair cache's mapping
+cleared, so the pool already holds the buffers a full world's step takes and only their capacities survive into the
+first `Begin`. `Load` and `Begin` may allocate; `Step` never does.
 
 ## Native ABI
 

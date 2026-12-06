@@ -230,8 +230,8 @@ public static partial class SelectionRun
 
     /// <summary>
     /// The <c>serverReason</c> of the null <c>server</c> and every mode's <c>browser[]</c> reason until tasks.md T170 adds
-    /// the measurement phase (phase 9, FR-023, FR-024); a candidate whose earlier phases decide every mode has the skip as
-    /// its reason instead.
+    /// the measurement phase (phase 9, FR-023, FR-024); a candidate whose earlier phases, 2 to 7, decide every mode has the
+    /// skip as its reason instead.
     /// </summary>
     public const string MeasurementsNotBuilt = "the measurement phase is not built yet";
 
@@ -507,7 +507,9 @@ public static partial class SelectionRun
     /// (phase 3), the server-side phases (4 to 6) and the agreement (phase 7). The server-side phases are skipped when the
     /// build outcomes and the license already decide every mode, and the agreement when the phases before it do; a skipped
     /// phase's checks are <c>NotRun</c> with the reason <c>skipped: &lt;status&gt; decides every mode</c> and its results
-    /// add no reason (contracts/selection-report.md#statuses).
+    /// add no reason (contracts/selection-report.md#statuses). The measurement phase (phase 9) is skipped when the phases
+    /// before it decide every mode, the agreement included once it ran: <c>server</c> null and every mode unmeasured, with
+    /// the skip as the reason (contracts/selection-report.md, Fields: <c>server</c> and <c>browser[]</c>; Phase 6 review).
     /// </summary>
     private static CandidateResult RunCandidate(RunUnit unit, RunContext context)
     {
@@ -558,7 +560,23 @@ public static partial class SelectionRun
             };
         }
 
-        return (context.Phases & SelectionPhases.Agreement) != 0 ? AgreementPhase(unit, context, result) : result;
+        if ((context.Phases & SelectionPhases.Agreement) == 0)
+        {
+            return result;
+        }
+
+        // The agreement ran, so its results decide with the rest: a candidate it leaves with no Qualified mode has nothing
+        // the decision rule's costs could compare, and its measurements are skipped. The windowed runs are not: a Diverged
+        // Bepu's divergence results are the NonExact branch's input (contracts/decision-record.md#the-rule-per-mode).
+        result = AgreementPhase(unit, context, result);
+        return DecidesEveryMode(result, agreementRan: true)
+            ? result with
+            {
+                ServerReason = SkippedReason(result, agreementRan: true),
+                Browser = Unmeasured(SkippedReason(result, agreementRan: true)),
+                SkippedPhases = result.SkippedPhases | SelectionPhases.Measurements,
+            }
+            : result;
     }
 
     /// <summary>Phases 4 to 6, each server-side phase in a child process.</summary>
@@ -624,21 +642,32 @@ public static partial class SelectionRun
         };
     }
 
-    /// <summary>Whether the result's reasons so far give every mode a status other than Qualified.</summary>
-    private static bool DecidesEveryMode(CandidateResult result)
+    /// <summary>
+    /// Whether the result's reasons so far give every mode a status other than Qualified: before the agreement phase, as a
+    /// skipped agreement would leave them (its missing results add no reason); once <paramref name="agreementRan"/>, with
+    /// its results as they are.
+    /// </summary>
+    private static bool DecidesEveryMode(CandidateResult result, bool agreementRan = false)
     {
-        var decided = result with { SkippedPhases = result.SkippedPhases | SelectionPhases.Agreement };
+        var decided = Decidable(result, agreementRan);
         return StatusTable.Modes.All(mode => StatusTable.Decide(decided, mode).Status != CandidateStatus.Qualified);
     }
+
+    /// <summary>The result <see cref="StatusTable.Decide"/> reads for a skip: before the agreement, as if it were skipped.</summary>
+    private static CandidateResult Decidable(CandidateResult result, bool agreementRan) =>
+        agreementRan ? result : result with { SkippedPhases = result.SkippedPhases | SelectionPhases.Agreement };
 
     /// <summary>Every mode's browser build unmeasured with <paramref name="reason"/>, in mode order.</summary>
     private static BrowserMeasurement[] Unmeasured(string reason) =>
         [.. StatusTable.Modes.Select(mode => BrowserMeasurement.Unmeasured(mode, reason))];
 
-    /// <summary><c>skipped: &lt;status&gt; decides every mode</c>, with every status the modes have, in mode order.</summary>
-    private static string SkippedReason(CandidateResult result)
+    /// <summary>
+    /// <c>skipped: &lt;status&gt; decides every mode</c>, with every status the modes have, in mode order; the statuses are
+    /// read as <see cref="DecidesEveryMode"/> reads them.
+    /// </summary>
+    private static string SkippedReason(CandidateResult result, bool agreementRan = false)
     {
-        var decided = result with { SkippedPhases = result.SkippedPhases | SelectionPhases.Agreement };
+        var decided = Decidable(result, agreementRan);
         var statuses = StatusTable.Modes.Select(mode => StatusTable.Decide(decided, mode).Status).Distinct().ToArray();
         return statuses.Length == 1
             ? StatusTable.SkippedReason(statuses[0])
@@ -935,7 +964,7 @@ public static partial class SelectionRun
             || !string.Equals(count.Groups["engine"].Value, candidate.Engine, StringComparison.Ordinal)
             || !long.TryParse(count.Groups["bytes"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes)
             || !int.TryParse(count.Groups["steps"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var steps)
-            || steps < 1 || bytes > long.MaxValue / 1000L)
+            || !AllocationCountResult.ScalesPerThousandSteps(bytes, steps))
         {
             return NotMeasured(Failure(context, AllocationEvidencePhase, args, result, AllocationEvidenceTimeout, "its output is not the allocation count's"));
         }

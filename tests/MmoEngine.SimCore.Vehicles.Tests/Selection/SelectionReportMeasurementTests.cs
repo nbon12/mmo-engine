@@ -15,8 +15,8 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// produced mode with its numbers and its step costs to three decimals, an unmeasured one with its reason. The writer writes
 /// a measurement as the result holds it, so <c>validate-report</c> finds a produced mode without its numbers; and until
 /// tasks.md T170 adds the measurement phase, the run writes <c>server</c> null and every mode unmeasured with
-/// <see cref="SelectionRun.MeasurementsNotBuilt"/>, or with the skip when its earlier phases decide every mode, that reason
-/// also its <c>serverReason</c>. Each report is
+/// <see cref="SelectionRun.MeasurementsNotBuilt"/>, or with the skip when its earlier phases decide every mode, the
+/// agreement included, that reason also its <c>serverReason</c>. Each report is
 /// read in memory; nothing is written under <c>simcore/</c>.
 /// </summary>
 public sealed class SelectionReportMeasurementTests
@@ -33,6 +33,7 @@ public sealed class SelectionReportMeasurementTests
     {
         { "no phase", SelectionPhases.None, null, SelectionRun.MeasurementsNotBuilt },
         { "the server checks, whose child crashes", SelectionPhases.ServerChecks, 3, "skipped: NotBuilt decides every mode" },
+        { "the agreement, whose prepare child crashes", SelectionPhases.Agreement, 3, "skipped: NotBuilt decides every mode" },
     };
 
     /// <summary>
@@ -181,8 +182,10 @@ public sealed class SelectionReportMeasurementTests
 
     /// <summary>
     /// The run's own measurements until tasks.md T170: Given a selection run over the unfaulted fixture with the row's
-    /// phases (none, so every mode stays undecided; or the server checks, whose child crashes, so the candidate is NotBuilt
-    /// in every mode and its later phases are skipped), When the run ends, Then it exits 0, the fixture's result has no
+    /// phases (none, so every mode stays undecided; the server checks, whose child crashes, so the candidate is NotBuilt
+    /// in every mode and its later phases are skipped; or the agreement alone, whose <c>agreement prepare</c> child crashes,
+    /// so every required build is not run and the agreement itself makes the candidate NotBuilt in every mode, and the
+    /// measurement phase after it is skipped; Phase 6 review), When the run ends, Then it exits 0, the fixture's result has no
     /// server measurement, the row's reason as its server reason and one unmeasured browser measurement per mode with that
     /// reason, and its report's <c>fixtures[0]</c> has <c>server</c> null beside <c>serverReason</c> the row's reason and
     /// <c>browser[]</c> the three modes in mode order, each unmeasured with that reason, with no validation problem in
