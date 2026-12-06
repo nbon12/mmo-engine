@@ -1139,25 +1139,38 @@ internal static partial class VehiclesCommand
     }
 
     /// <summary>
-    /// Runs <c>vehicles divergence</c> and returns the exit code. It reads the selection configuration's bounds, the
-    /// manifest's <c>modes</c> and each <c>streams[]</c> entry's <c>name</c> and <c>windowSteps</c>, then every
+    /// Runs <c>vehicles divergence</c> and returns the exit code. It first removes any <c>report/divergence.json</c> an
+    /// earlier run left, so no exit 2 leaves one behind. It reads the selection configuration's bounds, the manifest's
+    /// <c>modes</c> and each <c>streams[]</c> entry's <c>name</c>, <c>steps</c> and <c>windowSteps</c>, then every
     /// <c>server/&lt;stream&gt;.windows</c> and every required build's <c>&lt;build&gt;/&lt;stream&gt;.windows</c>, each checked
-    /// to be whole windows (<see cref="DivergenceWindows.Read"/>) and a build's to restart where the server's do
-    /// (<see cref="DivergenceWindows.HeadsProblem"/>), before any is measured; it never reads a stream or a
+    /// to be whole windows whose records are the steps after their start steps (<see cref="DivergenceWindows.Read"/>), the
+    /// server's to tile its stream (<see cref="DivergenceWindows.TilingProblem"/>) and a build's to restart where the
+    /// server's do (<see cref="DivergenceWindows.HeadsProblem"/>), before any is measured; it never reads a stream or a
     /// <c>.records</c> file. It then measures each mode, required build and stream with
     /// <see cref="DivergenceMeasurement.Measure"/> on the windows' records, writes <c>report/divergence.json</c>
-    /// (<see cref="DivergenceResultJson"/>) atomically, prints one line per result (<see cref="DivergenceLine"/>) and
-    /// <c>vehicles divergence: &lt;n&gt; results, &lt;w&gt; within bounds, &lt;b&gt; beyond bounds</c>, appends the summary
-    /// section when <c>--summary</c> is given, and exits 0 when every result is within bounds and 1 when one is beyond. It
-    /// exits 2 with nothing on stdout, nothing written and one <c>vehicles divergence: </c> line on stderr when it cannot
-    /// run: a selection configuration that is missing or invalid, a manifest that is missing, unreadable or not version 2,
-    /// an unknown <c>--require</c> build, or a <c>.windows</c> file that is missing (named by its work-relative path,
-    /// <c>&lt;build&gt;/&lt;stream&gt;.windows</c>), is not whole windows, restarts elsewhere than the server's, or holds
-    /// states the measurement cannot pair.
+    /// (<see cref="DivergenceResultJson"/>) atomically, appends the summary section when <c>--summary</c> is given, prints
+    /// one line per result (<see cref="DivergenceLine"/>) and <c>vehicles divergence: &lt;n&gt; results, &lt;w&gt; within
+    /// bounds, &lt;b&gt; beyond bounds</c>, and exits 0 when every result is within bounds and 1 when one is beyond. It exits 2
+    /// with nothing on stdout, no <c>report/divergence.json</c> and one <c>vehicles divergence: </c> line on stderr when it
+    /// cannot run: a selection configuration that is missing or invalid, a manifest that is missing, unreadable or not
+    /// version 2, an unknown <c>--require</c> build, a <c>.windows</c> file that is missing (named by its work-relative
+    /// path, <c>&lt;build&gt;/&lt;stream&gt;.windows</c>), is not whole windows (an empty file holds none), does not tile the
+    /// stream (the server's), restarts elsewhere than the server's, or holds states the measurement cannot pair, or a
+    /// <c>report/divergence.json</c> or <c>--summary</c> that cannot be written (the report is then removed).
     /// </summary>
     internal static int Divergence(DivergenceOptions options, TextWriter stdout, TextWriter stderr, ILogger logger)
     {
         ArgumentNullException.ThrowIfNull(options);
+
+        // An earlier run's report goes first, so that no exit 2 leaves a report behind.
+        var directory = new WorkDirectory(options.Work);
+        var reportPath = directory.FullPath(DivergenceResultJson.WorkFile);
+        if (DeleteDivergenceReport(reportPath) is { } stale)
+        {
+            stderr.Write($"{DivergenceName}: the report cannot be written (an earlier {DivergenceResultJson.WorkFile} cannot be removed: {stale})\n");
+            return CliExitCodes.Usage;
+        }
+
         if (!File.Exists(options.SelectionConfig))
         {
             stderr.Write($"{DivergenceName}: --selection-config {options.SelectionConfig}: the file does not exist\n");
@@ -1175,7 +1188,6 @@ internal static partial class VehiclesCommand
             return CliExitCodes.Usage;
         }
 
-        var directory = new WorkDirectory(options.Work);
         if (!TryReadVehicleManifest(directory, options.Work, stderr, out var manifest, out var vehicles))
         {
             return CliExitCodes.Usage;
@@ -1194,6 +1206,12 @@ internal static partial class VehiclesCommand
         {
             if (!TryReadWindows(directory, BuildNames.Server, stream.Name, stderr, out var windows))
             {
+                return CliExitCodes.Usage;
+            }
+
+            if (DivergenceWindows.TilingProblem(windows, stream.Steps, WindowStepsOf(stream, vehicles)) is { } tiling)
+            {
+                stderr.Write($"{DivergenceName}: {WorkDirectory.WindowsFile(BuildNames.Server, stream.Name)}: {tiling}\n");
                 return CliExitCodes.Usage;
             }
 
@@ -1232,7 +1250,7 @@ internal static partial class VehiclesCommand
                     mode,
                     build,
                     stream.Name,
-                    stream.WindowSteps ?? DivergenceMeasurement.WindowSteps(vehicles.WindowSeconds, stream.StepRateHz),
+                    WindowStepsOf(stream, vehicles),
                     DivergenceWindows.Records(server[stream.Name]),
                     DivergenceWindows.Records(windows),
                     selection.Divergence));
@@ -1258,7 +1276,9 @@ internal static partial class VehiclesCommand
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
-            stderr.Write($"{DivergenceName}: the report cannot be written ({ex.Message})\n");
+            // A summary that cannot be appended leaves no report either: an exit 2 never leaves report/divergence.json.
+            var removal = DeleteDivergenceReport(reportPath) is { } left ? $"; {DivergenceResultJson.WorkFile} cannot be removed: {left}" : string.Empty;
+            stderr.Write($"{DivergenceName}: the report cannot be written ({ex.Message}){removal}\n");
             return CliExitCodes.Usage;
         }
 
@@ -1276,6 +1296,31 @@ internal static partial class VehiclesCommand
             results.Count,
             beyond);
         return beyond == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
+    }
+
+    /// <summary>A manifest stream's window, its <c>windowSteps</c>, or ⌈windows.seconds × rate⌉ where it has none.</summary>
+    private static int WindowStepsOf(ManifestStream stream, ManifestVehicles vehicles) =>
+        stream.WindowSteps ?? DivergenceMeasurement.WindowSteps(vehicles.WindowSeconds, stream.StepRateHz);
+
+    /// <summary>
+    /// Removes <paramref name="path"/>, <c>report/divergence.json</c>, when it exists, and returns null; or returns why it
+    /// cannot be removed.
+    /// </summary>
+    private static string? DeleteDivergenceReport(string path)
+    {
+        try
+        {
+            if (File.Exists(path))
+            {
+                File.Delete(path);
+            }
+
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ex.Message;
+        }
     }
 
     /// <summary>

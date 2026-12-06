@@ -2268,3 +2268,25 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   compared as `double`, the type the measurement wrote, rather than skipping a value `decimal` cannot hold. The 28
   committed decision fixture reports already satisfy these rules, so neither they nor their `<case>.expected.json`
   changed.
+- T111 (Phase 7 review): `vehicles divergence` could report `WithinBounds` and exit 0 over an empty pair (both
+  `.windows` files 0 bytes: no sample, so maxima of 0) or a pair cut short at a window boundary, which `agreement
+  compare` refuses or misses, and the NonExact branch would count such a result as covering its stream. So
+  `DivergenceMeasurement.Summarize` now refuses no sample (a measurement over nothing shows nothing, the rule
+  `WindowCheck` follows for a check over no profile); `DivergenceWindows.Read` refuses a file with no window (as
+  `agreement compare` refuses the server's) and a window record that is not the step after the one before; and the
+  command holds the server's windows to the manifest's stream through `DivergenceWindows.TilingProblem` (contiguous
+  windows of `windowSteps` records, the last at most that, `steps` records in all: research R23's "the windows tile the
+  stream"), which needs only the manifest, so the command still reads no stream; a build's windows are then held to the
+  server's by the existing heads check. `agreement compare` is not changed: it refuses the empty server file already,
+  and a build's windows past a truncated server file make that build reset-diverged ("a window the server does not
+  have"), so it is left as it is. The command also removes any
+  earlier `report/divergence.json` before anything else, and the report it wrote when `--summary` cannot be appended,
+  so that its contract's "exit 2 leaves no `report/divergence.json`" holds on every path (before, a failed summary left
+  the new report and a missing file left an earlier one); the selection run's own delete before each child stays.
+  `VehiclesDivergenceCommandTests`' work directory gives the manifest's `flat-accel-30hz` entry the `known-offset`
+  pair's 45 steps, since the pair stands in for that stream's windows.
+- T113 (Phase 7 review): T113's task text now states what plan.md's T113 bullet records (phase 8 starts no runner, one
+  `vehicles divergence` child per mode, a failed mode without results, `divergence[]` holding at most one result per
+  compared stream) and the `double` comparison of the decision record's divergence maxima, which
+  contracts/decision-record.md now states too; `DecisionRuleTests.ADivergenceMaximumBeyondDecimalsRangeIsStillTheLargest`
+  holds `DecisionRule` to it with a 1e30 maximum, which a `decimal` comparison skips.

@@ -20,11 +20,13 @@ public static class DivergenceWindows
 
     /// <summary>
     /// The windows of <paramref name="bytes"/>, in order, each with its records' bytes. As <c>agreement compare</c>
-    /// reads them, a window holds at least one record.
+    /// reads them, the file holds at least one window and a window at least one record. A window's records are those of
+    /// one run restarted at its start step, so its records are the steps after its start step, in order.
     /// </summary>
     /// <exception cref="InvalidDataException">
-    /// The bytes are not exactly whole windows of whole layout 2 records: a head cut short, a window with no record, or a
-    /// record that runs past the end; the message names the byte offset.
+    /// The bytes are not exactly whole windows of whole layout 2 records: no window at all (an empty file), a head cut
+    /// short, a window with no record, a record that runs past the end, or a record whose step is not the next after the
+    /// window's start step and the records before it; the message names the window and the byte offset.
     /// </exception>
     public static IReadOnlyList<DivergenceWindow> Read(ReadOnlySpan<byte> bytes)
     {
@@ -50,11 +52,19 @@ public static class DivergenceWindows
             var end = start;
             for (var i = 0u; i < count; i++)
             {
-                if (!StepRecord.TryRead(bytes[end..], RecordLayout, out _, out _, out _, out _, out var length))
+                if (!StepRecord.TryRead(bytes[end..], RecordLayout, out var step, out _, out _, out _, out var length))
                 {
                     throw new InvalidDataException(string.Create(
                         CultureInfo.InvariantCulture,
                         $"window {windows.Count}, at byte {offset}, declares {count} records, but its record {i}, at byte {end}, is not a whole layout {RecordLayout} record"));
+                }
+
+                var expected = unchecked(startStep + 1u + i);
+                if (step != expected)
+                {
+                    throw new InvalidDataException(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"window {windows.Count}, at byte {offset}, restarts at step {startStep}, but its record {i}, at byte {end}, is step {step}, not step {expected}"));
                 }
 
                 end += length;
@@ -64,7 +74,59 @@ public static class DivergenceWindows
             offset = end;
         }
 
-        return windows;
+        return windows.Count > 0
+            ? windows
+            : throw new InvalidDataException("the file holds no window, so it is not whole windows of whole layout 2 records");
+    }
+
+    /// <summary>
+    /// Why <paramref name="windows"/> are not the server's records of a stream of <paramref name="steps"/> steps cut into
+    /// windows of <paramref name="windowSteps"/> steps from its initial step, or null (contracts/vehicles-cli.md#vehicle-work-directory;
+    /// research R23, "the windows tile the stream"): each window starts at the step where the one before it ended, every
+    /// window but the last holds <paramref name="windowSteps"/> records and the last at most that many, and the windows hold
+    /// <paramref name="steps"/> records in all. <see cref="Read"/> has already checked that each window's records are the
+    /// steps after its start step. A file cut short at a window boundary, with a build's cut the same way, would otherwise
+    /// be measured over fewer steps than the stream has. No windows, or a <paramref name="steps"/> or
+    /// <paramref name="windowSteps"/> that is not positive, is a problem too, since a window holds at least one record.
+    /// </summary>
+    public static string? TilingProblem(IReadOnlyList<DivergenceWindow> windows, int steps, int windowSteps)
+    {
+        ArgumentNullException.ThrowIfNull(windows);
+        if (windows.Count == 0)
+        {
+            return "the file holds no window";
+        }
+
+        var total = 0L;
+        for (var i = 0; i < windows.Count; i++)
+        {
+            var window = windows[i];
+            if (i > 0)
+            {
+                var previous = windows[i - 1];
+                var next = unchecked(previous.StartStep + previous.RecordCount);
+                if (window.StartStep != next)
+                {
+                    return string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"window {i} restarts at step {window.StartStep}, but window {i - 1} ended at step {next}, so the windows do not tile the stream");
+                }
+            }
+
+            var last = i == windows.Count - 1;
+            if (last ? window.RecordCount > windowSteps : window.RecordCount != windowSteps)
+            {
+                return string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"window {i}, restarted at step {window.StartStep}, holds {window.RecordCount} records; {(last ? "the last window holds at most" : "every window but the last holds")} the stream's {windowSteps} window steps");
+            }
+
+            total += window.RecordCount;
+        }
+
+        return total == steps
+            ? null
+            : string.Create(CultureInfo.InvariantCulture, $"the windows hold {total} records; the manifest's stream has {steps} steps");
     }
 
     /// <summary>

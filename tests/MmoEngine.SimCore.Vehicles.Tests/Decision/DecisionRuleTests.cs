@@ -659,8 +659,8 @@ public sealed partial class DecisionRuleTests
         Assert.All(decisions, d => Assert.Equal($"{NonExact} {Bepu}", $"{d.Outcome} {d.Winner}"));
         var prebuiltResults = report.Divergence(Bepu, "interp-prebuilt");
         Assert.All(prebuiltResults, result => Assert.Equal(WithinBounds, StringOf(result, "verdict")));
-        Assert.Equal([0.00390625m, 0.375m, 0.03125m], DivergenceQuantities.Select(quantity => MaxOf(prebuiltResults[^1], quantity)).ToArray());
-        Assert.Equal([0.015625m, 0.375m, 0.09375m], DivergenceQuantities.Select(quantity => LargestMax(prebuiltResults, quantity)).ToArray());
+        Assert.Equal([0.00390625, 0.375, 0.03125], DivergenceQuantities.Select(quantity => MaxOf(prebuiltResults[^1], quantity)).ToArray());
+        Assert.Equal([0.015625, 0.375, 0.09375], DivergenceQuantities.Select(quantity => LargestMax(prebuiltResults, quantity)).ToArray());
         Assert.Null(report.Cost(Bepu, "aot"));
         Assert.Null(report.Brotli(Bepu, "aot"));
         Assert.NotEmpty(report.Divergence(Bepu, "aot"));
@@ -684,6 +684,68 @@ public sealed partial class DecisionRuleTests
         Assert.True(
             JsonElement.DeepEquals(committedAot, aotEntry.GetProperty("divergence")),
             $"{label}: aot's bepu divergence maxima are {Compact(aotEntry.GetProperty("divergence"))}; the committed record's, from the same results, are {Compact(committedAot)}");
+        AssertRecordFollowsTheRule(report, record, decisions);
+    }
+
+    /// <summary>
+    /// contracts/decision-record.md, Record: "<c>decidingNumbers[]</c> | [...] <c>divergence</c> is <c>{position,
+    /// orientation, linearVelocity}</c>, each the largest <c>max</c> among the candidate's divergence results in the mode, as
+    /// the report writes it; the maxima are compared as <c>double</c>" (plan.md, Decisions made during implementation, T113:
+    /// validation admits any finite error at least 0). Given a copy of the committed <c>nonexact-bepu</c> report in which, in
+    /// <c>interp-prebuilt</c>, Bepu's <c>chromium-worker</c> result on <c>flat-accel-30hz</c> reports a position error of
+    /// <c>1e30</c> m, beyond <see cref="decimal"/>'s range, as a build that blew up would (p99 0.5 at step 30, vehicle 1,
+    /// verdict <c>BeyondBounds</c>), before its <c>vseed-007</c> result's smaller 0.0125 m, When <c>vehicles decide</c> runs
+    /// on the copy, which validation accepts, Then it exits 0 with the reference rule's lines (<c>interp-prebuilt</c> None,
+    /// since a result is beyond bounds), and <c>interp-prebuilt</c>'s Bepu entry gives <c>divergence.position</c> as the
+    /// raw text <c>1e30</c>, not the 0.0125 a rule that skipped a value <see cref="decimal"/> cannot hold would give, its
+    /// orientation and linear velocity maxima unchanged; and the whole record follows the reference rule.
+    /// </summary>
+    [Fact]
+    public void ADivergenceMaximumBeyondDecimalsRangeIsStillTheLargest()
+    {
+        const string name = "nonexact-bepu";
+        const string label = name + " with a bepu position error of 1e30 m in interp-prebuilt";
+        var copy = Mutate(ReadFixtureText(name + ReportSuffix), root =>
+        {
+            var bepu = Assert.Single(Assert.IsType<JsonArray>(root["candidates"]).OfType<JsonObject>(), c => c["candidate"]?.GetValue<string>() == Bepu);
+            var results = Assert.IsType<JsonArray>(bepu["divergence"]).OfType<JsonObject>()
+                .Where(result => result["mode"]?.GetValue<string>() == "interp-prebuilt")
+                .ToArray();
+            var blownUp = Assert.Single(
+                results,
+                result => result["build"]?.GetValue<string>() == ChromiumWorker && result["stream"]?.GetValue<string>() == "flat-accel-30hz");
+            Assert.NotSame(blownUp, results[^1]);
+            blownUp["position"] = new JsonObject
+            {
+                ["max"] = JsonNode.Parse("1e30"),
+                ["p99"] = JsonValue.Create(0.5m),
+                ["step"] = 30,
+                ["vehicle"] = 1,
+            };
+            blownUp["verdict"] = "BeyondBounds";
+        });
+        AssertValid(label, copy);
+
+        // Given: the 1e30 is the largest position max in interp-prebuilt, before a smaller nonzero one, and beyond decimal.
+        var report = ReportView.Parse(label, copy);
+        var decisions = report.Modes.Select(m => Rule(report, m)).ToArray();
+        Assert.Equal(None, decisions.Single(d => d.Mode == "interp-prebuilt").Outcome);
+        var prebuiltResults = report.Divergence(Bepu, "interp-prebuilt");
+        Assert.Equal(1e30, LargestMax(prebuiltResults, "position"));
+        Assert.Equal(0.0125, MaxOf(prebuiltResults[^1], "position"));
+        Assert.False(prebuiltResults.Single(result => MaxOf(result, "position") == 1e30).GetProperty("position").GetProperty("max").TryGetDecimal(out _));
+
+        using var work = TempDirectories.Create("decision-divergence-beyond-decimal");
+        var reportPath = work.Combine(name + ReportSuffix);
+        File.WriteAllText(reportPath, copy, new UTF8Encoding(false));
+        var (bytes, stdout) = Decide(label, reportPath, work.Combine(name + ".decision.json"));
+        var record = ParseElement(bytes);
+
+        Assert.Equal(SummaryLines(decisions), Lines(stdout));
+        var prebuilt = Assert.Single(
+            record.GetProperty("decidingNumbers").EnumerateArray(),
+            e => StringOf(e, "mode") == "interp-prebuilt" && StringOf(e, "candidate") == Bepu).GetProperty("divergence");
+        Assert.Equal(["1e30", "0.25", "0.0625"], DivergenceQuantities.Select(quantity => prebuilt.GetProperty(quantity).GetRawText()).ToArray());
         AssertRecordFollowsTheRule(report, record, decisions);
     }
 
@@ -1270,7 +1332,7 @@ public sealed partial class DecisionRuleTests
                     var largest = LargestMax(results, quantity);
                     var written = Member(divergence, quantity, context);
                     Assert.True(
-                        largest == DecimalOf(divergence, quantity) && (largest is not null || written.ValueKind == JsonValueKind.Null),
+                        largest == DoubleOf(divergence, quantity) && (largest is not null || written.ValueKind == JsonValueKind.Null),
                         $"{context}: divergence.{quantity} is {Compact(written)}; the largest {quantity}.max among its {results.Length} results in the mode is {largest?.ToString(CultureInfo.InvariantCulture) ?? "none"}");
                     if (largest is not null)
                     {
@@ -1283,12 +1345,16 @@ public sealed partial class DecisionRuleTests
         Assert.Equal(expected, numbers.Select(e => $"{StringOf(e, "mode")} {StringOf(e, "candidate")}").ToArray());
     }
 
-    /// <summary>A divergence result's <c>&lt;quantity&gt;.max</c>, or null where it gives no number.</summary>
-    private static decimal? MaxOf(JsonElement result, string quantity) =>
-        result.TryGetProperty(quantity, out var value) ? DecimalOf(value, "max") : null;
+    /// <summary>
+    /// A divergence result's <c>&lt;quantity&gt;.max</c> as a <see cref="double"/>, the type the measurement wrote it in and
+    /// the rule compares it in (validation admits any finite error at least 0, beyond <see cref="decimal"/>'s range too), or
+    /// null where it gives no number.
+    /// </summary>
+    private static double? MaxOf(JsonElement result, string quantity) =>
+        result.TryGetProperty(quantity, out var value) ? DoubleOf(value, "max") : null;
 
-    /// <summary>The largest <c>&lt;quantity&gt;.max</c> among <paramref name="results"/>, or null where none gives a number.</summary>
-    private static decimal? LargestMax(JsonElement[] results, string quantity) => results.Select(result => MaxOf(result, quantity)).Max();
+    /// <summary>The largest <c>&lt;quantity&gt;.max</c> among <paramref name="results"/>, compared as <see cref="double"/>, or null where none gives a number.</summary>
+    private static double? LargestMax(JsonElement[] results, string quantity) => results.Select(result => MaxOf(result, quantity)).Max();
 
     /// <summary><c>provenance</c>: the report's runner class, commit and CI run, and each candidate's identity.</summary>
     private static void AssertProvenance(ReportView report, JsonElement record)
@@ -2252,6 +2318,11 @@ public sealed partial class DecisionRuleTests
     private static decimal? DecimalOf(JsonElement? element, string member) =>
         element is { ValueKind: JsonValueKind.Object } e && e.TryGetProperty(member, out var value) && value.ValueKind == JsonValueKind.Number
             ? value.GetDecimal()
+            : null;
+
+    private static double? DoubleOf(JsonElement? element, string member) =>
+        element is { ValueKind: JsonValueKind.Object } e && e.TryGetProperty(member, out var value) && value.ValueKind == JsonValueKind.Number
+            ? value.GetDouble()
             : null;
 
     private static string[] StringArray(JsonElement element, string member, string context)

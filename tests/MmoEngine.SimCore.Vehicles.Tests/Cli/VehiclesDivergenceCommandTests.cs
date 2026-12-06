@@ -2,10 +2,12 @@ using System.Buffers.Binary;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using MmoEngine.SimCore.Batch;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 using MmoEngine.SimCore.Vehicles.Server;
+using MmoEngine.SimCore.Vehicles.Tests.Support;
 
 namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 
@@ -36,16 +38,20 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// contracts/vehicles-cli.md#vehicle-work-directory), <c>node-interp</c>'s is copied from the server's, and
 /// <c>node-interp-nojit</c>'s is the pair's browser records cut the same way. Each build's and the server's
 /// <c>flat-accel-30hz.records</c> are replaced by the pair file its windows came from, so every records and windows file of
-/// a build agrees. <c>chromium-worker</c> has no folder, so its windows are missing.
+/// a build agrees. <c>chromium-worker</c> has no folder, so its windows are missing. The command holds the server's
+/// windows to the manifest's stream (they must tile its <c>steps</c> in windows of its <c>windowSteps</c>), so the
+/// manifest's <c>flat-accel-30hz</c> entry is given <c>steps</c> 45, the pair's step count; nothing else of the manifest
+/// changes.
 /// </para>
 /// <para>
 /// The command reads the manifest (its <c>modes</c>, and each <c>streams[]</c> entry's <c>name</c> and
 /// <c>windowSteps</c>) and the <c>.windows</c> files, never a stream or a <c>.records</c> file, which is what lets the pair
 /// stand in for <c>flat-accel-30hz</c>'s windows. <c>--require</c> is read against the required builds of the manifest's
 /// modes, as <c>agreement compare</c> reads it, and defaults to all of them. Every file it reads is checked before any is
-/// measured, so a missing <c>.windows</c> file of the server or of a required build exits 2 with nothing on stdout,
-/// nothing written, and one <c>vehicles divergence: </c> line on stderr naming the file by its work-relative path
-/// (<c>&lt;build&gt;/&lt;stream&gt;.windows</c>, <c>/</c>-separated).
+/// measured, so a missing <c>.windows</c> file of the server or of a required build, or the server's windows when they
+/// are not whole windows of the stream, exits 2 with nothing on stdout, no <c>report/divergence.json</c> (an earlier run's
+/// is removed first, so each exit-2 row plants one), and one <c>vehicles divergence: </c> line on stderr naming the file
+/// by its work-relative path (<c>&lt;build&gt;/&lt;stream&gt;.windows</c>, <c>/</c>-separated).
 /// </para>
 /// <para>
 /// <c>report/divergence.json</c> holds <c>{ "divergence": [ … ] }</c>, each entry the selection report's
@@ -59,6 +65,14 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// (<c>stream</c>) and the step, vehicle and value of the maximum that passed the bound. The bounds are the selection
 /// configuration's <c>divergence.maxPositionErrorMetres</c> and <c>divergence.maxOrientationErrorDeg</c>; linear velocity
 /// is reported and not bounded.
+/// </para>
+/// <para>
+/// stdout is one line per result, in the report's order, <c>&lt;mode&gt; &lt;build&gt; &lt;stream&gt;: &lt;verdict&gt;,
+/// position &lt;max&gt; (p99 &lt;p99&gt;, step &lt;s&gt;, vehicle &lt;v&gt;), orientation …, linearVelocity …</c> (the step and
+/// vehicle left out of a quantity whose maximum is 0, numbers in invariant round-trip form), then
+/// <c>vehicles divergence: &lt;n&gt; results, &lt;w&gt; within bounds, &lt;b&gt; beyond bounds</c>; <c>--summary</c> appends,
+/// after what the file already holds, a <c>## Vehicle divergence</c> section with that total line and a table of one row
+/// per result (contracts/vehicles-cli.md, the <c>vehicles divergence</c> row).
 /// </para>
 /// <para>
 /// The command reads its default <c>--selection-config</c>, <c>simcore/vehicles/selection.json</c>, from the working
@@ -102,6 +116,14 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
 
     private const double OrientationTolerance = 1e-3;
 
+    /// <summary>What a <c>--summary</c> file holds before the run, which the appended section must keep.</summary>
+    private const string SummaryBefore = "# Earlier summary\n\nAn earlier job step's section.\n";
+
+    /// <summary>The <c>--summary</c> table's header and separator rows.</summary>
+    private const string SummaryTableHead =
+        "| Mode | Build | Stream | Window steps | Position max (m) | Orientation max (deg) | Linear velocity max (m/s) | Verdict |\n"
+        + "| --- | --- | --- | --- | --- | --- | --- | --- |\n";
+
     /// <summary>The entry members of the selection report's <c>divergence[]</c>, in order.</summary>
     private static readonly string[] EntryMembers = ["mode", "build", "stream", "windowSteps", "position", "orientation", "linearVelocity", "verdict"];
 
@@ -109,12 +131,31 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
     private static readonly string[] QuantityMembers = ["max", "p99", "step", "vehicle"];
 
     /// <summary>
-    /// Rows of <see cref="DivergenceMeasuresEveryBuildsWindowsAgainstTheServer"/>: <c>within-bounds</c> (the committed
-    /// selection configuration, 0.05 m and 1°, by default), <c>position-beyond</c> (a copy with
-    /// <c>maxPositionErrorMetres</c> 0.02, below the pair's 0.03 m) and <c>orientation-beyond</c> (a copy with
-    /// <c>maxOrientationErrorDeg</c> 0.4, below the pair's 0.5°).
+    /// The offset result's stdout line, read independently of the report: verdict, then position and orientation each with
+    /// a maximum, p99, step and vehicle, then a linear velocity of exactly 0 with no step or vehicle.
     /// </summary>
-    public static TheoryData<string> BoundCases => ["within-bounds", "position-beyond", "orientation-beyond"];
+    private static readonly Regex OffsetLine = new(
+        $"^{Mode} {OffsetBuild} {PairStream}: (?<verdict>WithinBounds|BeyondBounds), "
+        + @"position (?<pmax>\S+) \(p99 (?<pp99>[^,]+), step (?<pstep>\d+), vehicle (?<pvehicle>\d+)\), "
+        + @"orientation (?<omax>\S+) \(p99 (?<op99>[^,]+), step (?<ostep>\d+), vehicle (?<ovehicle>\d+)\), "
+        + "linearVelocity 0 \\(p99 0\\)$",
+        RegexOptions.CultureInvariant);
+
+    /// <summary>
+    /// Rows of <see cref="DivergenceMeasuresEveryBuildsWindowsAgainstTheServer"/>: the bounds, <c>within-bounds</c> (the
+    /// committed selection configuration, 0.05 m and 1°, by default), <c>position-beyond</c> (a copy with
+    /// <c>maxPositionErrorMetres</c> 0.02, below the pair's 0.03 m) or <c>orientation-beyond</c> (a copy with
+    /// <c>maxOrientationErrorDeg</c> 0.4, below the pair's 0.5°); and whether <c>--summary</c> names a file that already
+    /// holds an earlier section.
+    /// </summary>
+    public static TheoryData<string, bool> BoundCases => new()
+    {
+        { "within-bounds", false },
+        { "within-bounds", true },
+        { "position-beyond", false },
+        { "position-beyond", true },
+        { "orientation-beyond", false },
+    };
 
     /// <summary>
     /// Rows of <see cref="MissingWindowsExitTwo"/>: <c>build-windows</c> (<c>node-interp-nojit/flat-accel-60hz.windows</c>
@@ -124,27 +165,53 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
     public static TheoryData<string> MissingCases => ["build-windows", "server-windows", "required-build"];
 
     /// <summary>
+    /// Rows of <see cref="WindowsThatAreNotTheStreamsExitTwo"/>, each a change to the server's
+    /// <c>flat-accel-30hz.windows</c> (three windows of 15 records, steps 1 to 45) made the same way to the two builds'
+    /// <c>flat-accel-30hz.windows</c> unless the row says otherwise, and the phrase the stderr line must hold:
+    /// <c>empty-pair</c> (every file 0 bytes: no window), <c>truncated-pair</c> (every file cut to its first window: 15
+    /// records where the manifest's stream has 45 steps), <c>missing-middle-window</c> (every file without its second
+    /// window, so the third does not restart where the first ended) and <c>misnumbered-record</c> (the server's first window
+    /// head says it restarts at step 1, but its first record is step 1, not step 2; the builds' files unchanged).
+    /// </summary>
+    public static TheoryData<string, string> NotTheStreamCases => new()
+    {
+        { "empty-pair", "the file holds no window" },
+        { "truncated-pair", "the windows hold 15 records; the manifest's stream has 45 steps" },
+        { "missing-middle-window", "window 1 restarts at step 30, but window 0 ended at step 15, so the windows do not tile the stream" },
+        { "misnumbered-record", "restarts at step 1, but its record 0, at byte 8, is step 1, not step 2" },
+    };
+
+    /// <summary>
     /// contracts/vehicles-cli.md, <c>vehicles divergence</c> ("measures the windowed errors of every build's
-    /// <c>.windows</c> against the server's (US5); writes <c>report/divergence.json</c> | 0 within bounds; 1 beyond a bound"),
-    /// with US5 scenarios 2 to 5 through the command: Given the fixture's work directory, <c>node-interp</c>'s windows the
-    /// server's and <c>node-interp-nojit</c>'s <c>flat-accel-30hz</c> windows the <c>known-offset</c> pair's browser
-    /// records, When <c>simcore vehicles divergence --work &lt;it&gt; --require node-interp,node-interp-nojit</c> runs with the
-    /// row's selection configuration, Then <c>report/divergence.json</c> holds exactly one result per required build and
-    /// stream, in build and then manifest stream order, each in mode <c>interp-prebuilt</c> with its stream's manifest
-    /// <c>windowSteps</c> and the report's members; every result of <c>node-interp</c>, and <c>node-interp-nojit</c>'s on
-    /// <c>flat-accel-60hz</c>, is exactly 0 in every quantity, with a null step and vehicle, and within bounds;
-    /// <c>node-interp-nojit</c>'s on <c>flat-accel-30hz</c> reports a position error of 0.03 m within 1e-4 m and an
-    /// orientation error of 0.5° within 1e-3°, at one vehicle, each maximum at a step where the pair's records differ, a
-    /// p99 between 0 and its maximum, and a linear velocity error of exactly 0; and that result is <c>WithinBounds</c> with
-    /// exit 0 under the committed bounds, and <c>BeyondBounds</c> with exit 1 when either bound is below the pair's offset,
-    /// every other result staying within bounds.
+    /// <c>.windows</c> against the server's (US5); writes <c>report/divergence.json</c> | 0 within bounds; 1 beyond a bound";
+    /// its printed lines and <c>--summary</c> section), with US5 scenarios 2 to 5 through the command: Given the fixture's
+    /// work directory, <c>node-interp</c>'s windows the server's and <c>node-interp-nojit</c>'s <c>flat-accel-30hz</c>
+    /// windows the <c>known-offset</c> pair's browser records, When <c>simcore vehicles divergence --work &lt;it&gt; --require
+    /// node-interp,node-interp-nojit</c> runs with the row's selection configuration (and, on the summary rows,
+    /// <c>--summary</c> naming a file that already holds an earlier section), Then the report is written: <c>report/divergence.json</c>
+    /// holds exactly one result per required build and stream, in build and then manifest stream order, each in mode
+    /// <c>interp-prebuilt</c> with its stream's manifest <c>windowSteps</c> and the report's members; every result of
+    /// <c>node-interp</c>, and <c>node-interp-nojit</c>'s on <c>flat-accel-60hz</c>, is exactly 0 in every quantity, with a
+    /// null step and vehicle, and within bounds; <c>node-interp-nojit</c>'s on <c>flat-accel-30hz</c> reports a position
+    /// maximum and p99 of 0.03 m within 1e-4 m and an orientation maximum and p99 of 0.5° within 1e-3° (the pair has 3
+    /// vehicles × 45 steps = 135 samples, so the p99 is the 134th smallest, one of the 15 offset samples), each maximum at
+    /// vehicle 2 (<see cref="DivergenceFixtures.KnownOffsetVehicle"/>, its ID) and at a step where the pair's records
+    /// differ, and a linear velocity error of exactly 0; and that result is <c>WithinBounds</c> with exit 0 under the
+    /// committed bounds, and <c>BeyondBounds</c> with exit 1 when either bound is below the pair's offset, every other
+    /// result staying within bounds. stdout is exactly one line per result, in the report's order, naming its mode, build,
+    /// stream, verdict and each quantity's maximum and p99, with the step and vehicle of a maximum above 0, then the total
+    /// line (<c>4 results, 4 within bounds, 0 beyond bounds</c>, or <c>3 within bounds, 1 beyond bounds</c>); the offset
+    /// result's line, read on its own, gives the row's verdict and the pair's offsets at vehicle 2 and a step of the offset.
+    /// With <c>--summary</c>, the file keeps its earlier section and then holds the <c>## Vehicle divergence</c> section:
+    /// the total line and a table of one row per result in the report's order.
     /// </summary>
     [Theory]
     [MemberData(nameof(BoundCases))]
-    public void DivergenceMeasuresEveryBuildsWindowsAgainstTheServer(string caseName)
+    public void DivergenceMeasuresEveryBuildsWindowsAgainstTheServer(string caseName, bool summary)
     {
-        using var copy = work.Copy($"divergence-{caseName}");
-        using var configDirectory = TempDirectories.Create($"divergence-config-{caseName}");
+        var rowName = summary ? caseName + "-summary" : caseName;
+        using var copy = work.Copy($"divergence-{rowName}");
+        using var configDirectory = TempDirectories.Create($"divergence-config-{rowName}");
         string[] configOption = [];
         var expectedExit = 1;
         var offsetVerdict = BeyondBounds;
@@ -164,12 +231,20 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
                 throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown row.");
         }
 
+        string[] summaryOption = [];
+        var summaryPath = configDirectory.Combine("summary.md");
+        if (summary)
+        {
+            File.WriteAllText(summaryPath, SummaryBefore);
+            summaryOption = ["--summary", summaryPath];
+        }
+
         var workDirectory = copy.Path;
-        string[] args = ["vehicles", "divergence", "--work", workDirectory, "--require", $"{ServerCopyBuild},{OffsetBuild}", .. configOption];
+        string[] args = ["vehicles", "divergence", "--work", workDirectory, "--require", $"{ServerCopyBuild},{OffsetBuild}", .. configOption, .. summaryOption];
 
         var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(args);
 
-        var label = $"{caseName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        var label = $"{rowName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == expectedExit, $"{label}: exit {exit}, not {expectedExit}");
         Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);
         var results = ReadResults(workDirectory, label);
@@ -185,7 +260,6 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
             {
                 AssertKnownOffset(result.Position, PositionOffset, PositionTolerance, $"{name}, position");
                 AssertKnownOffset(result.Orientation, OrientationOffset, OrientationTolerance, $"{name}, orientation");
-                Assert.Equal(result.Position.Vehicle, result.Orientation.Vehicle);
                 AssertExactlyZero(result.LinearVelocity, $"{name}, linear velocity");
                 Assert.True(result.Verdict == offsetVerdict, $"{name}: verdict {result.Verdict}, not {offsetVerdict}");
             }
@@ -197,17 +271,53 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
                 Assert.True(result.Verdict == WithinBounds, $"{name}: verdict {result.Verdict}, not {WithinBounds}");
             }
         }
+
+        // stdout: one line per result, as the report gives it, then the total.
+        var beyond = offsetVerdict == BeyondBounds ? 1 : 0;
+        var totalLine = $"{Prefix}{results.Length} results, {results.Length - beyond} within bounds, {beyond} beyond bounds";
+        Assert.Equal($"{Prefix}4 results, {4 - beyond} within bounds, {beyond} beyond bounds", totalLine);
+        Assert.Equal(string.Concat(results.Select(result => PrintedLine(result) + "\n")) + totalLine + "\n", stdout);
+
+        // The offset result's line, read on its own rather than through the report.
+        var offsetLine = Assert.Single(stdout.Split('\n'), line => line.StartsWith($"{Mode} {OffsetBuild} {PairStream}: ", StringComparison.Ordinal));
+        var match = OffsetLine.Match(offsetLine);
+        Assert.True(match.Success, $"{label}: the offset result's line \"{offsetLine}\" is not the contract's line of a result whose position and orientation name a step and vehicle and whose linear velocity is 0");
+        Assert.Equal(offsetVerdict, match.Groups["verdict"].Value);
+        foreach (var (quantity, offset, tolerance) in new[] { ("p", PositionOffset, PositionTolerance), ("o", OrientationOffset, OrientationTolerance) })
+        {
+            Assert.Equal(offset, Number(match.Groups[quantity + "max"].Value), tolerance);
+            Assert.Equal(offset, Number(match.Groups[quantity + "p99"].Value), tolerance);
+            Assert.Equal(DivergenceFixtures.KnownOffsetVehicle, uint.Parse(match.Groups[quantity + "vehicle"].Value, CultureInfo.InvariantCulture));
+            var step = uint.Parse(match.Groups[quantity + "step"].Value, CultureInfo.InvariantCulture);
+            Assert.True(DivergenceFixtures.IsOffsetStep(step) && work.OffsetSteps.Contains(step), $"{label}: the offset line's {quantity} step {step} is not a step where the known-offset pair's records differ");
+        }
+
+        // --summary: the earlier section kept, then the divergence section, appended.
+        if (summary)
+        {
+            var rows = string.Concat(results.Select(result => string.Create(
+                CultureInfo.InvariantCulture,
+                $"| {result.Mode} | {result.Build} | {result.Stream} | {result.WindowSteps} | {result.Position.Max:R} | {result.Orientation.Max:R} | {result.LinearVelocity.Max:R} | {result.Verdict} |\n")));
+            Assert.Equal(
+                SummaryBefore + "\n## Vehicle divergence\n\n" + totalLine + "\n\n" + SummaryTableHead + rows,
+                File.ReadAllText(summaryPath));
+        }
+        else
+        {
+            Assert.False(File.Exists(summaryPath), $"{label}: a summary file was written without --summary");
+        }
     }
 
     /// <summary>
-    /// contracts/vehicles-cli.md, <c>vehicles divergence</c> ("2 cannot run"): Given the fixture's work directory with
-    /// (<c>build-windows</c>) a required build's <c>.windows</c> file deleted, (<c>server-windows</c>) the server's
-    /// deleted, or (<c>required-build</c>) no <c>--require</c>, so the default requires <c>chromium-worker</c>, which wrote
-    /// nothing, When <c>simcore vehicles divergence --work &lt;it&gt;</c> runs, Then it exits 2 with nothing on stdout, one
-    /// <c>vehicles divergence: </c> line on stderr naming the missing file by its work-relative path
-    /// (<c>node-interp-nojit/flat-accel-60hz.windows</c>, <c>server/flat-accel-60hz.windows</c>, or
+    /// contracts/vehicles-cli.md, <c>vehicles divergence</c> ("2 cannot run, with nothing on stdout, no
+    /// <c>report/divergence.json</c>"): Given the fixture's work directory holding an earlier run's
+    /// <c>report/divergence.json</c>, with (<c>build-windows</c>) a required build's <c>.windows</c> file deleted,
+    /// (<c>server-windows</c>) the server's deleted, or (<c>required-build</c>) no <c>--require</c>, so the default requires
+    /// <c>chromium-worker</c>, which wrote nothing, When <c>simcore vehicles divergence --work &lt;it&gt;</c> runs, Then it
+    /// exits 2 with nothing on stdout, one <c>vehicles divergence: </c> line on stderr naming the missing file by its
+    /// work-relative path (<c>node-interp-nojit/flat-accel-60hz.windows</c>, <c>server/flat-accel-60hz.windows</c>, or
     /// <c>chromium-worker/&lt;the manifest's first stream&gt;.windows</c>), no unhandled exception, and no
-    /// <c>report/divergence.json</c>.
+    /// <c>report/divergence.json</c>: the earlier one is gone.
     /// </summary>
     [Theory]
     [MemberData(nameof(MissingCases))]
@@ -215,6 +325,7 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
     {
         using var copy = work.Copy($"divergence-missing-{caseName}");
         var workDirectory = copy.Path;
+        PlantEarlierReport(workDirectory);
         string[] requireOption = ["--require", $"{ServerCopyBuild},{OffsetBuild}"];
         string named;
         switch (caseName)
@@ -247,8 +358,144 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
         Assert.True(
             stderr.Split('\n').Any(line => line.StartsWith(Prefix, StringComparison.Ordinal) && line.Contains(named, StringComparison.Ordinal)),
             $"{label}: stderr has no \"{Prefix}\" line naming {named}");
-        Assert.False(File.Exists(Path.Combine(workDirectory, "report", "divergence.json")), $"{label}: report/divergence.json was written");
+        Assert.False(File.Exists(Path.Combine(workDirectory, "report", "divergence.json")), $"{label}: report/divergence.json is still there");
     }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, <c>vehicles divergence</c> ("a <c>.windows</c> file that is not whole windows of whole
+    /// layout 2 records", "the server's must tile its stream"; research R23, "the windows tile the stream"): Given the
+    /// fixture's work directory holding an earlier run's <c>report/divergence.json</c>, with the row's change to the
+    /// server's <c>flat-accel-30hz.windows</c> (and, but for <c>misnumbered-record</c>, the same change to both builds',
+    /// so that they still restart where the server's do), When <c>simcore vehicles divergence --work &lt;it&gt; --require
+    /// node-interp,node-interp-nojit</c> runs, Then it measures nothing and exits 2 with nothing on stdout, exactly one line
+    /// on stderr, <c>vehicles divergence: server/flat-accel-30hz.windows: </c> followed by why (the row's phrase), no
+    /// unhandled exception, and no <c>report/divergence.json</c>: an empty or partial pair is never reported within bounds.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NotTheStreamCases))]
+    public void WindowsThatAreNotTheStreamsExitTwo(string caseName, string why)
+    {
+        using var copy = work.Copy($"divergence-not-the-stream-{caseName}");
+        var workDirectory = copy.Path;
+        PlantEarlierReport(workDirectory);
+        var server = Path.Combine(workDirectory, "server", PairStream + ".windows");
+        string[] changed = caseName == "misnumbered-record"
+            ? [server]
+            : [server, Path.Combine(workDirectory, ServerCopyBuild, PairStream + ".windows"), Path.Combine(workDirectory, OffsetBuild, PairStream + ".windows")];
+        foreach (var file in changed)
+        {
+            var windows = WindowSpans(File.ReadAllBytes(file));
+            Assert.Equal(3, windows.Count);
+            byte[] bytes = caseName switch
+            {
+                "empty-pair" => [],
+                "truncated-pair" => windows[0],
+                "missing-middle-window" => [.. windows[0], .. windows[2]],
+                "misnumbered-record" => [.. Restarted(windows[0], 1u), .. windows[1], .. windows[2]],
+                _ => throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown row."),
+            };
+            File.WriteAllBytes(file, bytes);
+        }
+
+        string[] args = ["vehicles", "divergence", "--work", workDirectory, "--require", $"{ServerCopyBuild},{OffsetBuild}"];
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(args);
+
+        var label = $"{caseName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.Equal(string.Empty, stdout);
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);
+        var line = Assert.Single(stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.StartsWith($"{Prefix}server/{PairStream}.windows: ", line, StringComparison.Ordinal);
+        Assert.Contains(why, line, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(workDirectory, "report", "divergence.json")), $"{label}: report/divergence.json is still there");
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, <c>vehicles divergence</c> ("2 cannot run, with nothing on stdout, no
+    /// <c>report/divergence.json</c>": "a <c>report/divergence.json</c> or <c>--summary</c> that cannot be written, the
+    /// report then removed"): Given the fixture's work directory, whose windows the command measures, When
+    /// <c>simcore vehicles divergence --work &lt;it&gt; --require node-interp,node-interp-nojit --summary &lt;file&gt;</c>
+    /// runs with the summary file in a folder that does not exist, so it cannot be appended after the report is written,
+    /// Then it exits 2 with nothing on stdout, exactly one stderr line starting
+    /// <c>vehicles divergence: the report cannot be written (</c>, no unhandled exception, and no
+    /// <c>report/divergence.json</c>: the report it wrote before the summary failed is removed.
+    /// </summary>
+    [Fact]
+    public void ASummaryThatCannotBeWrittenExitsTwoAndLeavesNoReport()
+    {
+        using var copy = work.Copy("divergence-summary-unwritable");
+        using var summaryDirectory = TempDirectories.Create("divergence-summary-unwritable");
+        var workDirectory = copy.Path;
+        var summaryPath = summaryDirectory.Combine("missing-folder", "summary.md");
+        Assert.False(Directory.Exists(Path.GetDirectoryName(summaryPath)), "the summary's folder exists");
+        string[] args = ["vehicles", "divergence", "--work", workDirectory, "--require", $"{ServerCopyBuild},{OffsetBuild}", "--summary", summaryPath];
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(args);
+
+        var label = $"simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.Equal(string.Empty, stdout);
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);
+        var line = Assert.Single(stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries));
+        Assert.StartsWith($"{Prefix}the report cannot be written (", line, StringComparison.Ordinal);
+        Assert.False(File.Exists(Path.Combine(workDirectory, "report", "divergence.json")), $"{label}: report/divergence.json was left behind");
+        Assert.False(File.Exists(summaryPath), $"{label}: the summary was written");
+    }
+
+    /// <summary>An earlier run's <c>report/divergence.json</c>, which an exit 2 must not leave behind.</summary>
+    private static void PlantEarlierReport(string workDirectory)
+    {
+        var report = Path.Combine(workDirectory, "report", "divergence.json");
+        Directory.CreateDirectory(Path.GetDirectoryName(report)!);
+        File.WriteAllText(report, "{ \"divergence\": [] }\n");
+    }
+
+    /// <summary>Each window of a <c>.windows</c> file, head and records, as its own bytes.</summary>
+    private static List<byte[]> WindowSpans(byte[] windows)
+    {
+        var spans = new List<byte[]>();
+        var offset = 0;
+        while (offset < windows.Length)
+        {
+            var count = BinaryPrimitives.ReadUInt32LittleEndian(windows.AsSpan(offset + 4));
+            var end = offset + 8;
+            for (var i = 0u; i < count; i++)
+            {
+                Assert.True(StepRecord.TryRead(windows.AsSpan(end), 2, out _, out _, out _, out _, out var length), "a window's record is not whole");
+                end += length;
+            }
+
+            spans.Add(windows[offset..end]);
+            offset = end;
+        }
+
+        return spans;
+    }
+
+    /// <summary><paramref name="window"/> with its head's start step set to <paramref name="startStep"/>.</summary>
+    private static byte[] Restarted(byte[] window, uint startStep)
+    {
+        var copy = window.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(copy, startStep);
+        return copy;
+    }
+
+    /// <summary>
+    /// A result's stdout line as the contract gives it: <c>&lt;mode&gt; &lt;build&gt; &lt;stream&gt;: &lt;verdict&gt;, position
+    /// &lt;max&gt; (p99 &lt;p99&gt;, step &lt;s&gt;, vehicle &lt;v&gt;), orientation …, linearVelocity …</c>, the step and vehicle
+    /// left out of a quantity whose maximum is 0, every number in invariant round-trip form.
+    /// </summary>
+    private static string PrintedLine(Result result)
+    {
+        return $"{result.Mode} {result.Build} {result.Stream}: {result.Verdict}, position {Printed(result.Position)}, orientation {Printed(result.Orientation)}, linearVelocity {Printed(result.LinearVelocity)}";
+
+        static string Printed(Quantity quantity) => quantity.Max == 0.0
+            ? string.Create(CultureInfo.InvariantCulture, $"{quantity.Max:R} (p99 {quantity.P99:R})")
+            : string.Create(CultureInfo.InvariantCulture, $"{quantity.Max:R} (p99 {quantity.P99:R}, step {quantity.Step}, vehicle {quantity.Vehicle})");
+    }
+
+    private static double Number(string text) => double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
 
     /// <summary>
     /// Writes a copy of the committed selection configuration to <paramref name="directory"/> with
@@ -310,16 +557,20 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
     }
 
     /// <summary>
-    /// US5 scenario 3 through the command: the maximum is the pair's offset within its tolerance, at a vehicle and at a step
-    /// where the pair's records differ, and the p99 lies between 0 and the maximum.
+    /// US5 scenarios 2 and 3 through the written report: the maximum and the p99 are both the pair's offset within its
+    /// tolerance (the p99 is the 134th smallest of the 135 samples, one of the 15 offset samples), the maximum's vehicle is
+    /// vehicle 2 by its ID (<see cref="DivergenceFixtures.KnownOffsetVehicle"/>), and its step is one where the pair's
+    /// records differ.
     /// </summary>
     private void AssertKnownOffset(Quantity quantity, double offset, double tolerance, string name)
     {
         Assert.True(
             System.Math.Abs(quantity.Max - offset) <= tolerance,
             $"{name}: max {quantity.Max.ToString("R", CultureInfo.InvariantCulture)}, not {offset.ToString("R", CultureInfo.InvariantCulture)} within {tolerance.ToString("R", CultureInfo.InvariantCulture)}");
-        Assert.True(quantity.P99 >= 0.0 && quantity.P99 <= quantity.Max, $"{name}: p99 {quantity.P99.ToString("R", CultureInfo.InvariantCulture)} is not between 0 and the maximum");
-        Assert.True(quantity.Vehicle is not null, $"{name}: the maximum names no vehicle");
+        Assert.True(
+            System.Math.Abs(quantity.P99 - offset) <= tolerance,
+            $"{name}: p99 {quantity.P99.ToString("R", CultureInfo.InvariantCulture)}, not {offset.ToString("R", CultureInfo.InvariantCulture)} within {tolerance.ToString("R", CultureInfo.InvariantCulture)}");
+        Assert.True(quantity.Vehicle == (int)DivergenceFixtures.KnownOffsetVehicle, $"{name}: the maximum names vehicle {quantity.Vehicle?.ToString(CultureInfo.InvariantCulture) ?? "none"}, not vehicle {DivergenceFixtures.KnownOffsetVehicle}");
         Assert.True(quantity.Step is { } step && work.OffsetSteps.Contains(step), $"{name}: the maximum's step {quantity.Step} is not a step where the known-offset pair's records differ");
     }
 
@@ -433,6 +684,7 @@ public sealed class VehiclesDivergenceWork : IDisposable
             Assert.NotEmpty(offsetSteps);
 
             var pairStream = VehiclesDivergenceCommandTests.PairStream;
+            SetManifestSteps(work, pairStream, serverRecords.Length);
             File.WriteAllBytes(Path.Combine(work, "server", pairStream + ".records"), pairServer);
             File.WriteAllBytes(Path.Combine(work, "server", pairStream + ".windows"), Windows(serverRecords, pairWindowSteps));
             File.WriteAllBytes(Path.Combine(serverCopy, pairStream + ".records"), pairServer);
@@ -462,6 +714,21 @@ public sealed class VehiclesDivergenceWork : IDisposable
             .. manifest.RootElement.GetProperty("streams").EnumerateArray()
                 .Select(stream => (stream.GetProperty("name").GetString()!, stream.GetProperty("windowSteps").GetInt32())),
         ];
+    }
+
+    /// <summary>
+    /// Sets the manifest's <c>streams[]</c> entry <paramref name="stream"/>'s <c>steps</c> to <paramref name="steps"/>, every
+    /// other member and value of the manifest as <c>agreement prepare</c> wrote it, so that the server's windows of the
+    /// pair tile the stream the manifest names.
+    /// </summary>
+    private static void SetManifestSteps(string work, string stream, int steps)
+    {
+        var path = Path.Combine(work, "manifest.json");
+        var manifest = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        var entry = Assert.Single(manifest["streams"]!.AsArray(), node => node!["name"]!.GetValue<string>() == stream)!;
+        Assert.NotEqual(steps, entry["steps"]!.GetValue<int>());
+        entry["steps"] = steps;
+        File.WriteAllText(path, manifest.ToJsonString() + "\n");
     }
 
     /// <summary>Each whole layout 2 record of <paramref name="records"/>, in order: its step and its bytes.</summary>

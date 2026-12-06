@@ -27,7 +27,9 @@ namespace MmoEngine.SimCore.Vehicles.Server;
 /// verdict is <see cref="DivergenceVerdict.WithinBounds"/> when every position error is at most
 /// <see cref="DivergenceSettings.MaxPositionErrorMetres"/> and every orientation error at most
 /// <see cref="DivergenceSettings.MaxOrientationErrorDeg"/>, both bounds inclusive and read as the doubles nearest their
-/// decimals; the linear velocity error is reported and never bounded (US5 scenario 4).
+/// decimals; the linear velocity error is reported and never bounded (US5 scenario 4). A result needs at least one
+/// sample: a measurement over no vehicle and step shows nothing, so <see cref="Summarize"/> refuses it rather than call
+/// it within bounds.
 /// </para>
 /// </remarks>
 public static class DivergenceMeasurement
@@ -111,7 +113,10 @@ public static class DivergenceMeasurement
     /// vehicle of the first sample that holds it (none when it is 0), and its nearest-rank p99; and the verdict under
     /// <paramref name="bounds"/>.
     /// </summary>
-    /// <exception cref="ArgumentException">A name is null or empty, <paramref name="windowSteps"/> is not positive, or a sample's error is negative or not finite.</exception>
+    /// <exception cref="ArgumentException">
+    /// A name is null or empty, <paramref name="windowSteps"/> is not positive, there is no sample (a measurement over no
+    /// vehicle and step shows nothing, so it is never within bounds), or a sample's error is negative or not finite.
+    /// </exception>
     public static DivergenceResult Summarize(string mode, string build, string stream, int windowSteps, IReadOnlyList<DivergenceSample> samples, DivergenceSettings bounds)
     {
         ArgumentException.ThrowIfNullOrEmpty(mode);
@@ -120,6 +125,11 @@ public static class DivergenceMeasurement
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(windowSteps);
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentNullException.ThrowIfNull(bounds);
+        if (samples.Count == 0)
+        {
+            throw new ArgumentException("There is no sample: a measurement over no vehicle and step shows nothing, so it is never within bounds.", nameof(samples));
+        }
+
         foreach (var sample in samples)
         {
             if (!IsError(sample.Position) || !IsError(sample.Orientation) || !IsError(sample.LinearVelocity))
@@ -195,13 +205,9 @@ public static class DivergenceMeasurement
         return frames;
     }
 
+    /// <summary>One quantity's statistic over <paramref name="samples"/>, of which <see cref="Summarize"/> has checked there is at least one.</summary>
     private static DivergenceStatistic Statistic(IReadOnlyList<DivergenceSample> samples, Func<DivergenceSample, double> error)
     {
-        if (samples.Count == 0)
-        {
-            return new DivergenceStatistic(0.0, 0.0, null, null);
-        }
-
         var values = new double[samples.Count];
         var max = 0.0;
         var at = -1;

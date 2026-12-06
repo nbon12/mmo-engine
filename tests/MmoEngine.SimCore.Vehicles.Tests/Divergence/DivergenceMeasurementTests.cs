@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.Json;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Selection.Config;
 using MmoEngine.SimCore.Vehicles.Server;
@@ -95,6 +96,12 @@ public sealed class DivergenceMeasurementTests
     /// <summary>The committed <c>simcore/vehicles/selection.json</c>, checked.</summary>
     private static readonly Lazy<SelectionConfig> Thresholds = new(LoadSelection);
 
+    /// <summary>The members of a written <c>divergence[]</c> entry, in order (contracts/selection-report.md).</summary>
+    private static readonly string[] EntryMembers = ["mode", "build", "stream", "windowSteps", "position", "orientation", "linearVelocity", "verdict"];
+
+    /// <summary>The members of each written quantity, in order.</summary>
+    private static readonly string[] QuantityMembers = ["max", "p99", "step", "vehicle"];
+
     /// <summary>The quantities a sample and a result hold.</summary>
     private enum Quantity
     {
@@ -161,11 +168,15 @@ public sealed class DivergenceMeasurementTests
     /// <summary>
     /// US5 scenario 2: Given a pair built for the row's stream, build and mode whose only differences are errors
     /// placed at known steps and vehicles (exact dyadic position and linear velocity offsets, and rotations of a
-    /// stated angle from the identity), When the divergence is measured, Then the result carries the row's mode,
-    /// build, stream and window, and for position, orientation and linear velocity the maximum with the step and
-    /// vehicle of the sample that holds it and the nearest-rank p99 over every vehicle and step. The first row has
-    /// 4 vehicles × 45 steps = 180 samples, so p99 is the 179th smallest, the second largest error; the second has
-    /// 5 vehicles × 60 steps from step 101 = 300 samples, so p99 is exactly the 297th smallest, the fourth largest.
+    /// stated angle from the identity), When the divergence is measured and the report is written, Then the result
+    /// carries the row's mode, build, stream and window, and for position, orientation and linear velocity the maximum
+    /// with the step and vehicle of the sample that holds it and the nearest-rank p99 over every vehicle and step; and
+    /// the entry <see cref="DivergenceResultJson"/> writes for it (the selection report's <c>divergence[]</c> entry and
+    /// <c>report/divergence.json</c>'s), read back as JSON, gives the same: its members in the contract's order, the
+    /// row's mode, build, stream and <c>windowSteps</c>, and each quantity's <c>max</c>, <c>p99</c>, <c>step</c> and
+    /// <c>vehicle</c> (the vehicle's ID). The first row has 4 vehicles × 45 steps = 180 samples, so p99 is the 179th
+    /// smallest, the second largest error; the second has 5 vehicles × 60 steps from step 101 = 300 samples, so p99 is
+    /// exactly the 297th smallest, the fourth largest; so a p99 written as the maximum, or the maximum as the p99, fails.
     /// Position and linear velocity are exact; orientation is within 1e-3°.
     /// </summary>
     [Theory]
@@ -188,6 +199,16 @@ public sealed class DivergenceMeasurementTests
 
         // Each row's largest position error is above 0.05 m.
         Assert.Equal(DivergenceVerdict.BeyondBounds, result.Verdict);
+
+        // The report is written: the entry gives the same, read as JSON rather than through DivergenceResultJson.Read.
+        using var written = WrittenEntry(result);
+        var entry = written.RootElement;
+        Assert.Equal(
+            (row.Mode, row.Build, row.Stream, row.WindowSteps, "BeyondBounds"),
+            (entry.GetProperty("mode").GetString(), entry.GetProperty("build").GetString(), entry.GetProperty("stream").GetString(), entry.GetProperty("windowSteps").GetInt32(), entry.GetProperty("verdict").GetString()));
+        AssertWrittenStatistic(row.Position, entry.GetProperty("position"), tolerance: 0.0);
+        AssertWrittenStatistic(row.Orientation, entry.GetProperty("orientation"), OrientationTolerance);
+        AssertWrittenStatistic(row.LinearVelocity, entry.GetProperty("linearVelocity"), tolerance: 0.0);
     }
 
     // ---------------------------------------------------------------- scenario 4 (T108)
@@ -203,7 +224,10 @@ public sealed class DivergenceMeasurementTests
     /// <c>WithinBounds</c>; with one step at 0.0500001 m or at 1.00001° it is <c>BeyondBounds</c>, and the result
     /// names the stream, that step, that vehicle and that value; with a linear velocity error of 250 m/s alone it is
     /// <c>WithinBounds</c>, the error reported as the linear velocity maximum at its step and vehicle. A quantity no
-    /// edit touches keeps its maximum exactly at its bound, named at one of the samples that hold it.
+    /// edit touches keeps its maximum exactly at its bound, named at one of the samples that hold it. And the report
+    /// names them too: the entry <see cref="DivergenceResultJson"/> writes for the result, read back as JSON, gives the
+    /// verdict, the stream, and the edited quantity's <c>max</c> (the edited value exactly), <c>step</c> and
+    /// <c>vehicle</c>.
     /// </summary>
     [Theory]
     [MemberData(nameof(BoundsCases))]
@@ -225,12 +249,25 @@ public sealed class DivergenceMeasurementTests
 
         Assert.Equal(row.Verdict, result.Verdict);
         Assert.Equal((BoundsMode, BoundsBuild, BoundsStream, BoundsWindowSteps), (result.Mode, result.Build, result.Stream, result.WindowSteps));
+        using var written = WrittenEntry(result);
+        var entry = written.RootElement;
+        Assert.Equal((BoundsStream, row.Verdict.ToString()), (entry.GetProperty("stream").GetString(), entry.GetProperty("verdict").GetString()));
         if (row.Edit is { } edit)
         {
             var named = Statistic(result, edit.Quantity);
             Assert.Equal(edit.Value, named.Max);
             Assert.Equal(edit.Step, Assert.NotNull(named.Step));
             Assert.Equal(edit.Vehicle, Assert.NotNull(named.Vehicle));
+
+            var namedEntry = entry.GetProperty(edit.Quantity switch
+            {
+                Quantity.Position => "position",
+                Quantity.Orientation => "orientation",
+                _ => "linearVelocity",
+            });
+            Assert.Equal(edit.Value, namedEntry.GetProperty("max").GetDouble());
+            Assert.Equal(edit.Step, namedEntry.GetProperty("step").GetUInt32());
+            Assert.Equal(edit.Vehicle, namedEntry.GetProperty("vehicle").GetUInt32());
         }
 
         if (row.Edit?.Quantity is not Quantity.Position)
@@ -244,6 +281,21 @@ public sealed class DivergenceMeasurementTests
             Assert.Equal(1.0, result.Orientation.Max);
             Assert.Contains((Assert.NotNull(result.Orientation.Step), Assert.NotNull(result.Orientation.Vehicle)), OrientationAtTheBound);
         }
+    }
+
+    /// <summary>
+    /// A result over no sample (contracts/vehicles-cli.md, <c>vehicles divergence</c>: an empty pair is never within
+    /// bounds): Given no sample, as windows that hold no vehicle and step would give, When the bounds are applied, Then
+    /// <c>Summarize</c> refuses with an <see cref="ArgumentException"/> on <c>samples</c> rather than a
+    /// <c>WithinBounds</c> result of maxima 0, since a measurement over nothing shows nothing.
+    /// </summary>
+    [Fact]
+    public void NoSampleIsNeverWithinBounds()
+    {
+        var thrown = Assert.Throws<ArgumentException>(() => DivergenceMeasurement.Summarize(
+            BoundsMode, BoundsBuild, BoundsStream, BoundsWindowSteps, [], Thresholds.Value.Divergence));
+
+        Assert.Equal("samples", thrown.ParamName);
     }
 
     // ---------------------------------------------------------------- scenario 5 (T108)
@@ -542,6 +594,43 @@ public sealed class DivergenceMeasurementTests
 
         Assert.Equal(expected.Step, Assert.NotNull(actual.Step));
         Assert.Equal(expected.Vehicle, Assert.NotNull(actual.Vehicle));
+    }
+
+    /// <summary>
+    /// The one entry of <see cref="DivergenceResultJson.Write"/> over <paramref name="result"/>, parsed with
+    /// <see cref="JsonDocument"/>: the document is <c>{ "divergence": [ entry ] }</c>, and the entry's members, and each
+    /// quantity's, are in the contract's order. The caller disposes the returned document, whose root is the entry.
+    /// </summary>
+    private static JsonDocument WrittenEntry(DivergenceResult result)
+    {
+        using var document = JsonDocument.Parse(DivergenceResultJson.Write([result]));
+        Assert.Equal(["divergence"], document.RootElement.EnumerateObject().Select(member => member.Name));
+        var entry = Assert.Single(document.RootElement.GetProperty("divergence").EnumerateArray());
+        Assert.Equal(EntryMembers, entry.EnumerateObject().Select(member => member.Name));
+        foreach (var quantity in new[] { "position", "orientation", "linearVelocity" })
+        {
+            Assert.Equal(QuantityMembers, entry.GetProperty(quantity).EnumerateObject().Select(member => member.Name));
+        }
+
+        return JsonDocument.Parse(entry.GetRawText());
+    }
+
+    /// <summary>A written quantity: <c>max</c> and <c>p99</c> within <paramref name="tolerance"/> (0 for exact), <c>step</c> and <c>vehicle</c> exactly.</summary>
+    private static void AssertWrittenStatistic(ExpectedStatistic expected, JsonElement written, double tolerance)
+    {
+        if (tolerance == 0.0)
+        {
+            Assert.Equal(expected.Max, written.GetProperty("max").GetDouble());
+            Assert.Equal(expected.P99, written.GetProperty("p99").GetDouble());
+        }
+        else
+        {
+            Assert.Equal(expected.Max, written.GetProperty("max").GetDouble(), tolerance);
+            Assert.Equal(expected.P99, written.GetProperty("p99").GetDouble(), tolerance);
+        }
+
+        Assert.Equal(expected.Step, written.GetProperty("step").GetUInt32());
+        Assert.Equal(expected.Vehicle, written.GetProperty("vehicle").GetUInt32());
     }
 
     private static DivergenceStatistic Statistic(DivergenceResult result, Quantity quantity) => quantity switch

@@ -54,11 +54,11 @@ is the exception: it decides no status, so its child's failure is only the evide
    --require <those builds>` runs in a child process with the candidate's environment and a 15-minute timeout, and its
    `report/divergence.json` is read into `divergence[]`: one result per build and stream of the manifest, which are the
    streams the build compared. A child that exits otherwise than 0 or 1 (a `.windows` file missing or not whole, as a
-   build whose windowed run faulted leaves it), runs past its timeout or writes a file that cannot be read gives that
-   mode no result, which the decision rule reads as not within bounds, so the mode is never NonExact
-   ([decision-record.md](decision-record.md#the-rule-per-mode)); the phase decides no status. It runs once the agreement
-   ran, even when the agreement leaves no Qualified mode, and for the candidates and the fixture pair only: a status
-   input's entry holds only its statuses (tasks.md T113).
+   build whose windowed run faulted leaves it, or the server's not tiling its stream), runs past its timeout or writes a
+   file that cannot be read gives that mode no result, which the decision rule reads as not within bounds, so the mode
+   is never NonExact ([decision-record.md](decision-record.md#the-rule-per-mode)); the phase decides no status. It runs
+   once the agreement ran, even when the agreement leaves no Qualified mode, and for the candidates and the fixture pair
+   only: a status input's entry holds only its statuses (tasks.md T113).
 9. **Measurements**: the server benchmarks (one process per candidate) and `lib/measure-vehicles.mjs`
    per mode.
 10. **Parallel-phase evidence** (FR-027; research R27), outside every status: Bepu's committed streams
