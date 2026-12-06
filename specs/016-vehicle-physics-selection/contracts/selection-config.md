@@ -84,7 +84,14 @@ span   = ceil((roundTripMs + 2 × jitterMs) / 1000 × rate) + 2 + (lossPercent >
 
 Every pair needs span ≤ window. A failing pair is reported as
 `profile Poor at 20 Hz: reconciliation span 11 steps, window 10 steps`. With the committed profiles the
-tightest pair is Poor at 20 Hz: 7 + 2 + 1 = 10, exactly the window. The check runs in
+tightest pair is Poor at 20 Hz: 7 + 2 + 1 = 10, exactly the window.
+
+The profiles' numbers are read as `System.Decimal`, as this file's are (research R25), so Poor's
+350 / 1000 × 20 is exactly 7, and the window comes from `divergence.windowSeconds`, never a constant. The
+result has `Pairs`, one per profile and rate: the profiles in ordinal order of their file names, each at 20,
+30 and 60 Hz in that order, each pair with `Profile` (the profile's `name`), `Hz`, `SpanSteps` and
+`WindowSteps`; `Failures`, the line of each pair whose span is greater than its window, in `Pairs` order; and
+`Covered`, true when there is no failure (tasks.md T110). The check runs in
 `WindowCheckTests.TheWindowCoversEveryCommittedProfile` and in `simcore vehicles selection-config check`
 ([vehicles-cli.md](vehicles-cli.md)).
 

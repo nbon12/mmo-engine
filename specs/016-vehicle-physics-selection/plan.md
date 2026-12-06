@@ -2189,3 +2189,45 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
 - T105 (Phase 6 review, third round): contracts/engine-adapter.md described Bepu's `Load` without the sizing step T105
   added; it now says that `Load` ends with one `Timestep` of `maxVehicles` packed chassis, then `Clear` and the
   pair-cache mapping's clear. tasks.md's T105 text and research.md R17's Risks already said so (the second round).
+- T107, T108: US5 scenario 5's "every error is exactly 0" does not hold with research R23's orientation formula as
+  written. For a float quaternion whose |q|² in double is not 1, 2·acos(min(1, |q·q|)) of the quaternion with itself is
+  not 0: a 90° yaw in float, (0, 0.70710677, 0, 0.70710677), gives 0.03°, and dividing the dot product by both norms still
+  leaves 1.7e-6°. Real engines write such quaternions, so `IdenticalRecordsGiveExactlyZero` (the fixture's `pile-up`,
+  Bepu's `turning-circle` and a synthetic set with |q|² below and above 1), `QAndMinusQAreTheSameOrientation` and the
+  identical vehicles of `AKnownOffsetIsReportedWithinItsTolerance` hold `DivergenceMeasurement` to an orientation error
+  of exactly 0 for equal and sign-flipped quaternions. T111 computes the angle of conj(q₁) ⊗ q₂ as 2·atan2(|v|, |w|),
+  with v's components grouped so each pair cancels (x = (w₁x₂ − w₂x₁) − (y₁z₂ − z₁y₂), likewise y and z;
+  w = w₁w₂ + (x₁x₂ + y₁y₂ + z₁z₂)): it equals R23's formula for unit quaternions, is unchanged by either quaternion's
+  scale, and gives v = 0 exactly for q₂ = ±q₁. Summed left to right, as the general Hamilton product is, v leaves about
+  1e-15° for a general quaternion. Every nonzero orientation the tests measure is held within 1e-3°, which R23's form
+  meets too. Rejected: a bitwise equal-or-negated check before R23's formula, which is exact for those two cases but
+  leaves a non-unit pair a few ulps apart about 0.03° apart, 3% of the 1° bound. The tests settle the rest of the API
+  T111's task text now lists (`WindowSteps`, `Errors`, `Summarize`, `Measure`, `DivergenceSample`, `DivergenceResult`,
+  `DivergenceStatistic` with null step and vehicle when its maximum is 0, `DivergenceVerdict`, nearest-rank p99, bounds
+  inclusive); scenario 4's rows give `Summarize` the samples, since float32 states cannot hold an error of exactly
+  0.05 m or 1°. The committed `known-offset` pair is three vehicles at 30 Hz, steps 1 to 45, vehicle 2 offset by
+  (0.02, 0.01, 0.02) m and to an orientation 0.5° from the server's within 2e-8° in R23's, the normalised and the atan2
+  form, at steps 16 to 30 (`DivergenceFixtures`). During the red check a scratch implementation of this form and of
+  `WindowCheck`, with the pair `DivergenceFixtures.Write` writes, passed all 29 rows of `DivergenceMeasurementTests`,
+  `DivergenceFixtureTests`, `TheWindowCoversEveryCommittedProfile` and
+  `AProfileOneStepOverTheWindowFailsNamingProfileRateAndSpans`; it was deleted and nothing of it is committed.
+- T109: contracts/vehicles-cli.md gave `vehicles divergence` one line, so `VehiclesDivergenceCommandTests` settles the
+  rest, which the contract's row now states: it reads the manifest's `modes` and each `streams[]` entry's `name` and
+  `windowSteps`, and the `.windows` files, never a stream or a `.records` file (so the `known-offset` pair can stand in
+  for `flat-accel-30hz`'s windows while its `.mmrs` is the real stream); `--require` is read against the manifest modes'
+  required builds as `agreement compare` reads it; every file is checked before any is measured, and a missing
+  `.windows` file of the server or of a required build exits 2 with nothing on stdout, no `report/divergence.json` and a
+  `vehicles divergence: ` line naming its work-relative path; `report/divergence.json` is `{ "divergence": [ … ] }`, each
+  entry the report's `divergence[]` entry with its members in the contract's order, in mode, then required build, then
+  manifest stream order. The test runs the command in a fresh process from the repository root, so its default
+  `--selection-config` resolves. The work directory's windows are written by `InProcessAgreementRunner.RunBuild`, whose
+  windowed runs are `StreamRunner.RunWindow`, as T109 asks.
+- T110: contracts/vehicles-cli.md gave `vehicles selection-config check` no output and an unqualified exit 2, so
+  `WindowCheckTests.SelectionConfigCheckExitCodes` settles them, which the contract's row now states: an invalid
+  configuration prints its `<path>: <message>` lines on stdout and the window check does not run (it has no window); a
+  valid one prints the window check's failure lines, or nothing when covered (quickstart.md's "no output and exit 0");
+  exit 2, with nothing on stdout and a `vehicles selection-config check: ` line naming the file, for a configuration file
+  that does not exist, a `--profiles` folder that does not exist or holds no `*.json` (a check over no profile shows
+  nothing, so it never passes), and a profile that is not JSON or lacks a member the check reads. contracts/selection-config.md
+  now names `WindowCheck`'s result (`Pairs` in ordinal file-name order at 20, 30 and 60 Hz, `Failures` in pair order,
+  `Covered`) and reads profile numbers as `System.Decimal`, so Poor's 350 / 1000 × 20 is exactly 7.
