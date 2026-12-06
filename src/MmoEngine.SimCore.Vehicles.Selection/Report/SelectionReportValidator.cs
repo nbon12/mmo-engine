@@ -34,9 +34,10 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// and 256 and Bepu's <c>vectorPin</c>; its <c>serverReason</c>, the reason beside a null <c>server</c> and null beside a
 /// measured one; and <c>browser[]</c>, required, one entry per mode in mode order, a produced mode with its
 /// <c>download</c>, its <c>startup</c> over exactly 10 cold starts and a <c>stepCost[]</c> entry per runtime and vehicle
-/// count, an unmeasured one with its <c>reason</c>; every step cost, step time, startup time and download size at least 0.
-/// So every candidate and fixture either holds each measurement or names why it does not (Phase 6 review). No number is
-/// judged against a threshold (Principle VI). The member tasks.md T113 adds (<c>divergence</c>) is not read until that task adds its rules.
+/// count, an unmeasured one with its <c>reason</c>; every step cost, step time, startup time and download size from 0 to
+/// <see cref="decimal.MaxValue"/>, since the decision rule reads them as <see cref="decimal"/>, and every download size a
+/// whole number. So every candidate and fixture either holds each measurement or names why it does not (Phase 6 review).
+/// No number is judged against a threshold (Principle VI). The member tasks.md T113 adds (<c>divergence</c>) is not read until that task adds its rules.
 /// </para>
 /// <para>
 /// A candidate's <c>identity.release</c> and <c>identity.fingerprint</c> are null when its pin file is not committed
@@ -91,6 +92,12 @@ public static partial class SelectionReportValidator
 
     /// <summary>The <c>browser[]</c> members an unmeasured mode has null.</summary>
     private static readonly string[] UnmeasuredNull = ["download", "startup"];
+
+    /// <summary>
+    /// The problem of a measurement above <see cref="decimal.MaxValue"/>: the decision rule reads the report's numbers as
+    /// <see cref="decimal"/> (research R25), so a measurement must be one it can hold.
+    /// </summary>
+    private static readonly string AboveDecimalRange = "must be at most " + decimal.MaxValue.ToString(CultureInfo.InvariantCulture);
 
     private static readonly string[] FitCheckVerdicts = ["pass", "fail"];
 
@@ -865,8 +872,8 @@ public static partial class SelectionReportValidator
                     {
                         if (item.TryGetProperty(step, out _) && Object(item, step, $"{at}.{step}") is { } time)
                         {
-                            AtLeastZero(time, "meanNs", $"{at}.{step}.meanNs");
-                            AtLeastZero(time, "p99Ns", $"{at}.{step}.p99Ns");
+                            Measurement(time, "meanNs", $"{at}.{step}.meanNs");
+                            Measurement(time, "p99Ns", $"{at}.{step}.p99Ns");
                         }
                     }
                 });
@@ -987,7 +994,7 @@ public static partial class SelectionReportValidator
             {
                 foreach (var size in DownloadSizes)
                 {
-                    AtLeastZero(download, size, $"{path}.download.{size}");
+                    Measurement(download, size, $"{path}.download.{size}", whole: true);
                 }
             }
 
@@ -996,8 +1003,8 @@ public static partial class SelectionReportValidator
                 Number(startup, "coldStarts", path + ".startup.coldStarts", v => v == BrowserMeasurement.ColdStarts, "must be 10");
                 if (Object(startup, "totalMs", path + ".startup.totalMs") is { } total)
                 {
-                    AtLeastZero(total, "median", path + ".startup.totalMs.median");
-                    AtLeastZero(total, "p90", path + ".startup.totalMs.p90");
+                    Measurement(total, "median", path + ".startup.totalMs.median");
+                    Measurement(total, "p90", path + ".startup.totalMs.p90");
                 }
             }
 
@@ -1019,12 +1026,12 @@ public static partial class SelectionReportValidator
 
                 if (item.TryGetProperty("meanMicros", out _))
                 {
-                    AtLeastZero(item, "meanMicros", at + ".meanMicros");
+                    Measurement(item, "meanMicros", at + ".meanMicros");
                 }
 
                 if (item.TryGetProperty("p99Micros", out _))
                 {
-                    AtLeastZero(item, "p99Micros", at + ".p99Micros");
+                    Measurement(item, "p99Micros", at + ".p99Micros");
                 }
             });
             if (costs.ValueKind != JsonValueKind.Array)
@@ -1120,9 +1127,45 @@ public static partial class SelectionReportValidator
             }
         }
 
-        /// <summary>A number member of at least 0: <c>is required</c> when absent, else <c>is &lt;value&gt;; must be at least 0</c>.</summary>
-        private void AtLeastZero(JsonElement parent, string name, string path) =>
-            Number(parent, name, path, v => v >= 0, "must be at least 0");
+        /// <summary>
+        /// A measurement: a number from 0 to <see cref="decimal.MaxValue"/>, since the decision rule reads the report's
+        /// numbers as <see cref="decimal"/> (research R25), and a whole number when <paramref name="whole"/> (a byte count).
+        /// <c>is required</c> when absent; else <c>is &lt;value&gt;; must be at least 0</c> for a value below 0 or one that is
+        /// not a number, <c>must be at most 79228162514264337593543950335</c> for one above that range (a JSON number such
+        /// as <c>1e30</c>, or <c>1e400</c>, which is not even a finite double), and <c>must be a whole number</c> for a byte
+        /// count with a fraction.
+        /// </summary>
+        private void Measurement(JsonElement parent, string name, string path, bool whole = false)
+        {
+            if (Member(parent, name, path) is not { } value)
+            {
+                return;
+            }
+
+            string problem;
+            if (value.ValueKind != JsonValueKind.Number)
+            {
+                problem = "must be at least 0";
+            }
+            else if (!value.TryGetDecimal(out var number))
+            {
+                problem = value.GetRawText().StartsWith('-') ? "must be at least 0" : AboveDecimalRange;
+            }
+            else if (number < 0)
+            {
+                problem = "must be at least 0";
+            }
+            else if (whole && number != decimal.Truncate(number))
+            {
+                problem = "must be a whole number";
+            }
+            else
+            {
+                return;
+            }
+
+            Problems.Add($"{path}: is {Shown(value)}; {problem}");
+        }
 
         /// <summary><paramref name="count"/> vehicles as a problem names them: <c>1 vehicle</c>, <c>16 vehicles</c>.</summary>
         private static string Vehicles(int count) =>

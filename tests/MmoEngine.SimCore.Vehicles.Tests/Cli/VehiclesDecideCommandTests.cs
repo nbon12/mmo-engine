@@ -775,6 +775,55 @@ public sealed class VehiclesDecideCommandTests
     }
 
     /// <summary>
+    /// tasks.md T100's "The rule's lines for [...] a value outside the range are tested at the rule only, since a valid
+    /// report under T106 cannot hold them", and contracts/selection-report.md's rule that every measurement is a number from
+    /// 0 to System.Decimal's largest value (Phase 6 review). Given a copy of the committed fixture report
+    /// <c>cheapest-wins</c> with Bepu's (<c>candidates[0]</c>) <c>interp-prebuilt</c> Chromium Worker 1-vehicle
+    /// <c>meanMicros</c>, the cost c the rule compares, at the row's value (1e30, above System.Decimal's range, or 1e400,
+    /// which is not even a finite double), When <c>vehicles select validate-report</c> and then <c>vehicles decide</c> run
+    /// on it, Then validation fails with exactly the line <c>candidates[0].browser[0].stepCost[0].meanMicros: is &lt;value&gt;;
+    /// must be at most 79228162514264337593543950335</c>, <c>validate-report</c> exits 1 printing it, and <c>vehicles
+    /// decide</c> exits 1 printing exactly that line, not the rule's <c>cannot compare</c> line, with no exception and no
+    /// parse error on stderr and nothing written at <c>--out</c>.
+    /// </summary>
+    [Theory]
+    [InlineData("1e30")]
+    [InlineData("1e400")]
+    public void ACostOutsideSystemDecimalsRangeFailsValidationBeforeTheRule(string value)
+    {
+        const string fixtureCase = "cheapest-wins";
+        var report = ReadObject(ReportPath(fixtureCase));
+        var bepu = Assert.IsType<JsonObject>(report["candidates"]?[0]);
+        Assert.Equal("bepu", Text(bepu["candidate"]));
+        var prebuilt = Assert.IsType<JsonObject>(bepu["browser"]?[0]);
+        Assert.Equal("interp-prebuilt", Text(prebuilt["mode"]));
+        var cost = Assert.IsType<JsonObject>(prebuilt["stepCost"]?[0]);
+        Assert.Equal(("chromium-worker", "1"), (Text(cost["runtime"]), Text(cost["vehicles"])));
+        cost["meanMicros"] = JsonNode.Parse(value);
+
+        using var work = TempDirectories.Create("vehicles-decide-outside-decimal");
+        var copy = work.Combine("outside-decimal.report.json");
+        File.WriteAllText(copy, report.ToJsonString(Indented) + "\n", new UTF8Encoding(false));
+        var expected = $"candidates[0].browser[0].stepCost[0].meanMicros: is {value}; must be at most 79228162514264337593543950335";
+        Assert.Equal([expected], SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(copy)));
+
+        var (validateExit, validateStdout, validateStderr) = SimcoreCli.Run("vehicles", "select", "validate-report", copy);
+        Assert.True(validateExit == 1, Log($"vehicles select validate-report on {fixtureCase} with a cost of {value}", validateExit, 1, validateStdout, validateStderr));
+        Assert.Equal(expected + "\n", validateStdout);
+
+        var outFolder = Directory.CreateDirectory(work.Combine("out")).FullName;
+        var (exit, stdout, stderr) = Decide(copy, Path.Combine(outFolder, "decision.json"));
+
+        Assert.True(exit == 1, Log($"vehicles decide on {fixtureCase} with a cost of {value}", exit, 1, stdout, stderr));
+        Assert.DoesNotContain("Exception", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain(UnknownArgument, stderr, StringComparison.Ordinal);
+        Assert.Equal(expected + "\n", stdout);
+        Assert.True(
+            Directory.GetFileSystemEntries(outFolder).Length == 0,
+            $"vehicles decide on a report that fails validation wrote {string.Join(", ", Directory.GetFileSystemEntries(outFolder))}; it must write nothing");
+    }
+
+    /// <summary>
     /// Leaves <paramref name="mode"/>'s browser build of <c>candidates[<paramref name="candidate"/>]</c> unmeasured: its
     /// browser entry for the mode is replaced by <c>produced</c> false with a reason and null measurements, an unmeasured
     /// mode (contracts/selection-report.md: "A mode or candidate that could not be measured has <c>produced: false</c> and

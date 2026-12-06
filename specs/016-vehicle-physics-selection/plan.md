@@ -1927,7 +1927,8 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   decision rule cannot compare: <why>`), and states the threshold it computed. A lone qualifier's c is stated in its
   steps, so it is checked too; with no c it still wins without its numbers. T106 now adds "at least 0" rules for every
   `browser[]` cost and byte count (selection-report.md), and the rule's guard stays as defense in depth, since the
-  validator sets no upper bound. Tests: `DecisionRuleTests.AValueTheRuleCannotCompareGivesItsProblemsAndNoRecord` (seven
+  validator sets no upper bound (until Phase 6 review's second round, which bounds every measurement by
+  `System.Decimal`'s range: see the T106 bullet at the end of this list). Tests: `DecisionRuleTests.AValueTheRuleCannotCompareGivesItsProblemsAndNoRecord` (seven
   rows at the rule) and `VehiclesDecideCommandTests.AValueTheRuleCannotCompareExitsOneAndWritesNothing` (the overflow at
   the command, the one such report that stays valid under T106).
 - T102 (Phase 5 review, second round): `CommittedDecisionRecord` accepted `outcomes` that repeated a mode, left one out or
@@ -2048,7 +2049,8 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   the 015 streams still verify. Rejected: reserving fixed bytes per power (the powers Bepu's type batches use follow
   `ConstraintsPerTypeBatch` and Bepu's internals), and a smaller type-batch capacity (it changes the simulation's
   sizes). The sizing bounds a packed world of `maxVehicles`, not every reachable world; a step that needs more still
-  grows the pool, which `VehicleStepAllocationTests` would catch. The fixture's direction and contact arrays
+  grows the pool, which `VehicleStepAllocationTests` would catch (only in the `steady-4` and `steady-8` worlds it
+  runs: see the Phase 6 review T105 bullet at the end of this list). The fixture's direction and contact arrays
   (`FixtureModel`) and its ID, velocity and drive arrays (`FixtureEngine`), which `Begin` allocated, are now sized for
   `maxVehicles` at `Load`, as are Bepu's IDs and body handles.
 - T105: the allocation evidence is a child process, as the lock test is, so it measures the engine's server build in a
@@ -2110,3 +2112,37 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   which the first T105 bullet above contradicts, and it named none of what T105 built. It now describes the sizing
   step, the buffers moved from `Begin` to `Load`, `simcore vehicles allocation` and the evidence phase that never
   fails a phase; the T103 bullet says the T105 bullet supersedes it, and research R17's Risks give the outcome.
+- T106 (Phase 6 review, second round): the measurement rules bounded values below by 0 only, so a report holding a
+  cost of `1e30`, or `1e400`, which is not even a finite double (`JsonElement.GetDouble` gives +Infinity), passed
+  `validate-report`, and `vehicles decide` then refused it with the rule's `cannot compare` line; tasks.md T100 said a
+  valid report could not hold one. A byte count of 1.5 passed too, though research R25 makes byte counts integers and
+  `DownloadSize` holds them as `long`. Every measurement (step costs, download sizes, startup times and server step
+  times) is now a number `System.Decimal` holds, `<path>: is <value>; must be at most
+  79228162514264337593543950335`, read with `JsonElement.TryGetDecimal` as the rule reads it, and every download size a
+  whole number, `<path>: is <value>; must be a whole number`; a value below 0, `-1e30` included, keeps T104's `must be
+  at least 0` line. Rejected: keeping the validator lenient and correcting T100's text, since a report no writer can
+  produce and no reader can hold would then validate, and the selection report's own types are `decimal` and `long`.
+  The rule keeps its guard for a caller that skips validation and for a threshold (1 + band) × L outside the range,
+  which a valid report can still hold (`AValueTheRuleCannotCompareExitsOneAndWritesNothing`'s 7.9e28 is below the
+  largest value). Tests: seven `AMeasurementRuleFails` rows and one `ANegativeMeasurementFails` row, and
+  `VehiclesDecideCommandTests.ACostOutsideSystemDecimalsRangeFailsValidationBeforeTheRule` (the review's copy of
+  `cheapest-wins` at 1e30 and 1e400: exit 1 with the validator's line from `validate-report` and `vehicles decide`).
+  The 28 decision fixture reports still validate. The same round found the measurement rules of the first Phase 6
+  bullets already had their rows, except Bepu's blank `server.vectorPin`, which gained one; the coverage table's US4.1
+  row now cites the validator's pin rows (the report's half of "the report says so"), and its US4.5 row the writer's
+  tests in `SelectionReportMeasurementTests`, which T106's text now names.
+- T103 (Phase 6 review, second round): nothing showed that `VehicleStepAllocationTests`' counted steps ran the
+  vehicle-contact path, where Bepu's pool grew before T105's sizing; only `SteadyStateSourceTests` counted begun
+  contacts, on the fixture and over the warm-up too. The Theory now counts each window's `vehicleContacts` events
+  (a span length, read inside the window, allocating nothing) and asserts at least one over the counted steps of each
+  row. Per run, not per window: the review measured correct runs with windows that begin none (Bepu's `steady-8` at
+  60 Hz among them), while every row's counted steps begin at least one.
+- T105 (Phase 6 review, second round): the T105 bullet's "a step that needs more still grows the pool, which
+  `VehicleStepAllocationTests` would catch" overstated the guard: the Theory runs real engines on `steady-4` and
+  `steady-8` only, and `VehicleStageAllocationTests` covers 64 and 256 vehicles with `FakeVehicleEngine` only, so
+  slice 1 gates no Bepu growth at 16, 64 or 256 vehicles; the slice-2 benchmarks' allocation column reports a number
+  without asserting it. The bullet now says so. As evidence, not a gate, `simcore vehicles allocation --steps 10000`
+  with the 128-bit pin gave 0 bytes over 10,000 steps after 300 warm-up steps, with 0 rejections, for Bepu and the
+  fixture on both `steady-16` and `steady-64`. Rejected: a `steady-16` row per engine and rate
+  (six rows of about a minute each in the serialized zero-allocation collection, plus their `SteadyStateSourceTests`
+  rows, and still not the 64 vehicles the sizing is for).

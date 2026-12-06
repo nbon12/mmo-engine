@@ -291,7 +291,9 @@ generated in process while it steps, and is never committed or recorded.
 `SteadyStateSourceTests` checks on the fixture engine, at each rate, that every command is accepted,
 sequences strictly increase, every vehicle stays inside the arena's extent at every step, at least one
 vehicle contact begins, and two runs are identical. The lock and allocation tests each assert that
-their counted window held exactly the steps above with no `vehicleInputRejections` event.
+their counted window held exactly the steps above with no `vehicleInputRejections` event, and the
+zero-allocation tests also that their counted steps hold at least one vehicle contact that began, on
+each engine (Phase 6 review).
 
 ## Selection configuration
 

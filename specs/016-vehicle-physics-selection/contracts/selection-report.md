@@ -433,6 +433,14 @@ report with every divergence result is larger than a measurement report. It chec
   `p99Micros`, `download.rawBytes`, `brotliBytes` and `gzipBytes`, and `startup.totalMs.median` and `p90`
   (`candidates[i].browser[j].download.brotliBytes: is -1; must be at least 0`; tasks.md T106 adds it with the
   `browser[]` members, and the decision rule also refuses a value below 0 it reads, decision-record.md);
+- every measurement, those `browser[]` values and each server benchmark's `meanNs` and `p99Ns`, at most
+  `System.Decimal`'s largest value, 79228162514264337593543950335, since the decision rule reads the report's numbers
+  as `System.Decimal` (research R25), so a JSON number such as `1e30`, or `1e400`, which is not even a finite double,
+  fails (`candidates[i].browser[j].stepCost[k].meanMicros: is 1e30; must be at most 79228162514264337593543950335`);
+  and every download size a whole number (`candidates[i].browser[j].download.rawBytes: is 1.5; must be a whole
+  number`). So a cost c or Brotli byte count d the rule reads is one it can compare; the rule's own guard stays for a
+  lowest value whose threshold (1 + band) × L is outside that range, which a valid report can hold (decision-record.md;
+  Phase 6 review);
 - `fingerprint` present, consistent with the top-level fingerprints and each candidate's identity, its
   streams in path order;
 - `tieBand` present, a number from 0 to 1 (`tieBand: is <value>; must be a number from 0 to 1`);

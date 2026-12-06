@@ -282,6 +282,9 @@ public sealed partial class SelectionReportValidatorTests
         ["server-vehicle-step-p99-ns"] = new(
             r => Set(r, "fixtures[0].server.vehicleCounts[3].vehicleStep.p99Ns", -1),
             ["fixtures[0].server.vehicleCounts[3].vehicleStep.p99Ns: is -1; must be at least 0"]),
+        ["step-cost-below-the-decimal-range"] = new(
+            r => Set(r, "candidates[1].browser[2].stepCost[1].meanMicros", JsonNode.Parse("-1e30")),
+            ["candidates[1].browser[2].stepCost[1].meanMicros: is -1e30; must be at least 0"]),
     };
 
     /// <summary>
@@ -312,6 +315,9 @@ public sealed partial class SelectionReportValidatorTests
         ["bepu-server-with-a-null-vector-pin"] = new(
             r => Set(r, "candidates[0].server.vectorPin", null),
             ["candidates[0].server.vectorPin: is required for bepu"]),
+        ["bepu-server-with-a-blank-vector-pin"] = new(
+            r => Set(r, "candidates[0].server.vectorPin", " "),
+            ["candidates[0].server.vectorPin: is \" \"; must be the pin the benchmarks ran with"]),
         ["jolt-server-with-a-vector-pin"] = new(
             r => Set(r, "candidates[1].server.vectorPin", VectorPin),
             [$"candidates[1].server.vectorPin: is \"{VectorPin}\"; must be absent or null for jolt"]),
@@ -366,7 +372,32 @@ public sealed partial class SelectionReportValidatorTests
         ["unmeasured-with-a-step-cost"] = new(
             r => Set(r, "candidates[0].browser[2].stepCost", Node(r, "candidates[0].browser[0].stepCost").DeepClone()),
             ["candidates[0].browser[2].stepCost: must be empty or null when produced is false"]),
+
+        // Every measurement a number System.Decimal holds, since the decision rule reads them as System.Decimal (research
+        // R25), and every download size a whole number (Phase 6 review): a JSON number above decimal.MaxValue, 1e400 among
+        // them, which is not even a finite double, and a byte count with a fraction.
+        ["step-cost-above-the-decimal-range"] = new(
+            r => Set(r, "candidates[1].browser[0].stepCost[0].meanMicros", JsonNode.Parse("1e30")),
+            [$"candidates[1].browser[0].stepCost[0].meanMicros: is 1e30; must be at most {DecimalMaxValue}"]),
+        ["step-cost-not-a-finite-number"] = new(
+            r => Set(r, "candidates[1].browser[1].stepCost[4].p99Micros", JsonNode.Parse("1e400")),
+            [$"candidates[1].browser[1].stepCost[4].p99Micros: is 1e400; must be at most {DecimalMaxValue}"]),
+        ["download-bytes-above-the-decimal-range"] = new(
+            r => Set(r, "candidates[1].browser[2].download.brotliBytes", JsonNode.Parse("1e30")),
+            [$"candidates[1].browser[2].download.brotliBytes: is 1e30; must be at most {DecimalMaxValue}"]),
+        ["download-bytes-with-a-fraction"] = new(
+            r => Set(r, "candidates[1].browser[0].download.rawBytes", 1.5m),
+            ["candidates[1].browser[0].download.rawBytes: is 1.5; must be a whole number"]),
+        ["startup-above-the-decimal-range"] = new(
+            r => Set(r, "fixtures[0].browser[1].startup.totalMs.median", JsonNode.Parse("79228162514264337593543950336")),
+            [$"fixtures[0].browser[1].startup.totalMs.median: is 79228162514264337593543950336; must be at most {DecimalMaxValue}"]),
+        ["server-step-time-not-a-finite-number"] = new(
+            r => Set(r, "candidates[0].server.vehicleCounts[2].worldStep.meanNs", JsonNode.Parse("1e400")),
+            [$"candidates[0].server.vehicleCounts[2].worldStep.meanNs: is 1e400; must be at most {DecimalMaxValue}"]),
     };
+
+    /// <summary>System.Decimal's largest value, the largest measurement the decision rule can read (research R25).</summary>
+    private const string DecimalMaxValue = "79228162514264337593543950335";
 
     /// <summary>
     /// A passing check per US1 scenario 1 to 12: its stream and its measured values and bounds under the contract's names
@@ -878,13 +909,16 @@ public sealed partial class SelectionReportValidatorTests
     /// <c>serverReason</c> beside it; Bepu's <c>server.vectorPin</c>, absent or null for every other entry; a benchmark at each
     /// of 1, 16, 64 and 256 vehicles and no other count, each once; <c>browser[]</c> an array with every mode once, in mode
     /// order, each with a known <c>mode</c> and its <c>produced</c>; a produced mode's <c>stepCost</c> present, with only the
-    /// runtimes <c>chromium-worker</c> and <c>node</c> and the counts 1, 16 and 64, each once; and an unmeasured mode with a
-    /// null <c>download</c> and <c>startup</c> and no step cost. Given the valid report with the row's one defect (<c>server</c>
-    /// absent or a string; its <c>label</c> <c>"benchmark"</c>; a <c>serverReason</c> beside a measured <c>server</c>; Bepu's
-    /// <c>server.vectorPin</c> absent or null, or Jolt's or <c>fixture</c>'s set; the 16-vehicle benchmark twice, or one at
-    /// 32 vehicles; <c>browser</c> a string, its first two modes swapped, a mode twice, an unknown mode or a mode without
+    /// runtimes <c>chromium-worker</c> and <c>node</c> and the counts 1, 16 and 64, each once; an unmeasured mode with a
+    /// null <c>download</c> and <c>startup</c> and no step cost; and every measurement a number System.Decimal holds, every
+    /// download size a whole number. Given the valid report with the row's one defect (<c>server</c> absent or a string; its
+    /// <c>label</c> <c>"benchmark"</c>; a <c>serverReason</c> beside a measured <c>server</c>; Bepu's <c>server.vectorPin</c>
+    /// absent, null or blank, or Jolt's or <c>fixture</c>'s set; the 16-vehicle benchmark twice, or one at 32 vehicles;
+    /// <c>browser</c> a string, its first two modes swapped, a mode twice, an unknown mode or a mode without
     /// <c>produced</c>; a produced mode's <c>stepCost</c> null, a cost in <c>firefox</c>, at 256 vehicles or twice; Bepu's
-    /// unmeasured <c>aot</c> with a download, a startup or step costs), When it is validated, Then <c>simcore vehicles select
+    /// unmeasured <c>aot</c> with a download, a startup or step costs; a step cost, a download size, a startup time or a
+    /// server step time above System.Decimal's range, <c>1e400</c> among them; a download size of 1.5 bytes), When it is
+    /// validated, Then <c>simcore vehicles select
     /// validate-report</c> exits 1, every line it prints is a <c>path: problem</c> line, each of the row's lines is among them,
     /// and <c>SelectionReportValidator.ValidateUtf8</c> gives exactly the lines the command printed.
     /// </summary>

@@ -51,7 +51,10 @@ System.Decimal's range`; a threshold's line names the first candidate at L). The
 candidate and d of every member of a cost-tied set of two or more; a lone qualifier's c, when it has one, is stated in its
 steps, so it too must be one the rule can compare. The problems come in mode order, then the candidates' order. The rule
 never guesses a value a measurement did not give, and never throws on a report the validator accepted; a lone qualifier
-wins without its numbers.
+wins without its numbers. Validation already refuses a measurement below 0 or above `System.Decimal`'s range
+([selection-report.md](selection-report.md#what-validate-report-checks)), so through `vehicles decide` a `cannot compare`
+line arises only for a threshold outside the range; the rule's lines for a value below 0 or outside the range guard a
+caller that skips validation.
 
 ## Record
 

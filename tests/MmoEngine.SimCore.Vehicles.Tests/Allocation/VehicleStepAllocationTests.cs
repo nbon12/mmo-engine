@@ -38,7 +38,10 @@ public sealed class ZeroAllocationCollection
 /// steps, each of which must be exactly 0 bytes by <see cref="GC.GetAllocatedBytesForCurrentThread"/>, with 015's one
 /// rerun rule (<see cref="ZeroAllocation.MeasureWindows"/>, <see cref="ZeroAllocationMeasurement"/>). The counted
 /// steps are valid steady-state steps: none faults, none has a <c>vehicleInputRejections</c> event, and they number
-/// exactly 10 × 1,000 (20 × 1,000 when the rerun runs), following the warm-up with no gap.
+/// exactly 10 × 1,000 (20 × 1,000 when the rerun runs), following the warm-up with no gap. They also hold at least one
+/// vehicle contact that began, so the counted steps run the vehicle-contact path, where Bepu's <c>BufferPool</c> grew
+/// after warm-up before T105 sized it at <c>Load</c> (Phase 6 review; specs/016-vehicle-physics-selection/plan.md, the
+/// T105 decision). The check is per run, not per window: many windows of a correct run begin no contact.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -110,7 +113,8 @@ public sealed class VehicleStepAllocationTests
     /// window counting <see cref="GC.GetAllocatedBytesForCurrentThread"/> after its 1,000 steps minus before them,
     /// Then every counted window ran exactly 1,000 steps, the first measurement's windows 10 × 1,000 = 10,000 in all,
     /// the last counted step is step 300 + the counted steps (so the windows follow the warm-up with no gap), no
-    /// counted step faulted, no counted step has a <c>vehicleInputRejections</c> event, and every window allocated
+    /// counted step faulted, no counted step has a <c>vehicleInputRejections</c> event, the counted steps' events hold at
+    /// least one vehicle contact that began (so the windows ran the vehicle-contact path), and every window allocated
     /// exactly 0 bytes (every window of the rerun when exactly one window of the first measurement was not 0).
     /// </summary>
     [Theory]
@@ -140,6 +144,7 @@ public sealed class VehicleStepAllocationTests
         // before the first count; the StepReport is a ref struct, read inside the window and never kept.
         var stepsPerWindow = new int[ZeroAllocation.MaxCountedWindows];
         var rejectionsPerWindow = new int[ZeroAllocation.MaxCountedWindows];
+        var contactsPerWindow = new int[ZeroAllocation.MaxCountedWindows];
         var windowsRun = 0;
         var lastStep = 0u;
         var faultedSteps = 0;
@@ -154,6 +159,7 @@ public sealed class VehicleStepAllocationTests
             var window = windowsRun;
             var steps = 0;
             var rejections = 0;
+            var contacts = 0;
             var before = GC.GetAllocatedBytesForCurrentThread();
             for (var s = 0; s < WindowSteps; s++)
             {
@@ -175,11 +181,13 @@ public sealed class VehicleStepAllocationTests
                 }
 
                 rejections += rejected.Length;
+                contacts += report.Events.VehicleContacts.Length;
             }
 
             var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
             stepsPerWindow[window] = steps;
             rejectionsPerWindow[window] = rejections;
+            contactsPerWindow[window] = contacts;
             windowsRun = window + 1;
             return bytes;
         });
@@ -209,6 +217,13 @@ public sealed class VehicleStepAllocationTests
         Assert.True(
             countedRejections == 0,
             $"{label}: the {countedSteps} counted steps held {countedRejections} vehicleInputRejections events, the first at step {firstRejectionStep}, vehicle {firstRejectionVehicle} with {firstRejectionReason}; every steady-state command must be accepted");
+
+        // The counted steps run the vehicle-contact path: at least one contact begins in them (per run, since a correct
+        // run has windows that begin none).
+        var countedContacts = contactsPerWindow.Take(measurement.CountedWindows).Sum();
+        Assert.True(
+            countedContacts >= 1,
+            $"{label}: the {countedSteps} counted steps held no vehicle contact that began; the counted steady-state steps must run the vehicle-contact path, where Bepu's BufferPool grew after warm-up before T105 sized it at Load");
 
         ZeroAllocation.AssertEveryWindowAllocatedNothing(
             measurement,
