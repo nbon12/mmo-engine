@@ -137,6 +137,16 @@ public sealed class FitCheckCriteriaTests
         { "version-partial", false, "rapier3d is required as \"=0.36\", not an exact =MAJOR.MINOR.PATCH version" },
         { "enhanced-determinism-off", false, "rapier3d does not enable enhanced-determinism" },
         { "simd8-on", false, "rapier3d enables simd8: SIMD must be off (simd8 off)" },
+        { "simd-literal-on", false, "rapier3d enables simd-stable: SIMD must be off (simd8 off)" },
+        { "simd-escaped-on", false, "rapier3d enables simd8: SIMD must be off (simd8 off)" },
+        { "simd-via-features-table", false, "Cargo.toml's feature default enables rapier3d/simd-stable: SIMD must be off (simd8 off)" },
+        { "simd-via-target-dependency", false, "Cargo.toml requires rapier3d in [target.cfg(target_arch = \"wasm32\").dependencies]: only [dependencies] may require it" },
+        { "literal-quote-before-patch", false, "Cargo.toml has a [patch.crates-io] section: no [patch] or [replace] may replace a crate" },
+        { "multi-line-string", false, ": a multi-line string, which criterion (b) does not read" },
+        { "escape-toml-lacks", false, ": a string it cannot read (unterminated, or an escape TOML does not have)" },
+        { "version-literal", true, ManifestCriterion.NoBuildCommand },
+        { "literal-strings-throughout", true, ManifestCriterion.NoBuildCommand },
+        { "features-table-without-simd", true, ManifestCriterion.NoBuildCommand },
         { "spaced-dependencies-header", true, ManifestCriterion.NoBuildCommand },
         { "dotted-dependency-keys", true, ManifestCriterion.NoBuildCommand },
         { "patch-section", false, "Cargo.toml has a [patch.crates-io] section: no [patch] or [replace] may replace a crate" },
@@ -355,14 +365,21 @@ public sealed class FitCheckCriteriaTests
     /// <c>enhanced-determinism</c> on, <c>simd8</c> off, no <c>[patch]</c> or <c>[replace]</c>, a <c>Cargo.lock</c> with a
     /// checksum per crate, and every build command with <c>--locked</c>". Given Rapier's committed <c>native/</c> folder,
     /// read-only, or a temporary copy of it changed by the row's mutation, When criterion (b) is evaluated, Then the
-    /// committed folder and an unchanged copy pass, and so does a copy with <c>[ dependencies ]</c> spaced or
-    /// <c>rapier3d</c>'s entry as dotted keys with a multi-line feature list, or whose build script passes
+    /// committed folder and an unchanged copy pass, and so does a copy with <c>[ dependencies ]</c> spaced,
+    /// <c>rapier3d</c>'s entry as dotted keys with a multi-line feature list, its version a literal string
+    /// (<c>'=0.36.1'</c>), its whole entry in literal strings beside a table whose literal strings hold quotes, <c>#</c>,
+    /// brackets and braces, a <c>[features]</c> table turning on a feature of <c>rapier3d</c> that is not SIMD, or whose
+    /// build script passes
     /// <c>--locked</c> to every cargo command (three commands; or one command continued over lines, one with
     /// <c>--locked</c> before its subcommand, or one beside <c>cargo --version</c> and <c>cargo version</c>, which print
     /// and are not counted: the evidence counts the commands). Each of these fails, the evidence naming it: a requirement
     /// that is not an exact <c>=</c> version of all three parts (caret, tilde, range, partial), the determinism feature
-    /// replaced, <c>simd8</c> added; a <c>[patch.crates-io]</c> section, also spaced, quoted, with an escaped key, or set
-    /// as a dotted key at the manifest's root; a <c>[replace]</c> section; a header it cannot read; a crate's
+    /// replaced, <c>simd8</c> added, also a SIMD feature as a literal string (<c>'simd-stable'</c>) or with a TOML escape
+    /// (<c>"simd8"</c>), turned on through the manifest's own <c>[features]</c> table, or in a second
+    /// <c>rapier3d</c> entry under a <c>[target.….dependencies]</c> table; a <c>[patch.crates-io]</c> section, also spaced,
+    /// quoted, with an escaped key, set as a dotted key at the manifest's root, or after a literal string holding a
+    /// <c>"</c>, a bracket and a brace; a multi-line string, or a string with an escape TOML does not have, which it
+    /// cannot read; a <c>[replace]</c> section; a header it cannot read; a crate's
     /// <c>.cargo/config.toml</c> with a <c>[patch]</c> section or a source's <c>replace-with</c>, or its
     /// <c>.cargo/config</c> with <c>paths</c>; <c>rapier3d</c>'s lock entry without its checksum, or <c>parry3d</c>'s
     /// without its source and checksum (a path crate); no lock file; and a build script's cargo command without
@@ -411,6 +428,42 @@ public sealed class FitCheckCriteriaTests
                     break;
                 case "simd8-on":
                     ReplaceOnce(manifest, DeterminismFeature, DeterminismFeature + ", \"simd8\"");
+                    break;
+                case "simd-literal-on":
+                    ReplaceOnce(manifest, DeterminismFeature, DeterminismFeature + ", 'simd-stable'");
+                    break;
+                case "simd-escaped-on":
+                    ReplaceOnce(manifest, DeterminismFeature, DeterminismFeature + ", \"\\u0073imd8\"");
+                    break;
+                case "simd-via-features-table":
+                    File.AppendAllText(manifest, "\n[features]\ndefault = [\"rapier3d/simd-stable\"]\n", Utf8);
+                    break;
+                case "simd-via-target-dependency":
+                    File.AppendAllText(
+                        manifest,
+                        "\n[target.'cfg(target_arch = \"wasm32\")'.dependencies]\nrapier3d = { version = \"=0.36.1\", features = [\"enhanced-determinism\", \"simd-stable\"] }\n",
+                        Utf8);
+                    break;
+                case "literal-quote-before-patch":
+                    File.AppendAllText(manifest, "\n[package.metadata.notes]\nquote = ['\"[{', 'x']\n\n[patch.crates-io]\nparry3d = { path = '../parry' }\n", Utf8);
+                    break;
+                case "multi-line-string":
+                    File.AppendAllText(manifest, "\n[package.metadata.notes]\ntext = '''\n[dependencies]\n'''\n", Utf8);
+                    break;
+                case "escape-toml-lacks":
+                    ReplaceOnce(manifest, DeterminismFeature, DeterminismFeature + ", \"\\q\"");
+                    break;
+                case "version-literal":
+                    ReplaceOnce(manifest, PinnedRequirement, "'=0.36.1'");
+                    break;
+                case "literal-strings-throughout":
+                    ReplaceLine(
+                        manifest,
+                        "rapier3d = ",
+                        "rapier3d = { version = '=0.36.1', 'default-features' = false, features = ['dim3', 'f32', \"std\", 'enhanced-determinism'] } # a '#', \"quotes\" and [brackets]\n\n[package.metadata.notes]\nmarks = ['\"', '#', '[', \"'\", '{']");
+                    break;
+                case "features-table-without-simd":
+                    File.AppendAllText(manifest, "\n[features]\ndefault = [\"rapier3d/serde-serialize\"]\n", Utf8);
                     break;
                 case "spaced-dependencies-header":
                     ReplaceOnce(manifest, "[dependencies]", "[ dependencies ]");

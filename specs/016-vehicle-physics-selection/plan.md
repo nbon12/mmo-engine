@@ -2440,3 +2440,27 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   opened is now the input's refusal, and the refusal writes each control character of the path and problem as `\uXXXX`
   so it stays the contract's one stderr line. A null path is still an `ArgumentNullException`, a caller's error, since
   `SelectionRun` passes the input only when it is set.
+- T119 (Phase 8 review): criterion (b) read only double-quoted strings, so a SIMD feature written as a TOML literal
+  string (`'simd-stable'`) or with an escape (`"simd8"`) passed it, a valid `version = '=0.36.1'` failed it, and a
+  literal string holding a `"` threw off the comment and bracket tracking so that a later `[patch]` header was swallowed.
+  `ManifestCriterion` now reads strings of both styles everywhere (values, arrays, inline tables member by member,
+  comments, brackets), escapes decoded, and fails (b) on what it cannot read: a multi-line string (a line reader cannot
+  follow one), an unterminated string or an escape TOML lacks, or a `rapier3d` entry or feature list that is not the
+  shape Cargo reads. The same rule had two more ways around it, which (b) now closes: a SIMD feature of `rapier3d`
+  turned on through the manifest's own `[features]` table, and a second `rapier3d` entry under a target, dev, build or
+  workspace dependency table, whose features Cargo unifies with the checked one.
+- T119 (Phase 8 review): a fit-check input's criterion (c) verdict was taken as given beside its own `license` scans, so
+  (c) `pass` with a Blocked target scheduled Rapier for every phase and then found it LicenseBlocked, and (c) `fail` with
+  both targets Pass left it NotTested with no amendment candidate. `license` is (c)'s scan (license-scan.md) and
+  `FitCheck.Evaluate` passes (c) exactly when no target is Blocked, so `FitCheckFile.Read` now refuses an input whose
+  (c) disagrees with its scans (exit 2, the message naming both targets' verdicts). The report validator gets no
+  matching rule: phase 1 writes Rapier's `fitCheck` and `license` from one input that already holds it.
+- T119 (Phase 8 review): criterion (d)'s adapter half matched `class RapierEngine : … IVehicleEngine` anywhere in the
+  adapter's text, so a comment or string spelling it, an entry naming the interface only as a type argument, a second
+  `RapierEngine` in another namespace, or an adapter interface named `IVehicleEngine` (which the bare name would then
+  bind to) satisfied it. `IsolationCriterion` now reads the declarations in code alone (comments and string and
+  character literals of every C# form blanked, interpolation holes kept), requires each type declared exactly once as
+  a class whose base list holds the interface as an entry of its own, and fails on any adapter type or `using` alias
+  named `IVehicleEngine` or `IVehicleEngineFactory`. It does not require a `using MmoEngine.SimCore.Vehicles` or a
+  qualified base type: the adapter's namespace sits inside that namespace and its project compiles against the core
+  alone, so with no shadow the bare name binds to the core's interface, as the committed adapter has it.

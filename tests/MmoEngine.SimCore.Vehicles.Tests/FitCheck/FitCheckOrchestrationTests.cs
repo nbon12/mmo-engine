@@ -175,6 +175,12 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     private const string NulInPath = "nul-in-path";
 
     /// <summary>
+    /// The malformed row of an input whose criterion (c) passes while its own scan blocks a component on the server: run
+    /// as given, it would schedule Rapier for every phase and then find it LicenseBlocked.
+    /// </summary>
+    private const string CPassWithABlockedTarget = "c-pass-with-a-blocked-target";
+
+    /// <summary>
     /// <c>all-pass.json</c> with one change each, and the problem <c>FitCheckFile.Read</c> names after
     /// <c>the fit-check input &lt;path&gt; cannot be read: </c>.
     /// </summary>
@@ -195,6 +201,12 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
             input => input["license"]!["browser"]!.AsObject().Remove("verdict"),
             "license.browser: verdict: must be a non-empty string"),
         ["member-not-in-the-shape"] = new(input => input["extra"] = 1, "the input: \"extra\" is not a member"),
+        [CPassWithABlockedTarget] = new(
+            input => input["license"]!["server"] = ReadInput("fail-c")["license"]!["server"]!.DeepClone(),
+            "criteria.c: is \"pass\" but license.server is Blocked and license.browser is Pass; (c) fails exactly when a target is Blocked"),
+        ["c-fail-with-both-targets-pass"] = new(
+            input => input["criteria"]!["c"]!["verdict"] = "fail",
+            "criteria.c: is \"fail\" but license.server is Pass and license.browser is Pass; (c) fails exactly when a target is Blocked"),
     };
 
     private readonly FitCheckOrchestrationRuns _runs;
@@ -546,7 +558,7 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     public static TheoryData<string> MalformedRows => [.. MalformedInputs.Keys, NotJson, MissingFile, EmptyPath, NulInPath];
 
     /// <summary>The malformed inputs <see cref="AMalformedFitCheckInputStopsTheRunBeforeItsFirstPhase"/> runs end to end.</summary>
-    public static TheoryData<string> MalformedRunRows => ["order-reversed", MissingFile, EmptyPath, NulInPath];
+    public static TheoryData<string> MalformedRunRows => ["order-reversed", CPassWithABlockedTarget, MissingFile, EmptyPath, NulInPath];
 
     /// <summary>
     /// FR-030 ("Rapier is a full candidate only if all six pass. Otherwise it is NotTested (<c>FitCheckFailed</c>).") when
@@ -646,8 +658,10 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     /// <summary>
     /// contracts/selection-report.md#fit-check: "An input that cannot be read, or is not that shape (the order not c, b, d,
     /// f, a, e, criteria other than a to f, a verdict other than <c>pass</c> or <c>fail</c>, a criterion not evaluated that
-    /// passes, blank evidence, or a target that is not a license result), stops the run before its first phase (exit 2)."
-    /// Given a copy of <c>all-pass.json</c> with the row's one change (or a file that is not JSON, no file, an empty path
+    /// passes, blank evidence, a member outside that shape, a target that is not a license result, or a criterion (c) that
+    /// is not <c>fail</c> exactly when a <c>license</c> target is <c>Blocked</c>), stops the run before its first phase
+    /// (exit 2)." Given a copy of <c>all-pass.json</c> with the row's one change (criterion (c) passing beside fail-c's
+    /// Blocked server scan, or failing beside two Pass scans, among them; or a file that is not JSON, no file, an empty path
     /// or a path holding a NUL character, which the file system cannot open), When <c>FitCheckFile.Read</c> reads it, Then
     /// it is refused with an <c>InvalidDataException</c>, never another exception, whose message is one line with no
     /// control character, exactly <c>the fit-check input &lt;path&gt; cannot be read: &lt;problem&gt;</c> (the path's NUL
@@ -678,7 +692,9 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
 
     /// <summary>
     /// The same refusal through the run: Given the default candidates with every phase, the class's fakes, a report path
-    /// and the row's malformed input, When <c>SelectionRun</c> runs, Then it exits 2 before its first phase, never with an
+    /// and the row's malformed input (the order reversed, a criterion (c) that passes beside a Blocked scan, which would
+    /// otherwise schedule Rapier for every phase, no file, an empty path or a path holding a NUL), When
+    /// <c>SelectionRun</c> runs, Then it exits 2 before its first phase, never with an
     /// unhandled exception: stdout is empty, stderr is exactly one line, <c>vehicles select run: the fit-check input
     /// &lt;path&gt; cannot be read: &lt;problem&gt;</c> (the problem the row's
     /// <see cref="AMalformedFitCheckInputIsRefusedWithItsProblem"/> row gives, or for the missing file, the empty path and

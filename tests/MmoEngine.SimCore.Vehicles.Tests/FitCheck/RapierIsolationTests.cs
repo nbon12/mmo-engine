@@ -173,6 +173,80 @@ public sealed class RapierIsolationTests
             $"no class RapierEngineFactory in {RapierRepositoryCopy.AdapterDirectory} declares IVehicleEngineFactory"),
         ["project-missing"] = new("MmoEngine.SimCore.Vehicles.Rapier.csproj", null, null, $"{ProjectFile} does not exist"),
         ["project-not-xml"] = new("MmoEngine.SimCore.Vehicles.Rapier.csproj", null, "<Project", $"{ProjectFile} cannot be read: "),
+        ["engine-declared-only-in-a-comment"] = new(
+            "RapierEngine.cs",
+            "class RapierEngine : IVehicleEngine",
+            "class RapierEngine : System.IDisposable // class RapierEngine : IVehicleEngine",
+            $"no class RapierEngine in {RapierRepositoryCopy.AdapterDirectory} declares IVehicleEngine"),
+        ["engine-declared-only-in-comments-and-literals"] = new(
+            "RapierEngine.cs",
+            null,
+            EngineInCommentsAndLiterals,
+            $"no class RapierEngine in {RapierRepositoryCopy.AdapterDirectory} declares IVehicleEngine"),
+        ["engine-interface-as-a-type-argument"] = new(
+            "RapierEngine.cs",
+            "class RapierEngine : IVehicleEngine",
+            "class RapierEngine : System.IEquatable<IVehicleEngine>",
+            $"no class RapierEngine in {RapierRepositoryCopy.AdapterDirectory} declares IVehicleEngine"),
+        ["engine-declared-twice"] = new(
+            "RapierEngineNested.cs",
+            null,
+            "namespace MmoEngine.SimCore.Vehicles.Rapier.Nested;\n\npublic sealed class RapierEngine : IVehicleEngine\n{\n}\n",
+            $"{RapierRepositoryCopy.AdapterDirectory} declares a type named RapierEngine 2 times ({RapierRepositoryCopy.AdapterDirectory}/RapierEngine.cs:",
+            NewFile: true),
+        ["engine-interface-shadowed"] = new(
+            "RapierShadow.cs",
+            null,
+            "namespace MmoEngine.SimCore.Vehicles.Rapier;\n\npublic interface IVehicleEngine\n{\n}\n",
+            $"{RapierRepositoryCopy.AdapterDirectory}/RapierShadow.cs:3 declares a type or alias named IVehicleEngine, which would hide the core's IVehicleEngine",
+            NewFile: true),
+        ["factory-interface-aliased"] = new(
+            "RapierEngineFactory.cs",
+            "using System;",
+            "using System;\nusing IVehicleEngineFactory = System.IDisposable;",
+            $"{RapierRepositoryCopy.AdapterDirectory}/RapierEngineFactory.cs:2 declares a type or alias named IVehicleEngineFactory, which would hide the core's IVehicleEngineFactory"),
+    };
+
+    /// <summary>
+    /// A <c>RapierEngine.cs</c> whose class leaves <c>IVehicleEngine</c> while its comments and its string and character
+    /// literals of every kind spell the declaration that would satisfy a search of the text.
+    /// </summary>
+    private const string EngineInCommentsAndLiterals = """""
+        namespace MmoEngine.SimCore.Vehicles.Rapier;
+
+        /// <summary>Was <c>class RapierEngine : IVehicleEngine</c>.</summary>
+        /* class RapierEngine : IVehicleEngine { } */
+        public sealed class RapierEngine : System.IDisposable
+        {
+            private const string Regular = "class RapierEngine : IVehicleEngine {";
+            private const string Verbatim = @"class RapierEngine : IVehicleEngine "" {";
+            private const string Raw = """"
+                class RapierEngine : IVehicleEngine {
+                """";
+            private static readonly string Interpolated = $"{Regular.Length} class RapierEngine : IVehicleEngine {{";
+            private const char Quote = '"';
+
+            public void Dispose()
+            {
+            }
+        }
+        """"";
+
+    /// <summary>
+    /// Rows <c>(name, C# source, the code it keeps, separated by <c>|</c>)</c>: every comment and literal of the source
+    /// holds <c>Hidden</c>, and every kept piece of code is outside them.
+    /// </summary>
+    public static TheoryData<string, string, string> CodeOnlyCases => new()
+    {
+        { "line-comment", "class Kept1 { } // Hidden class RapierEngine : IVehicleEngine", "class Kept1 { }" },
+        { "block-and-doc-comments", "/* Hidden\n Hidden */ class Kept2 { }\n/// <summary>Hidden</summary>\nclass Kept3 { }", "class Kept2 { }|class Kept3 { }" },
+        { "regular-string", "var s = \"Hidden \\\" Hidden // Hidden\"; class Kept4 { }", "var s = |; class Kept4 { }" },
+        { "verbatim-string", "var s = @\"Hidden \"\" Hidden\nHidden\"; class Kept5 { }", "var s = |; class Kept5 { }" },
+        { "raw-string", "var s = \"\"\"\n    Hidden \"\" Hidden\n    \"\"\"; class Kept6 { }", "var s = |; class Kept6 { }" },
+        { "interpolated-string", "var s = $\"Hidden {Kept7(\"Hidden\")} Hidden {{Hidden}}\"; class Kept8 { }", "Kept7(|; class Kept8 { }" },
+        { "raw-interpolated-string", "var s = $$\"\"\"Hidden {Hidden} {{Kept9}} Hidden\"\"\"; class Kept10 { }", "Kept9|; class Kept10 { }" },
+        { "verbatim-interpolated-string", "var s = $@\"Hidden {Kept11} \"\"Hidden\"\"\"; class Kept12 { }", "Kept11|; class Kept12 { }" },
+        { "character-literals", "var a = '\"'; var b = '\\''; class Kept13 { }", "var a = |; var b = |; class Kept13 { }" },
     };
 
     /// <summary>
@@ -181,10 +255,14 @@ public sealed class RapierIsolationTests
     /// the shared files and the adapter whose shared files reference no Rapier name, with one change to the adapter (the
     /// row's): a Bepu project reference beside the core's, the core's reference removed, a package, assembly or framework
     /// reference, another project loaded as the analyzer, <c>RapierEngine</c> no longer declaring <c>IVehicleEngine</c> or
-    /// <c>RapierEngineFactory</c> no longer declaring <c>IVehicleEngineFactory</c>, the project removed, or a project that
-    /// is not XML, When <c>IsolationCriterion.Evaluate</c> runs on the copy, Then criterion <c>"d"</c> is evaluated and
-    /// fails, its evidence holding the row's problem, and no shared-file reference to Rapier (so the adapter's half alone
-    /// fails it).
+    /// <c>RapierEngineFactory</c> no longer declaring <c>IVehicleEngineFactory</c>, the project removed, a project that
+    /// is not XML; <c>RapierEngine</c> leaving <c>IVehicleEngine</c> while a comment on its line, or the comments and string
+    /// and character literals of every kind in its file, spell <c>class RapierEngine : IVehicleEngine</c>, or naming it
+    /// only as a type argument of another base type; a second <c>RapierEngine</c> declared in another namespace; an
+    /// interface named <c>IVehicleEngine</c> declared in the adapter's namespace, which would hide the core's; or a
+    /// <c>using</c> alias named <c>IVehicleEngineFactory</c>, When <c>IsolationCriterion.Evaluate</c> runs on the copy,
+    /// Then criterion <c>"d"</c> is evaluated and fails, its evidence holding the row's problem (for a shadow, the file and
+    /// line that declares it), and no shared-file reference to Rapier (so the adapter's half alone fails it).
     /// </summary>
     [Theory]
     [MemberData(nameof(AdapterChangeRows))]
@@ -193,7 +271,7 @@ public sealed class RapierIsolationTests
         var change = AdapterChanges[row];
         using var copy = RapierRepositoryCopy.Create("fit-check-isolation-adapter");
         var path = RapierRepositoryCopy.Combine(copy.Path, RapierRepositoryCopy.AdapterDirectory + "/" + change.File);
-        Assert.True(File.Exists(path), $"{row}: {change.File} is not in the copy's adapter");
+        Assert.True(File.Exists(path) != change.NewFile, $"{row}: {change.File} is {(change.NewFile ? "already" : "not")} in the copy's adapter");
         if (change.Old is { } old)
         {
             var text = File.ReadAllText(path, Encoding.UTF8);
@@ -220,6 +298,41 @@ public sealed class RapierIsolationTests
         Assert.True(result.Evidence.Contains(change.Problem, StringComparison.Ordinal), $"{row}: criterion (d)'s evidence does not hold \"{change.Problem}\": \"{result.Evidence}\"");
         Assert.DoesNotContain("references Rapier (", result.Evidence, StringComparison.Ordinal);
     }
+
+    /// <summary>
+    /// How criterion (d) reads the adapter's declarations (contracts/selection-report.md#fit-check, the (d) row: "read in
+    /// the adapter's code alone, its comments and string and character literals blanked"). Given a C# source whose
+    /// comments (line, block, doc) or literals (regular, verbatim, raw, interpolated in each form, character) all hold
+    /// <c>Hidden</c>, beside code that is outside them, When <c>IsolationCriterion.CodeOnly</c> reads it, Then the result
+    /// has the source's length and line ends, every character is the source's or a space, no <c>Hidden</c> is left, and
+    /// every kept piece of code (an interpolation hole's among them) is unchanged at its place.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(CodeOnlyCases))]
+    public void CodeOnlyBlanksCommentsAndLiteralsAndKeepsCode(string row, string source, string kept)
+    {
+        var code = IsolationCriterion.CodeOnly(source);
+
+        Assert.Equal(source.Length, code.Length);
+        Assert.Equal(LineEnds(source), LineEnds(code));
+        for (var i = 0; i < source.Length; i++)
+        {
+            Assert.True(code[i] == source[i] || code[i] == ' ', $"{row}: character {i} is '{code[i]}', neither the source's '{source[i]}' nor a space");
+        }
+
+        Assert.DoesNotContain("Hidden", code, StringComparison.Ordinal);
+        foreach (var piece in kept.Split('|'))
+        {
+            var at = source.IndexOf(piece, StringComparison.Ordinal);
+            Assert.True(at >= 0 && source.IndexOf(piece, at + 1, StringComparison.Ordinal) < 0, $"{row}: the source must hold \"{piece}\" exactly once");
+            Assert.True(
+                string.CompareOrdinal(code, at, piece, 0, piece.Length) == 0,
+                $"{row}: the code at {at} is \"{code.Substring(at, piece.Length)}\", not the kept \"{piece}\"; the code: \"{code}\"");
+        }
+    }
+
+    /// <summary>The indexes of <paramref name="text"/>'s line feeds.</summary>
+    private static int[] LineEnds(string text) => [.. Enumerable.Range(0, text.Length).Where(i => text[i] == '\n')];
 
     /// <summary>
     /// contracts/selection-report.md#fit-check, criterion (d)'s second half ("the adapter compiling against
@@ -284,10 +397,11 @@ public sealed class RapierIsolationTests
 
     /// <summary>
     /// One change to the copy's adapter: in <see cref="File"/> (adapter-relative), <see cref="Old"/> replaced once by
-    /// <see cref="New"/>; with no <see cref="Old"/>, the file written as <see cref="New"/>, or deleted when that is null
-    /// too. <see cref="Problem"/> is the text criterion (d)'s evidence holds.
+    /// <see cref="New"/>; with no <see cref="Old"/>, the file written as <see cref="New"/> (a file the adapter does not
+    /// have when <see cref="NewFile"/>), or deleted when that is null too. <see cref="Problem"/> is the text criterion
+    /// (d)'s evidence holds.
     /// </summary>
-    private sealed record AdapterChange(string File, string? Old, string? New, string Problem);
+    private sealed record AdapterChange(string File, string? Old, string? New, string Problem, bool NewFile = false);
 
     private static void AssertEvaluated(CriterionResult result, string row, bool passes)
     {

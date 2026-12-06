@@ -7,7 +7,8 @@ namespace MmoEngine.SimCore.Vehicles.Selection.FitCheck;
 /// <summary>
 /// Fit-check criterion (b), the manifest (contracts/selection-report.md#fit-check; research R12): Rapier's
 /// <c>Cargo.toml</c> requires <c>rapier3d</c> at an exact <c>=MAJOR.MINOR.PATCH</c> version with
-/// <c>enhanced-determinism</c> on and no SIMD feature (<c>simd8</c> or any other <c>simd</c> one); no <c>[patch]</c> or
+/// <c>enhanced-determinism</c> on and no SIMD feature (<c>simd8</c> or any other <c>simd</c> one), in <c>[dependencies]</c>
+/// alone, and no feature of its own <c>[features]</c> table turns a SIMD feature of <c>rapier3d</c> on; no <c>[patch]</c> or
 /// <c>[replace]</c> replaces a crate, in the manifest, in the crate's own <c>.cargo/config.toml</c> (or
 /// <c>.cargo/config</c>, which may also not replace a source or override paths) or through a cargo command's
 /// <c>--config</c>; its <c>Cargo.lock</c> pins <c>rapier3d</c> at that version and has a checksum for every crate but the
@@ -22,8 +23,13 @@ namespace MmoEngine.SimCore.Vehicles.Selection.FitCheck;
 /// A key or header is read as TOML dotted keys, each part bare, basic-quoted (its escapes read) or literal-quoted, with
 /// white space around the dots, so <c>[ patch.crates-io ]</c>, <c>["patch".crates-io]</c> and a root-level
 /// <c>patch.crates-io.x = …</c> all name the <c>patch</c> table, and <c>rapier3d.version = …</c> under
-/// <c>[dependencies]</c> is <c>rapier3d</c>'s version. A header it cannot read is a problem, never skipped. <c>#</c>
-/// comments outside double-quoted strings are ignored.
+/// <c>[dependencies]</c> is <c>rapier3d</c>'s version. A value's strings are read in both TOML styles, basic
+/// (<c>"…"</c>, its escapes read, so <c>"simd8"</c> is <c>simd8</c>) and literal (<c>'…'</c>), and its arrays and
+/// inline tables member by member, a string's brackets, braces, quotes and <c>#</c> being its own text. <c>#</c>
+/// comments outside strings are ignored. What it cannot read is a problem, never skipped: a header, a string that is
+/// unterminated or holds an escape TOML does not have, a multi-line string (three quotes of either style, which a line
+/// reader cannot follow), and a <c>rapier3d</c> entry, feature list or <c>[features]</c> value that is not the shape
+/// Cargo reads.
 /// </para>
 /// <para>
 /// A build script is a <c>.sh</c> file of the crate folder, outside <c>target</c>, read as shell: comments (a <c>#</c>
@@ -52,6 +58,9 @@ public static partial class ManifestCriterion
     /// </summary>
     public const string NoBuildCommand = "no cargo command in a build script of the crate, so none to lock";
 
+    /// <summary>The index <see cref="StringAt"/> gives with no text for a multi-line string, which it does not read.</summary>
+    private const int MultiLine = -2;
+
     /// <summary>The cargo subcommands that only print cargo's version or help, the only ones that need not run locked.</summary>
     private static readonly string[] PrintingCommands = ["version", "help"];
 
@@ -63,6 +72,9 @@ public static partial class ManifestCriterion
 
     /// <summary>The first keys of a TOML table or key that replaces a crate (Cargo's overrides).</summary>
     private static readonly string[] OverrideTables = ["patch", "replace"];
+
+    /// <summary>The tables in which Cargo reads a crate's requirement.</summary>
+    private static readonly string[] DependencyTables = ["dependencies", "dev-dependencies", "build-dependencies"];
 
     /// <summary>The crate's own Cargo config files, which Cargo reads when it runs in the crate folder.</summary>
     private static readonly string[] ConfigFiles = [".cargo/config.toml", ".cargo/config"];
@@ -136,6 +148,7 @@ public static partial class ManifestCriterion
         string? features = null;
         string? package = null;
         var found = false;
+        var otherTables = new HashSet<string>(StringComparer.Ordinal);
         foreach (var entry in Entries("Cargo.toml", lines, problems))
         {
             if (Override(entry) is { } table)
@@ -144,6 +157,11 @@ public static partial class ManifestCriterion
                     ? $"Cargo.toml has a [{Dotted(entry.Path)}] section: no [patch] or [replace] may replace a crate"
                     : $"Cargo.toml sets {Dotted(entry.Path)} at its root, a [{table}] entry: no [patch] or [replace] may replace a crate");
                 continue;
+            }
+
+            if (OtherDependencyTable(entry.Path) is { } other && otherTables.Add(other))
+            {
+                problems.Add($"Cargo.toml requires {Crate} in [{other}]: only [dependencies] may require it, so that its features are the ones checked");
             }
 
             if (entry.Value is not { } value)
@@ -156,17 +174,25 @@ public static partial class ManifestCriterion
             {
                 package = Unquote(value);
             }
+            else if (path is ["features", var feature])
+            {
+                CheckFeature(feature, value, problems);
+            }
             else if (path is ["dependencies", Crate])
             {
                 found = true;
-                if (value.StartsWith('"'))
+                if (IsString(value))
                 {
                     requirement = Unquote(value);
                 }
+                else if (InlineTable(value) is { } members)
+                {
+                    requirement = members.TryGetValue("version", out var pinned) ? Unquote(pinned) : null;
+                    features = members.GetValueOrDefault("features");
+                }
                 else
                 {
-                    requirement = TableValue(value, "version");
-                    features = TableValue(value, "features");
+                    problems.Add($"{Crate}'s entry {value} is not a string or an inline table it can read");
                 }
             }
             else if (path is ["dependencies", Crate, ..])
@@ -199,7 +225,19 @@ public static partial class ManifestCriterion
             version = exact.Groups["version"].Value;
         }
 
-        var named = features is null ? [] : Quoted().Matches(features).Select(m => m.Groups["text"].Value).ToArray();
+        string[] named = [];
+        if (features is not null)
+        {
+            if (StringArray(features) is { } list)
+            {
+                named = list;
+            }
+            else
+            {
+                problems.Add($"{Crate}'s features {features} is not an array of strings it can read");
+            }
+        }
+
         if (!named.Contains(DeterminismFeature, StringComparer.Ordinal))
         {
             problems.Add($"{Crate} does not enable {DeterminismFeature}");
@@ -211,6 +249,48 @@ public static partial class ManifestCriterion
         }
 
         return (version, package);
+    }
+
+    /// <summary>
+    /// Checks one feature of the manifest's own <c>[features]</c> table, adding a problem when its value is not an array of
+    /// strings, or for each SIMD feature of <c>rapier3d</c> it turns on (<c>rapier3d/simd…</c> or <c>rapier3d?/simd…</c>),
+    /// which Cargo adds to the dependency's features.
+    /// </summary>
+    private static void CheckFeature(string feature, string value, List<string> problems)
+    {
+        if (StringArray(value) is not { } enabled)
+        {
+            problems.Add($"Cargo.toml's feature {feature} is not an array of strings it can read");
+            return;
+        }
+
+        foreach (var item in enabled)
+        {
+            var slash = item.IndexOf('/', StringComparison.Ordinal);
+            if (slash > 0 && item[..slash].TrimEnd('?') == Crate && item[(slash + 1)..].StartsWith("simd", StringComparison.Ordinal))
+            {
+                problems.Add($"Cargo.toml's feature {feature} enables {Crate}/{item[(slash + 1)..]}: SIMD must be off (simd8 off)");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The dependency table other than the root <c>[dependencies]</c> in which <paramref name="path"/> requires
+    /// <c>rapier3d</c> (a <c>[target.….dependencies]</c>, <c>[dev-dependencies]</c>, <c>[build-dependencies]</c> or
+    /// <c>[workspace.dependencies]</c> entry, or a header naming it), as a header names it; null when it requires none
+    /// there. Cargo unifies a crate's features across its entries, so only the one entry criterion (b) checks may require it.
+    /// </summary>
+    private static string? OtherDependencyTable(IReadOnlyList<string> path)
+    {
+        for (var i = 0; i + 1 < path.Count; i++)
+        {
+            if (path[i + 1] == Crate && DependencyTables.Contains(path[i], StringComparer.Ordinal) && !(i == 0 && path[0] == "dependencies"))
+            {
+                return Dotted([.. path.Take(i + 1)]);
+            }
+        }
+
+        return null;
     }
 
     /// <summary>
@@ -252,14 +332,15 @@ public static partial class ManifestCriterion
     /// <summary>
     /// The TOML subset's entries of <paramref name="lines"/>: each table header (its key parts, a null value) and each
     /// <c>key = value</c> (its table's parts and its own, the value with its continuation lines). A header that cannot be
-    /// read is a problem of <paramref name="file"/>, and the keys after it belong to no table that can match.
+    /// read is a problem of <paramref name="file"/>, and the keys after it belong to no table that can match; so is a
+    /// string it cannot read, the line read up to it.
     /// </summary>
     private static IEnumerable<TomlEntry> Entries(string file, IReadOnlyList<string> lines, List<string> problems)
     {
         IReadOnlyList<string> table = [];
         for (var i = 0; i < lines.Count; i++)
         {
-            var line = WithoutComment(lines[i]).Trim();
+            var line = Code(file, i, lines[i], problems).Trim();
             if (line.Length == 0)
             {
                 continue;
@@ -290,7 +371,8 @@ public static partial class ManifestCriterion
             var value = new StringBuilder(line[(equals + 1)..].Trim());
             while (Depth(value.ToString()) > 0 && i + 1 < lines.Count)
             {
-                value.Append(' ').Append(WithoutComment(lines[++i]).Trim());
+                i++;
+                value.Append(' ').Append(Code(file, i, lines[i], problems).Trim());
             }
 
             yield return new TomlEntry(table, [.. table, .. key], value.ToString());
@@ -306,9 +388,9 @@ public static partial class ManifestCriterion
     {
         var packages = new List<Dictionary<string, string>>();
         Dictionary<string, string>? current = null;
-        foreach (var raw in lines)
+        for (var i = 0; i < lines.Count; i++)
         {
-            var line = raw.Trim();
+            var line = Code("Cargo.lock", i, lines[i], problems).Trim();
             if (line == "[[package]]")
             {
                 current = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -322,7 +404,8 @@ public static partial class ManifestCriterion
                 continue;
             }
 
-            if (current is not null && KeyOf(line) is { Length: > 0 } key && ValueOf(line) is { } value && value.StartsWith('"'))
+            var equals = AssignmentAt(line);
+            if (current is not null && equals > 0 && KeyParts(line[..equals]) is [var key] && line[(equals + 1)..].Trim() is var value && IsString(value))
             {
                 current[key] = Unquote(value);
             }
@@ -637,37 +720,77 @@ public static partial class ManifestCriterion
         return [.. reader.ReadToEnd().Split('\n').Select(line => line.TrimEnd('\r'))];
     }
 
-    /// <summary>The line up to its first <c>#</c> outside a double-quoted string.</summary>
-    private static string WithoutComment(string line)
+    /// <summary>
+    /// Line <paramref name="index"/> of <paramref name="file"/> up to its comment (a <c>#</c> outside strings of either
+    /// style); when a string on it cannot be read, the line up to that string, the string a problem of the file.
+    /// </summary>
+    private static string Code(string file, int index, string line, List<string> problems)
     {
-        var quoted = false;
-        for (var i = 0; i < line.Length; i++)
+        for (var i = 0; i < line.Length;)
         {
-            if (line[i] == '"' && (i == 0 || line[i - 1] != '\\'))
-            {
-                quoted = !quoted;
-            }
-            else if (line[i] == '#' && !quoted)
+            var c = line[i];
+            if (c == '#')
             {
                 return line[..i];
             }
+
+            if (c is not ('"' or '\''))
+            {
+                i++;
+                continue;
+            }
+
+            var (text, next) = StringAt(line, i);
+            if (text is null)
+            {
+                problems.Add(next == MultiLine
+                    ? $"{file}:{index + 1}: a multi-line string, which criterion (b) does not read"
+                    : $"{file}:{index + 1}: a string it cannot read (unterminated, or an escape TOML does not have)");
+                return line[..i];
+            }
+
+            i = next;
         }
 
         return line;
     }
 
-    /// <summary>A <c>key = value</c> line's key, unquoted; empty when the line has none.</summary>
-    private static string KeyOf(string line)
+    /// <summary>
+    /// The TOML string that opens at <paramref name="start"/> (a <c>"</c> or <c>'</c>): its text, a basic string's escapes
+    /// read, and the index after its closing quote. Its text is null when it is not a single-line string it can read,
+    /// the index then <see cref="MultiLine"/> for a multi-line string (three quotes of either style) and −1 for one that
+    /// is unterminated or holds an escape TOML does not have.
+    /// </summary>
+    private static (string? Text, int Next) StringAt(string text, int start)
     {
-        var equals = line.IndexOf('=', StringComparison.Ordinal);
-        return equals <= 0 ? string.Empty : line[..equals].Trim().Trim('"');
+        var quote = text[start];
+        if (start + 2 < text.Length && text[start + 1] == quote && text[start + 2] == quote)
+        {
+            return (null, MultiLine);
+        }
+
+        if (quote == '"')
+        {
+            var (basic, next) = BasicString(text, start + 1);
+            return (basic, basic is null ? -1 : next);
+        }
+
+        var end = text.IndexOf('\'', start + 1);
+        return end < 0 ? (null, -1) : (text[(start + 1)..end], end + 1);
     }
 
-    /// <summary>A <c>key = value</c> line's value, trimmed.</summary>
-    private static string ValueOf(string line)
+    /// <summary>Whether <paramref name="value"/> starts with a string, basic or literal.</summary>
+    private static bool IsString(string value) => value.Length > 0 && value[0] is '"' or '\'';
+
+    /// <summary>The index of the first character at or after <paramref name="i"/> that is not white space.</summary>
+    private static int SkipSpace(string text, int i)
     {
-        var equals = line.IndexOf('=', StringComparison.Ordinal);
-        return equals < 0 ? string.Empty : line[(equals + 1)..].Trim();
+        while (i < text.Length && char.IsWhiteSpace(text[i]))
+        {
+            i++;
+        }
+
+        return i;
     }
 
     /// <summary>Where a <c>key = value</c> line's <c>=</c> is, outside quotes; −1 when it has none.</summary>
@@ -846,54 +969,190 @@ public static partial class ManifestCriterion
     /// <summary>Key parts joined with dots, as a header names them.</summary>
     private static string Dotted(IReadOnlyList<string> parts) => string.Join('.', parts);
 
-    /// <summary>A quoted value's text, or the value as written when it is not quoted.</summary>
+    /// <summary>A value that is one string, basic or literal: its text; any other value as written.</summary>
     private static string Unquote(string value) =>
-        Quoted().Match(value) is { Success: true } match && match.Index == 0 ? match.Groups["text"].Value : value;
+        IsString(value) && StringAt(value, 0) is ({ } text, var next) && next == value.Length ? text : value;
 
-    /// <summary>The value of <paramref name="key"/> in an inline table, as written (a quoted one unquoted), or null.</summary>
-    private static string? TableValue(string table, string key)
+    /// <summary>
+    /// An array of strings of either style (<c>[ "a", 'b', ]</c>): each string's text, in order; null when
+    /// <paramref name="value"/> is not one it can read.
+    /// </summary>
+    private static string[]? StringArray(string value)
     {
-        var match = Regex.Match(table, $@"(?:^|[{{,])\s*{Regex.Escape(key)}\s*=\s*(?<value>""[^""]*""|\[[^\]]*\]|[^,}}]+)", RegexOptions.CultureInvariant);
-        if (!match.Success)
+        var i = SkipSpace(value, 0);
+        if (i == value.Length || value[i] != '[')
         {
             return null;
         }
 
-        var value = match.Groups["value"].Value.Trim();
-        return value.StartsWith('"') ? Unquote(value) : value;
+        var items = new List<string>();
+        i = SkipSpace(value, i + 1);
+        while (i < value.Length && value[i] != ']')
+        {
+            if (value[i] is not ('"' or '\'') || StringAt(value, i) is not ({ } text, var next))
+            {
+                return null;
+            }
+
+            items.Add(text);
+            i = SkipSpace(value, next);
+            if (i < value.Length && value[i] == ',')
+            {
+                i = SkipSpace(value, i + 1);
+            }
+            else if (i < value.Length && value[i] != ']')
+            {
+                return null;
+            }
+        }
+
+        return i < value.Length && SkipSpace(value, i + 1) == value.Length ? [.. items] : null;
     }
 
-    /// <summary>How many braces and brackets are open at the end of <paramref name="text"/>, strings skipped.</summary>
-    private static int Depth(string text)
+    /// <summary>
+    /// An inline table's members (<c>{ key = value, … }</c>) by their dotted keys, each value as written; null when
+    /// <paramref name="value"/> is not one it can read, a key given twice among the reasons.
+    /// </summary>
+    private static Dictionary<string, string>? InlineTable(string value)
     {
-        var depth = 0;
-        var quoted = false;
-        foreach (var c in text)
+        var i = SkipSpace(value, 0);
+        if (i == value.Length || value[i] != '{')
         {
-            if (c == '"')
+            return null;
+        }
+
+        var members = new Dictionary<string, string>(StringComparer.Ordinal);
+        i = SkipSpace(value, i + 1);
+        if (i < value.Length && value[i] == '}')
+        {
+            return SkipSpace(value, i + 1) == value.Length ? members : null;
+        }
+
+        while (i < value.Length)
+        {
+            var equals = AssignmentAt(value[i..]);
+            if (equals <= 0 || KeyParts(value.Substring(i, equals)) is not { } key)
             {
-                quoted = !quoted;
+                return null;
             }
-            else if (!quoted && c is '{' or '[')
+
+            var start = i + equals + 1;
+            var end = ValueEnd(value, start);
+            if (end < 0 || !members.TryAdd(Dotted(key), value[start..end].Trim()))
+            {
+                return null;
+            }
+
+            i = SkipSpace(value, end);
+            if (i < value.Length && value[i] == '}')
+            {
+                return SkipSpace(value, i + 1) == value.Length ? members : null;
+            }
+
+            if (i == value.Length || value[i] != ',')
+            {
+                return null;
+            }
+
+            i = SkipSpace(value, i + 1);
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// The index after the value at or after <paramref name="start"/>: a string, an array or inline table (up to its
+    /// closing bracket or brace, strings skipped), or a bare word up to a <c>,</c>, <c>]</c> or <c>}</c>; −1 when it cannot
+    /// be read.
+    /// </summary>
+    private static int ValueEnd(string text, int start)
+    {
+        var begin = SkipSpace(text, start);
+        var depth = 0;
+        var i = begin;
+        while (i < text.Length)
+        {
+            var c = text[i];
+            if (c is '"' or '\'')
+            {
+                if ((depth == 0 && i != begin) || StringAt(text, i) is not ({ }, var next))
+                {
+                    return -1;
+                }
+
+                if (depth == 0)
+                {
+                    return next;
+                }
+
+                i = next;
+                continue;
+            }
+
+            if (c is '[' or '{')
             {
                 depth++;
             }
-            else if (!quoted && c is '}' or ']')
+            else if (c is ']' or '}')
+            {
+                if (depth == 0)
+                {
+                    break;
+                }
+
+                if (--depth == 0)
+                {
+                    return i + 1;
+                }
+            }
+            else if (c == ',' && depth == 0)
+            {
+                break;
+            }
+
+            i++;
+        }
+
+        return depth == 0 && i > begin ? i : -1;
+    }
+
+    /// <summary>How many braces and brackets are open at the end of <paramref name="text"/>, strings of either style skipped.</summary>
+    private static int Depth(string text)
+    {
+        var depth = 0;
+        for (var i = 0; i < text.Length;)
+        {
+            var c = text[i];
+            if (c is '"' or '\'')
+            {
+                var (str, next) = StringAt(text, i);
+                if (str is null)
+                {
+                    return depth;
+                }
+
+                i = next;
+                continue;
+            }
+
+            if (c is '{' or '[')
+            {
+                depth++;
+            }
+            else if (c is '}' or ']')
             {
                 depth--;
             }
+
+            i++;
         }
 
         return depth;
     }
 
     /// <summary>An exact requirement: <c>=</c> and three numeric parts.</summary>
-    [GeneratedRegex(@"^=\s*(?<version>[0-9]+\.[0-9]+\.[0-9]+)$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^=\s*(?<version>[0-9]+\.[0-9]+\.[0-9]+)\z", RegexOptions.CultureInvariant)]
     private static partial Regex ExactVersion();
-
-    /// <summary>A double-quoted string.</summary>
-    [GeneratedRegex(@"""(?<text>[^""]*)""", RegexOptions.CultureInvariant)]
-    private static partial Regex Quoted();
 
     /// <summary>
     /// One entry of the TOML subset: a header (<see cref="Value"/> null, <see cref="Path"/> its key parts) or a key, its

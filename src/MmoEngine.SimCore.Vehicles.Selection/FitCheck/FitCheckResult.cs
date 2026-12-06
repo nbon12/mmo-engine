@@ -122,7 +122,8 @@ public sealed record FitCheckFile(FitCheckResult FitCheck, LicenseResult ServerL
     /// Reads the file at <paramref name="path"/>, opened read-only: exactly <c>order</c> (c, b, d, f, a, e),
     /// <c>criteria</c> (exactly a to f, each exactly <c>{verdict, notEvaluated, evidence}</c>, the verdict <c>pass</c> or
     /// <c>fail</c>, a criterion not evaluated a fail, the evidence a non-blank string) and <c>license</c> (exactly
-    /// <c>server</c> and <c>browser</c>, each <see cref="LicenseResult.FromJson"/>'s).
+    /// <c>server</c> and <c>browser</c>, each <see cref="LicenseResult.FromJson"/>'s), with criterion (c) a <c>fail</c>
+    /// exactly when a <c>license</c> target is <see cref="LicenseVerdict.Blocked"/>, since <c>license</c> is its scan.
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="path"/> is null.</exception>
     /// <exception cref="InvalidDataException">
@@ -215,7 +216,21 @@ public sealed record FitCheckFile(FitCheckResult FitCheck, LicenseResult ServerL
 
         var license = root.GetProperty("license");
         Members(license, "license", [.. Inventory.Targets]);
-        return new FitCheckFile(new FitCheckResult(results), Target(license, Inventory.Targets[0]), Target(license, Inventory.Targets[1]));
+        var server = Target(license, Inventory.Targets[0]);
+        var browser = Target(license, Inventory.Targets[1]);
+
+        // license is criterion (c)'s scan (contracts/license-scan.md), and (c) passes exactly when neither target is
+        // Blocked (FitCheck.Evaluate), so a (c) that disagrees with its own scans would schedule a Rapier that is then
+        // LicenseBlocked, or leave one NotTested with no amendment candidate.
+        var licensePassed = results.Single(c => c.Criterion == "c").Passed;
+        var blocked = server.Verdict == LicenseVerdict.Blocked || browser.Verdict == LicenseVerdict.Blocked;
+        if (licensePassed == blocked)
+        {
+            throw new InvalidDataException(
+                $"criteria.c: is \"{(licensePassed ? Pass : Fail)}\" but license.{Inventory.Targets[0]} is {server.Verdict} and license.{Inventory.Targets[1]} is {browser.Verdict}; (c) fails exactly when a target is {LicenseVerdict.Blocked}");
+        }
+
+        return new FitCheckFile(new FitCheckResult(results), server, browser);
     }
 
     private static LicenseResult Target(JsonElement license, string target)
