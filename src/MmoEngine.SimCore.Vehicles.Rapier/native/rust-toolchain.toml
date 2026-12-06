@@ -1,0 +1,4 @@
+# The toolchain Rapier's shim is pinned to (research.md R12, R14): stable Rust 1.97.0.
+[toolchain]
+channel = "1.97.0"
+profile = "minimal"

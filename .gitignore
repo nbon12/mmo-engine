@@ -18,6 +18,9 @@
 # Node
 node_modules/
 
+# Rust build output of the native vehicle adapters (spec 016)
+src/MmoEngine.SimCore.Vehicles.*/native/target/
+
 # macOS Finder metadata
 .DS_Store
 

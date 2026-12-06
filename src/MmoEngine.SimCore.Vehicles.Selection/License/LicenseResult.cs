@@ -53,6 +53,119 @@ public sealed class LicenseResult
     /// <summary>Every component of the inventory, the boundary's included.</summary>
     public int ComponentCount { get; }
 
+    /// <summary>
+    /// Reads a result in the shape <see cref="ToJson"/> writes (contracts/license-scan.md#output): exactly
+    /// <c>blocked[]</c> (<c>{component, expression, reason, version}</c>, the expression a string or null and the reason a
+    /// <see cref="LicenseFailure"/> name), <c>boundary[]</c> (<c>{component, evidence, expression}</c>),
+    /// <c>componentCount</c> and <c>verdict</c>, which is <c>Blocked</c> exactly when <c>blocked[]</c> is not empty; the
+    /// lists are kept in their order, so writing the result again gives the same members and values. The fit check's input
+    /// carries criterion (c)'s scan of each target this way (tasks.md T119).
+    /// </summary>
+    /// <exception cref="InvalidDataException">The element is not such a result; the message names the member at fault.</exception>
+    public static LicenseResult FromJson(JsonElement element)
+    {
+        if (element.ValueKind != JsonValueKind.Object)
+        {
+            throw new InvalidDataException("must be a license result object");
+        }
+
+        string[] members = ["blocked", "boundary", "componentCount", "verdict"];
+        foreach (var property in element.EnumerateObject())
+        {
+            if (System.Array.IndexOf(members, property.Name) < 0)
+            {
+                throw new InvalidDataException($"{property.Name}: is not a member of a license result");
+            }
+        }
+
+        var blocked = new List<BlockedComponent>();
+        var index = 0;
+        foreach (var item in Items(element, "blocked"))
+        {
+            var at = $"blocked[{index++}]";
+            Only(item, at, "component", "expression", "reason", "version");
+            var reasonText = Text(item, "reason", at);
+            var names = System.Enum.GetNames<LicenseFailure>();
+            if (System.Array.IndexOf(names, reasonText) < 0)
+            {
+                throw new InvalidDataException($"{at}.reason: \"{reasonText}\" is not one of {string.Join(", ", names)}");
+            }
+
+            var reason = System.Enum.Parse<LicenseFailure>(reasonText);
+
+            var expression = item.GetProperty("expression");
+            if (expression.ValueKind is not (JsonValueKind.String or JsonValueKind.Null))
+            {
+                throw new InvalidDataException($"{at}.expression: must be a string or null");
+            }
+
+            blocked.Add(new BlockedComponent(Text(item, "component", at), Text(item, "version", at), expression.GetString(), reason));
+        }
+
+        var boundary = new List<BoundaryComponent>();
+        index = 0;
+        foreach (var item in Items(element, "boundary"))
+        {
+            var at = $"boundary[{index++}]";
+            Only(item, at, "component", "evidence", "expression");
+            boundary.Add(new BoundaryComponent(Text(item, "component", at), Text(item, "expression", at), Text(item, "evidence", at)));
+        }
+
+        if (!element.TryGetProperty("componentCount", out var count) || count.ValueKind != JsonValueKind.Number
+            || !count.TryGetInt32(out var componentCount) || componentCount < 0)
+        {
+            throw new InvalidDataException("componentCount: must be an integer of at least 0");
+        }
+
+        var verdictText = Text(element, "verdict", string.Empty);
+        var verdict = verdictText switch
+        {
+            nameof(LicenseVerdict.Pass) => LicenseVerdict.Pass,
+            nameof(LicenseVerdict.Blocked) => LicenseVerdict.Blocked,
+            _ => throw new InvalidDataException($"verdict: \"{verdictText}\" is not Pass or Blocked"),
+        };
+        if ((verdict == LicenseVerdict.Blocked) != (blocked.Count > 0))
+        {
+            throw new InvalidDataException($"verdict: is {verdictText} with {blocked.Count} blocked components; it is Blocked exactly when one is blocked");
+        }
+
+        return new LicenseResult(verdict, blocked, boundary, componentCount);
+
+        static JsonElement.ArrayEnumerator Items(JsonElement parent, string name) =>
+            parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Array
+                ? value.EnumerateArray()
+                : throw new InvalidDataException($"{name}: must be an array");
+
+        static void Only(JsonElement item, string at, params string[] names)
+        {
+            if (item.ValueKind != JsonValueKind.Object)
+            {
+                throw new InvalidDataException($"{at}: must be an object");
+            }
+
+            foreach (var name in names)
+            {
+                if (!item.TryGetProperty(name, out _))
+                {
+                    throw new InvalidDataException($"{at}: missing {name}");
+                }
+            }
+
+            foreach (var property in item.EnumerateObject())
+            {
+                if (System.Array.IndexOf(names, property.Name) < 0)
+                {
+                    throw new InvalidDataException($"{at}.{property.Name}: is not a member");
+                }
+            }
+        }
+
+        static string Text(JsonElement parent, string name, string at) =>
+            parent.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String && value.GetString() is { Length: > 0 } text
+                ? text
+                : throw new InvalidDataException($"{(at.Length == 0 ? name : at + "." + name)}: must be a non-empty string");
+    }
+
     /// <summary>The member as canonical JSON text, ending with a line feed.</summary>
     public string ToJson()
     {

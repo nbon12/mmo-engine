@@ -2325,3 +2325,34 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   crosses, not in `Create`, so a mismatch is `LoadRefused` with no payload sent. It compares against
   `RapierSettings.NativeIdentity`, a constant held equal to `rapier.json`'s `nativeIdentity`, for the reason the
   settings are constants: the browser host has no pin file. The engine-adapter contract states this.
+- T118: `RapierNative`'s `[LibraryImport]` methods take each buffer as a byte pointer from a `fixed` span with an `int32`
+  length or capacity, which the contract's "takes byte buffers" left open; contracts/engine-adapter.md#native-abi now
+  says so. `RapierJsCalls` hands the load, begin and step input to its `[JSMarshalAs<JSType.MemoryView>] Span<byte>`
+  imports as a `MemoryMarshal.CreateSpan` view of the read-only span, since the generator marshals a MemoryView from
+  `Span<byte>`; the glue only reads it.
+- T118: besides the shim's negative codes, `RapierEngine` gives its own details: `LoadRefused` 1 (ABI version not 1) and
+  2 (identity not `RapierSettings.NativeIdentity`), `Faulted` 3 (a step before a load), 4 (more bodies than the load's
+  `maxVehicles`, or an output span of another length) and 5 (a reply whose length, count or IDs differ from the step's).
+  Its step buffers are sized at each load from `maxVehicles`, so a step allocates nothing. `rapier.json`'s
+  `nativeIdentity` is `rapier 0.36.1 enhanced-determinism=1 simd=off f32 libm=0.2.16`, and its identity inputs are the
+  crate's manifest, lock file and toolchain file and the adapter's project. The lock file was generated with Rust
+  1.97.0 (61 packages); nothing is built.
+- T119: `FitCheckOrchestrationTests` left a null `SelectionRunOptions.FitCheckInput` to T119. With no input, or with
+  phase 1 left out of the run's phases, phase 1 does not run: Rapier's `fitCheck` is each criterion `fail`,
+  `notEvaluated` true, with why (`FitCheckResult.NotRun`), which adds no status reason, as a check that did not run adds
+  none, and Rapier goes on with phase 2, its license from phase 3. Counting those criteria as `FitCheckFailed` would make
+  a run with no collected evidence report the fit check as failed rather than not run, and until T175's
+  `vehicles fitcheck` writes the input, `vehicles select run` names none, so Rapier stays NotBuilt as its missing build
+  makes it. An input that cannot be read or is not the contract's shape stops the run before its first phase (exit 2),
+  as the other inputs the run cannot read do. The selection-report contract states both.
+- T119: the input's license targets are read back with a new `LicenseResult.FromJson`, the inverse of `ToJson`, so the
+  report's `license` equals the input's member for member. A Rapier whose fit check failed has every later phase in its
+  `SkippedPhases`, its checks `NotRun` and its measurements unmeasured with `skipped: NotTested decides every mode`, and
+  no build outcome, so its reasons are exactly the failed criteria and criterion (c)'s blocked components.
+- T119: the Selection project has no compiler, so criterion (d)'s second half reads the adapter's committed project (the
+  core and the analyzer only, no package or assembly) and its `RapierEngine` and `RapierEngineFactory` declarations
+  rather than compiling them; the build and `RapierIsolationTests.TheRapierAdapterCompilesAgainstIVehicleEngine` compile
+  them. Criterion (b) reads the manifest as the TOML subset a dependency entry uses, fails any `simd`-prefixed feature,
+  not only `simd8`, since the pin file's identity says `simd=off`, and takes a build command to be a `cargo` line of a
+  `.sh` script in `native/` that resolves the crate graph, `--frozen` counting as locked. Criteria (a) and (e) with (c)
+  passing and no evidence collected are a fail, not evaluated, never a pass.

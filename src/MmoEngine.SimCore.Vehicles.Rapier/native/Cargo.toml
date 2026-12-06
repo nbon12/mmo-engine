@@ -1,0 +1,24 @@
+# Rapier's manifest-only crate (specs/016-vehicle-physics-selection/research.md R12, tasks.md T118). The fit check's
+# criterion (c) scans its `cargo metadata --locked --offline` and criterion (b) reads this manifest and Cargo.lock.
+# No Rust code is compiled or linked while criterion (c) fails: building would link foldhash 0.2.0 (Zlib) through
+# parry3d, outside Principle VII. The shim over the byte ABI (contracts/engine-adapter.md#native-abi) is the follow-up.
+[package]
+name = "mmo_vehicles_rapier"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.97.0"
+publish = false
+
+[lib]
+name = "mmo_vehicles_rapier"
+path = "src/lib.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+rapier3d = { version = "=0.36.1", default-features = false, features = ["dim3", "f32", "std", "enhanced-determinism"] }
+
+[profile.release]
+panic = "abort"
+lto = "fat"
+codegen-units = 1
+opt-level = 3

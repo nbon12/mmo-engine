@@ -1,0 +1,34 @@
+{
+  "formatVersion": 1,
+  "engine": "rapier",
+  "release": "0.36.1",
+  "adapterRevision": 1,
+  "sources": {
+    "repository": "https://github.com/dimforge/rapier",
+    "crate": "rapier3d",
+    "version": "=0.36.1",
+    "registry": "https://github.com/rust-lang/crates.io-index",
+    "checksum": "033e2edc815d61ab97bd74ed5d1cbea5ebe575218774a7cfedbd3551f0033317",
+    "manifest": "src/MmoEngine.SimCore.Vehicles.Rapier/native/Cargo.toml"
+  },
+  "toolchains": {
+    "rust": "1.97.0"
+  },
+  "buildSettings": {
+    "defaultFeatures": false,
+    "features": ["dim3", "f32", "std", "enhanced-determinism"],
+    "profile": { "panic": "abort", "lto": "fat", "codegenUnits": 1, "optLevel": 3 },
+    "cargo": ["--locked"],
+    "targets": ["x86_64-unknown-linux-gnu", "wasm32-unknown-unknown"],
+    "libm": "=0.2.16"
+  },
+  "engineSettings": { "numSolverIterations": 4, "maxCcdSubsteps": 1, "ccdEnabled": true, "canSleep": false, "frictionCombineRule": "Average" },
+  "historyFreeMode": "fresh-physics-world-every-substep",
+  "nativeIdentity": "rapier 0.36.1 enhanced-determinism=1 simd=off f32 libm=0.2.16",
+  "identityInputs": [
+    "src/MmoEngine.SimCore.Vehicles.Rapier/native/Cargo.toml",
+    "src/MmoEngine.SimCore.Vehicles.Rapier/native/Cargo.lock",
+    "src/MmoEngine.SimCore.Vehicles.Rapier/native/rust-toolchain.toml",
+    "src/MmoEngine.SimCore.Vehicles.Rapier/MmoEngine.SimCore.Vehicles.Rapier.csproj"
+  ]
+}

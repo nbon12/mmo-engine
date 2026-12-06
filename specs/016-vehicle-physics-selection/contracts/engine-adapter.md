@@ -128,8 +128,9 @@ first `Begin`. `Load` and `Begin` may allocate; `Step` never does.
 ## Native ABI
 
 Jolt's shim (`src/MmoEngine.SimCore.Vehicles.Jolt/native/`, C++) exports these, and Rapier's follow-up
-shim the same. Every function is `extern "C"`, returns `int32`, and takes byte buffers; a negative return
-is an error code, with a UTF-8 message at the start of `out` when `outCap` allows.
+shim the same. Every function is `extern "C"`, returns `int32`, and takes byte buffers, each a pointer
+with an `int32` length (`inLen`) or capacity (`outCap`); a negative return is an error code, with a UTF-8
+message at the start of `out` when `outCap` allows.
 
 | Function | In | Out | Return |
 | --- | --- | --- | --- |

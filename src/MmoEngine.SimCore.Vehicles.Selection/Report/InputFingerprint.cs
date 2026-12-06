@@ -26,7 +26,7 @@ public sealed record StreamChecksum(string Path, string Checksum);
 /// way and compares.
 /// </summary>
 /// <remarks>
-/// An engine whose pin file is not committed (Jolt in slice 1, Rapier until its adapter lands) has a null fingerprint,
+/// An engine whose pin file is not committed (Jolt in slice 1, until its adapter lands) has a null fingerprint,
 /// as its candidate's <c>identity.fingerprint</c> is null; committing the pin file changes the fingerprint, which makes a
 /// record stale as it should. <see cref="ToJson"/> writes the members in the contract's order, <c>engines</c>,
 /// <c>vehicleRulesRevision</c>, <c>vehicleConfig</c>, <c>selectionConfig</c>, <c>streams</c>, with two-space indentation,

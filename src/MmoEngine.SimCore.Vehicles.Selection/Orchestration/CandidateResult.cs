@@ -1,3 +1,4 @@
+using MmoEngine.SimCore.Vehicles.Selection.FitCheck;
 using MmoEngine.SimCore.Vehicles.Selection.License;
 using MmoEngine.SimCore.Vehicles.Selection.Locks;
 using MmoEngine.SimCore.Vehicles.Selection.Report;
@@ -202,6 +203,12 @@ public sealed record CandidateResult
     /// <summary>Rapier's fit-check criteria that failed, in evaluation order (c, b, d, f, a, e); each a <c>FitCheckFailed</c> reason in every mode.</summary>
     public IReadOnlyList<string> FailedCriteria { get; init; } = [];
 
+    /// <summary>
+    /// Rapier's fit check (the report's <c>fitCheck</c>, phase 1): the input's verdicts when phase 1 ran, or every criterion
+    /// not evaluated with why phase 1 did not run; null for every other candidate (tasks.md T119).
+    /// </summary>
+    public FitCheckResult? FitCheck { get; init; }
+
     /// <summary>The build outcomes (the report's <c>builds[]</c>).</summary>
     public IReadOnlyList<BuildOutcome> Builds { get; init; } = [];
 
@@ -256,10 +263,40 @@ public sealed record FixtureInputResult(string Input, CandidateResult Result);
 /// <summary>
 /// A selection run's outcome: <see cref="ExitCode"/> (FR-037: 0 whenever every candidate has a status in every mode, 1
 /// when its report fails validation, 2 when the run cannot start), one <see cref="CandidateResult"/> per candidate, in
-/// the run's order, and the <see cref="Report"/> the run made (null when it did not start).
+/// the run's order, the <see cref="Report"/> the run made (null when it did not start) and its <see cref="Plan"/>.
 /// </summary>
 public sealed record SelectionRunResult(int ExitCode, IReadOnlyList<CandidateResult> Candidates)
 {
     /// <summary>The report the run made, whether or not it was written; null for a run that did not start.</summary>
     public SelectionReport? Report { get; init; }
+
+    /// <summary>
+    /// The orchestrator's schedule, one entry per candidate in the run's order, made once phase 1 has run and before
+    /// phase 2 (tasks.md T119); empty for a run that did not start.
+    /// </summary>
+    public IReadOnlyList<CandidatePlan> Plan { get; init; } = [];
 }
+
+/// <summary>
+/// One candidate's schedule (contracts/selection-report.md#fit-check; tasks.md T119): the phases planned for it, the US1
+/// scenarios its server-side phases run (the report's <c>checks[]</c> scenarios), the agreement checks (every mode's
+/// required builds) and the measurements. A phase the candidate later skips, because an earlier status decides every mode
+/// or the phase is not built yet in this slice, goes to its <see cref="CandidateResult.SkippedPhases"/> and stays here; a
+/// Rapier whose fit check failed plans <see cref="SelectionPhases.FitCheck"/> alone, with empty lists.
+/// </summary>
+public sealed record CandidatePlan(
+    string Candidate,
+    SelectionPhases Phases,
+    IReadOnlyList<string> Scenarios,
+    IReadOnlyList<PlannedBuild> Agreement,
+    IReadOnlyList<PlannedMeasurement> Measurements);
+
+/// <summary>A planned agreement check: a required build of a mode (FR-018).</summary>
+public sealed record PlannedBuild(string Mode, string Build);
+
+/// <summary>
+/// A planned measurement: <see cref="Measurement"/> <c>server</c> (FR-023, at <see cref="Vehicles"/>, no mode or runtime),
+/// or, per mode, <c>download</c> and <c>startup</c> (no runtime or vehicles) and <c>stepCost</c> in a
+/// <see cref="Runtime"/> (<c>node</c> or <c>chromium-worker</c>) at <see cref="Vehicles"/> (FR-024).
+/// </summary>
+public sealed record PlannedMeasurement(string Measurement, string? Mode, string? Runtime, int? Vehicles);

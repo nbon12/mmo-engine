@@ -403,7 +403,13 @@ Phase 1 reads the fit-check input that `SelectionRunOptions.FitCheckInput` names
 `vehicles fitcheck`'s output from tasks.md T175): `{"order", "criteria", "license"}`, where `order` and
 `criteria` are this report's `fitCheck` member and `license` is criterion (c)'s scan as `server` and
 `browser`, each in [license-scan.md](license-scan.md#output)'s output shape. The orchestration takes the
-verdicts as given. `fail-<x>.json` fails exactly criterion x and passes the other five, so `fail-c.json`'s
+verdicts as given. An input that cannot be read, or is not that shape (the order not c, b, d, f, a, e,
+criteria other than a to f, a verdict other than `pass` or `fail`, a criterion not evaluated that
+passes, blank evidence, or a target that is not a license result), stops the run before its first phase
+(exit 2). With no input, or with phase 1 left out of the run's phases, phase 1 does not run: Rapier's
+`fitCheck` holds each criterion as `fail`, `notEvaluated` true, with why, which adds no status reason (as
+a check that did not run adds none), and Rapier goes on with phase 2 as any candidate does, its
+`license` from phase 3 (tasks.md T119). `fail-<x>.json` fails exactly criterion x and passes the other five, so `fail-c.json`'s
 (a) and (e) pass, and only `fail-c.json`'s `license` blocks a component (`foldhash` `0.2.0` `Zlib` on both
 targets). `SelectionRunResult.Plan` is the schedule, one entry per candidate, made after phase 1 and before
 phase 2; a Rapier whose fit check failed plans phase 1 alone. `FitCheckOrchestrationTests`' remarks give

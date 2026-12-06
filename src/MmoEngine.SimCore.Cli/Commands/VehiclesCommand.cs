@@ -41,8 +41,8 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// (<see cref="EngineCatalog.Identity"/>) and exits 0. <c>--engine</c> takes one of
 /// <see cref="EngineCatalog.Names"/>, matched ordinally; another value, or none, is a usage error (exit 2)
 /// that names the value. A pin file or an identity input that cannot be read, or a refused pin file, prints
-/// <c>vehicles identity: &lt;engine&gt;: &lt;reason&gt;</c> on stderr and exits 2 (Jolt's and Rapier's pin files
-/// land with their adapters).
+/// <c>vehicles identity: &lt;engine&gt;: &lt;reason&gt;</c> on stderr and exits 2 (Jolt's pin file lands with its
+/// adapter).
 /// </para>
 /// <para>
 /// <c>vehicles checks --engine &lt;engine&gt; [--streams simcore/vehicles/streams/&lt;engine&gt;] [--content

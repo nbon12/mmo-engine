@@ -1,0 +1,56 @@
+{
+  "order": [
+    "c",
+    "b",
+    "d",
+    "f",
+    "a",
+    "e"
+  ],
+  "criteria": {
+    "a": {
+      "verdict": "pass",
+      "notEvaluated": false,
+      "evidence": "the shim builds against the crates.io API with no patch and exports every IVehicleEngine operation"
+    },
+    "b": {
+      "verdict": "pass",
+      "notEvaluated": false,
+      "evidence": "rapier3d =0.36.1 with enhanced-determinism, simd8 off, no [patch], every crate of Cargo.lock checksummed, every build command --locked"
+    },
+    "c": {
+      "verdict": "pass",
+      "notEvaluated": false,
+      "evidence": "cargo metadata of src/MmoEngine.SimCore.Vehicles.Rapier/native for both targets: server Pass and browser Pass, no component blocked"
+    },
+    "d": {
+      "verdict": "pass",
+      "notEvaluated": false,
+      "evidence": "no shared file references the Rapier library, namespace or adapter types, and the adapter compiles against IVehicleEngine"
+    },
+    "e": {
+      "verdict": "pass",
+      "notEvaluated": false,
+      "evidence": "the server and interp-prebuilt browser builds each finished within 15 minutes, and flat-accel-30hz ran to completion on both"
+    },
+    "f": {
+      "verdict": "fail",
+      "notEvaluated": false,
+      "evidence": "1612 non-blank lines of C#, Rust, scripts and glue in the adapter, over the bound of 1500"
+    }
+  },
+  "license": {
+    "server": {
+      "blocked": [],
+      "boundary": [],
+      "componentCount": 60,
+      "verdict": "Pass"
+    },
+    "browser": {
+      "blocked": [],
+      "boundary": [],
+      "componentCount": 60,
+      "verdict": "Pass"
+    }
+  }
+}

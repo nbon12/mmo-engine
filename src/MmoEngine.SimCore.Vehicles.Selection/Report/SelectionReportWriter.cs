@@ -20,8 +20,9 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// </summary>
 /// <remarks>
 /// <c>divergence</c> is the result's divergence results in order, each as <see cref="DivergenceResultJson"/> writes it
-/// (tasks.md T113), and empty for a candidate whose windowed runs did not run. Rapier's <c>fitCheck</c> is not written
-/// yet: tasks.md T119 fills it, so a report with a Rapier entry validates from T119 on. <c>browser[]</c> holds one entry per
+/// (tasks.md T113), and empty for a candidate whose windowed runs did not run. <c>fitCheck</c> is the result's
+/// <see cref="CandidateResult.FitCheck"/> as <see cref="FitCheck.FitCheckResult.Write"/> writes it, which only Rapier has
+/// (tasks.md T119), and null for every other entry. <c>browser[]</c> holds one entry per
 /// mode, in mode order: the result's measurement of the mode, or the mode unmeasured with <see cref="NoBrowserResult"/>.
 /// <c>serverReason</c> is null beside a measured <c>server</c>, and beside a null one the result's
 /// <see cref="CandidateResult.ServerReason"/>, or <see cref="NoServerResult"/> when it names none.
@@ -111,7 +112,16 @@ public static class SelectionReportWriter
         writer.WriteString("release", result.Identity?.Release);
         writer.WriteString("fingerprint", result.Identity?.Fingerprint);
         writer.WriteEndObject();
-        writer.WriteNull("fitCheck");
+        if (result.FitCheck is { } fitCheck)
+        {
+            writer.WritePropertyName("fitCheck");
+            fitCheck.Write(writer);
+        }
+        else
+        {
+            writer.WriteNull("fitCheck");
+        }
+
         WriteBuilds(writer, result);
         WriteLicense(writer, result);
         WriteChecks(writer, result);

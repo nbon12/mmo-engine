@@ -6,6 +6,8 @@ using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Vehicles.Fixture;
 using MmoEngine.SimCore.Vehicles.Selection.Allocation;
 using MmoEngine.SimCore.Vehicles.Selection.Config;
+using MmoEngine.SimCore.Vehicles.Selection.FitCheck;
+using MmoEngine.SimCore.Vehicles.Selection.License;
 using MmoEngine.SimCore.Vehicles.Selection.Locks;
 using MmoEngine.SimCore.Vehicles.Selection.Report;
 using MmoEngine.SimCore.Vehicles.Server;
@@ -23,7 +25,7 @@ public enum SelectionPhases
     /// <summary>No phase.</summary>
     None = 0,
 
-    /// <summary>Phase 1, Rapier's fit check (tasks.md T118).</summary>
+    /// <summary>Phase 1, Rapier's fit check (tasks.md T119).</summary>
     FitCheck = 1 << 0,
 
     /// <summary>Phase 2, the build outcomes (tasks.md T095).</summary>
@@ -113,6 +115,16 @@ public sealed class SelectionRunOptions
 
     /// <summary>The phases to run; every phase by default.</summary>
     public SelectionPhases Phases { get; init; } = SelectionPhases.All;
+
+    /// <summary>
+    /// The fit-check input phase 1 reads for the candidate whose engine is <c>rapier</c>
+    /// (contracts/selection-report.md#fit-check): a file of <c>{"order", "criteria", "license"}</c>, opened read-only, in
+    /// process, a committed fixture of <c>simcore/vehicles/fixtures/fitcheck/</c> in tests. Null gives phase 1 nothing to
+    /// read, so it does not run: Rapier's <c>fitCheck</c> is every criterion not evaluated with that reason, which adds no
+    /// status reason, and it goes on with phase 2 as any candidate does (tasks.md T119; T175's <c>vehicles fitcheck</c>
+    /// writes the input).
+    /// </summary>
+    public string? FitCheckInput { get; init; }
 
     /// <summary>
     /// How many candidates and status inputs run at once, one pool for both; 2 by default. Each phase's children are
@@ -283,6 +295,7 @@ public static partial class SelectionRun
         decimal tieBand;
         StatusInput[] inputs;
         LicenseInputs? licenseInputs = null;
+        FitCheckFile? fitCheckFile = null;
         try
         {
             fingerprint = InputFingerprint.Compute(root);
@@ -291,6 +304,11 @@ public static partial class SelectionRun
             if ((options.Phases & SelectionPhases.License) != 0)
             {
                 licenseInputs = LicenseInputs.Load(root);
+            }
+
+            if ((options.Phases & SelectionPhases.FitCheck) != 0 && options.FitCheckInput is { } fitCheckInput && options.Candidates.Any(IsRapier))
+            {
+                fitCheckFile = FitCheckFile.Read(fitCheckInput);
             }
         }
         catch (InvalidDataException ex)
@@ -313,12 +331,17 @@ public static partial class SelectionRun
             licenseInputs);
         Directory.CreateDirectory(context.Work);
 
+        // Phase 1, in process and first: Rapier's fit check, from which the plan is made before phase 2.
+        var fitChecks = options.Candidates.Select(candidate => FitCheckPhase(candidate, options.Phases, fitCheckFile)).ToArray();
+        CandidatePlan[] plan = [.. options.Candidates.Select((candidate, i) => PlanOf(candidate, options.Phases, fitChecks[i]))];
+
         var units = new List<RunUnit>();
-        units.AddRange(options.Candidates.Select(candidate => new RunUnit(candidate, Path.Combine(context.Work, candidate.Name), null)));
+        units.AddRange(options.Candidates.Select((candidate, i) => new RunUnit(candidate, Path.Combine(context.Work, candidate.Name), null, fitChecks[i])));
         units.AddRange(inputs.Where(input => !input.Skipped).Select(input => new RunUnit(
             new SelectionCandidate(input.Name, EngineCatalog.Fixture, input.Fault),
             Path.Combine(context.Work, InputsFolder, input.Name),
-            input)));
+            input,
+            null)));
         var results = new CandidateResult[units.Count];
         Parallel.For(
             0,
@@ -355,7 +378,7 @@ public static partial class SelectionRun
             $"selection: {candidates.Length} candidates, {inputResults.Length} status inputs, report {options.ReportPath ?? "none"}\n"));
         if (options.ReportPath is null)
         {
-            return new SelectionRunResult(0, candidates) { Report = report };
+            return new SelectionRunResult(0, candidates) { Report = report, Plan = plan };
         }
 
         var text = report.ToJson();
@@ -366,7 +389,7 @@ public static partial class SelectionRun
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
             stderr.Write($"{Name}: --out {options.ReportPath}: the report cannot be written ({ex.Message})\n");
-            return new SelectionRunResult(2, candidates) { Report = report };
+            return new SelectionRunResult(2, candidates) { Report = report, Plan = plan };
         }
 
         var problems = SelectionReportValidator.Validate(text);
@@ -375,7 +398,7 @@ public static partial class SelectionRun
             stdout.Write($"{problem}\n");
         }
 
-        return new SelectionRunResult(problems.Count == 0 ? 0 : 1, candidates) { Report = report };
+        return new SelectionRunResult(problems.Count == 0 ? 0 : 1, candidates) { Report = report, Plan = plan };
     }
 
     /// <summary>One line per mode: <c>&lt;label&gt; &lt;mode&gt;: &lt;status&gt; &lt;first reason&gt;</c>, nothing after a Qualified status.</summary>
@@ -528,14 +551,32 @@ public static partial class SelectionRun
             Browser = Unmeasured(MeasurementsNotBuilt),
             ParallelEvidence = ParallelEvidenceOf(candidate.Engine),
             VectorPin = VectorPinOf(candidate.Engine, context.Root),
+            FitCheck = unit.FitCheck?.FitCheck,
         };
+
+        if (unit.FitCheck is { } fitCheck)
+        {
+            if (!fitCheck.Ran)
+            {
+                result = result with { SkippedPhases = context.Phases & SelectionPhases.FitCheck };
+            }
+            else
+            {
+                result = result with { FailedCriteria = fitCheck.FitCheck.FailedCriteria, License = fitCheck.License! };
+                if (!fitCheck.FitCheck.Passed)
+                {
+                    return FitCheckFailed(result, context);
+                }
+            }
+        }
 
         if ((context.Phases & SelectionPhases.BuildOutcomes) != 0)
         {
             result = BuildOutcomes(unit, context, result);
         }
 
-        if ((context.Phases & SelectionPhases.License) != 0)
+        // Rapier's license is criterion (c)'s scan of both targets from phase 1, not a second scan.
+        if ((context.Phases & SelectionPhases.License) != 0 && unit.FitCheck is not { Ran: true })
         {
             result = LicensePhase(unit, context, result);
         }
@@ -1115,6 +1156,15 @@ public static partial class SelectionRun
         ];
     }
 
-    /// <summary>One candidate or status input of the run: its candidate, its folder under <c>--work</c> and, for a status input, the input.</summary>
-    private sealed record RunUnit(SelectionCandidate Candidate, string Work, StatusInput? Input);
+    /// <summary>
+    /// One candidate or status input of the run: its candidate, its folder under <c>--work</c>, for a status input the
+    /// input, and for Rapier its phase 1.
+    /// </summary>
+    private sealed record RunUnit(SelectionCandidate Candidate, string Work, StatusInput? Input, FitCheckOutcome? FitCheck);
+
+    /// <summary>
+    /// Rapier's phase 1: whether it <see cref="Ran"/>, its fit check (the input's verdicts, or every criterion not
+    /// evaluated with why it did not run) and, when it ran, criterion (c)'s scan of both targets, Rapier's license entry.
+    /// </summary>
+    private sealed record FitCheckOutcome(bool Ran, FitCheckResult FitCheck, IReadOnlyDictionary<string, LicenseResult>? License);
 }

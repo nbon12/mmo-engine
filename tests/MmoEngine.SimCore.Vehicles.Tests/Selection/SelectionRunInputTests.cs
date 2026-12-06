@@ -176,11 +176,11 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     private static readonly string[] RealCandidates = [EngineCatalog.Bepu, EngineCatalog.Jolt, EngineCatalog.Rapier];
 
     /// <summary>
-    /// The validation problems a full run's report has until tasks.md T119 gives Rapier its fit check: exactly Rapier's
-    /// missing <c>fitCheck</c> (the writer writes it null until then, plan.md's T094 decision). T119 empties this list, so
-    /// <see cref="AssertExitedZero"/> then holds every run that uses it to exit 0 with a report that validates.
+    /// The validation problems a full run's report has until tasks.md T119 gives Rapier its fit check, which was exactly
+    /// Rapier's missing <c>fitCheck</c> (the writer wrote it null until then, plan.md's T094 decision). T119 emptied this
+    /// list, so <see cref="AssertExitedZero"/> holds every run that uses it to exit 0 with a report that validates.
     /// </summary>
-    internal static readonly string[] ProblemsUntilT119 = ["candidates[2].fitCheck: is required for rapier"];
+    internal static readonly string[] ProblemsUntilT119 = [];
 
     private readonly SelectionRunInputRun _run;
 
