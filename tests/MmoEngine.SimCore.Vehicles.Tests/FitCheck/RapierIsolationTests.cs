@@ -109,6 +109,117 @@ public sealed class RapierIsolationTests
     }
 
     /// <summary>
+    /// The adapter-half rows of <see cref="IsolationCriterionFailsWhenTheAdapterLeavesTheInterface"/>: each changes one
+    /// file of a copy's adapter so that it is no longer built against the core's interfaces alone, and gives the problem
+    /// criterion (d) names (after <see cref="ProjectFile"/> for a project change).
+    /// </summary>
+    public static TheoryData<string> AdapterChangeRows => [.. AdapterChanges.Keys];
+
+    /// <summary>The adapter's project file, repository-relative with <c>/</c>.</summary>
+    private const string ProjectFile = RapierRepositoryCopy.AdapterDirectory + "/MmoEngine.SimCore.Vehicles.Rapier.csproj";
+
+    private const string CoreReference = @"..\MmoEngine.SimCore\MmoEngine.SimCore.csproj";
+
+    private const string BepuReference = @"..\MmoEngine.SimCore.Vehicles.Bepu\MmoEngine.SimCore.Vehicles.Bepu.csproj";
+
+    private const string AnalyzerReference = @"..\MmoEngine.SimCore.Analyzers\MmoEngine.SimCore.Analyzers.csproj";
+
+    /// <summary>The adapter's project line before which a row adds a reference.</summary>
+    private const string ExemptionLine = "<CompilerVisibleProperty Include=\"MmoDeterminismExemption\" />";
+
+    private static readonly Dictionary<string, AdapterChange> AdapterChanges = new(StringComparer.Ordinal)
+    {
+        ["bepu-project-reference"] = new(
+            "MmoEngine.SimCore.Vehicles.Rapier.csproj",
+            $"<ProjectReference Include=\"{CoreReference}\" />",
+            $"<ProjectReference Include=\"{CoreReference}\" /><ProjectReference Include=\"{BepuReference}\" />",
+            $"{ProjectFile} references [{CoreReference}, {BepuReference}], not only the core {CoreReference}"),
+        ["core-reference-removed"] = new(
+            "MmoEngine.SimCore.Vehicles.Rapier.csproj",
+            $"<ProjectReference Include=\"{CoreReference}\" />",
+            string.Empty,
+            $"{ProjectFile} references [], not only the core {CoreReference}"),
+        ["package-reference"] = new(
+            "MmoEngine.SimCore.Vehicles.Rapier.csproj",
+            ExemptionLine,
+            ExemptionLine + "<PackageReference Include=\"x\" Version=\"1.0.0\" />",
+            $"{ProjectFile} references PackageReference x, more than the core"),
+        ["assembly-reference"] = new(
+            "MmoEngine.SimCore.Vehicles.Rapier.csproj",
+            ExemptionLine,
+            ExemptionLine + "<Reference Include=\"y\" />",
+            $"{ProjectFile} references Reference y, more than the core"),
+        ["framework-reference"] = new(
+            "MmoEngine.SimCore.Vehicles.Rapier.csproj",
+            ExemptionLine,
+            ExemptionLine + "<FrameworkReference Include=\"Microsoft.AspNetCore.App\" />",
+            $"{ProjectFile} references FrameworkReference Microsoft.AspNetCore.App, more than the core"),
+        ["another-analyzer"] = new(
+            "MmoEngine.SimCore.Vehicles.Rapier.csproj",
+            $"Include=\"{AnalyzerReference}\"",
+            $"Include=\"{BepuReference}\"",
+            $"{ProjectFile} loads {BepuReference} as an analyzer, not only the determinism analyzer"),
+        ["engine-leaves-the-interface"] = new(
+            "RapierEngine.cs",
+            "class RapierEngine : IVehicleEngine",
+            "class RapierEngine : System.IDisposable",
+            $"no class RapierEngine in {RapierRepositoryCopy.AdapterDirectory} declares IVehicleEngine"),
+        ["factory-leaves-the-interface"] = new(
+            "RapierEngineFactory.cs",
+            "class RapierEngineFactory : IVehicleEngineFactory",
+            "class RapierEngineFactory",
+            $"no class RapierEngineFactory in {RapierRepositoryCopy.AdapterDirectory} declares IVehicleEngineFactory"),
+        ["project-missing"] = new("MmoEngine.SimCore.Vehicles.Rapier.csproj", null, null, $"{ProjectFile} does not exist"),
+        ["project-not-xml"] = new("MmoEngine.SimCore.Vehicles.Rapier.csproj", null, "<Project", $"{ProjectFile} cannot be read: "),
+    };
+
+    /// <summary>
+    /// contracts/selection-report.md#fit-check, criterion (d)'s second half ("the adapter compiling against
+    /// <c>IVehicleEngine</c>"), as <c>IsolationCriterion</c> reads it from the adapter's committed files. Given a copy of
+    /// the shared files and the adapter whose shared files reference no Rapier name, with one change to the adapter (the
+    /// row's): a Bepu project reference beside the core's, the core's reference removed, a package, assembly or framework
+    /// reference, another project loaded as the analyzer, <c>RapierEngine</c> no longer declaring <c>IVehicleEngine</c> or
+    /// <c>RapierEngineFactory</c> no longer declaring <c>IVehicleEngineFactory</c>, the project removed, or a project that
+    /// is not XML, When <c>IsolationCriterion.Evaluate</c> runs on the copy, Then criterion <c>"d"</c> is evaluated and
+    /// fails, its evidence holding the row's problem, and no shared-file reference to Rapier (so the adapter's half alone
+    /// fails it).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(AdapterChangeRows))]
+    public void IsolationCriterionFailsWhenTheAdapterLeavesTheInterface(string row)
+    {
+        var change = AdapterChanges[row];
+        using var copy = RapierRepositoryCopy.Create("fit-check-isolation-adapter");
+        var path = RapierRepositoryCopy.Combine(copy.Path, RapierRepositoryCopy.AdapterDirectory + "/" + change.File);
+        Assert.True(File.Exists(path), $"{row}: {change.File} is not in the copy's adapter");
+        if (change.Old is { } old)
+        {
+            var text = File.ReadAllText(path, Encoding.UTF8);
+            var at = text.IndexOf(old, StringComparison.Ordinal);
+            Assert.True(
+                at >= 0 && text.IndexOf(old, at + old.Length, StringComparison.Ordinal) < 0,
+                $"{row}: {change.File} must hold {old} exactly once for the change");
+            File.WriteAllText(path, string.Concat(text.AsSpan(0, at), change.New, text.AsSpan(at + old.Length)), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        else if (change.New is { } replacement)
+        {
+            File.WriteAllText(path, replacement, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        }
+        else
+        {
+            File.Delete(path);
+        }
+
+        var found = RapierRepositoryCopy.References(copy.Path);
+        var result = IsolationCriterion.Evaluate(copy.Path);
+
+        Assert.True(found.Count == 0, $"{row}: the copy's shared files reference Rapier:{Environment.NewLine}{string.Join(Environment.NewLine, found)}");
+        AssertEvaluated(result, row, passes: false);
+        Assert.True(result.Evidence.Contains(change.Problem, StringComparison.Ordinal), $"{row}: criterion (d)'s evidence does not hold \"{change.Problem}\": \"{result.Evidence}\"");
+        Assert.DoesNotContain("references Rapier (", result.Evidence, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// contracts/selection-report.md#fit-check, criterion (d)'s second half ("the adapter compiling against
     /// <c>IVehicleEngine</c>"), and the shared interface unchanged (contracts/engine-adapter.md#interface). Given the
     /// committed Rapier project and the assembly the build compiled from it, Then the project references exactly the
@@ -168,6 +279,13 @@ public sealed class RapierIsolationTests
             DeclaredMembers(typeof(IVehicleEngineFactory)));
         Assert.Empty(typeof(IVehicleEngineFactory).GetInterfaces());
     }
+
+    /// <summary>
+    /// One change to the copy's adapter: in <see cref="File"/> (adapter-relative), <see cref="Old"/> replaced once by
+    /// <see cref="New"/>; with no <see cref="Old"/>, the file written as <see cref="New"/>, or deleted when that is null
+    /// too. <see cref="Problem"/> is the text criterion (d)'s evidence holds.
+    /// </summary>
+    private sealed record AdapterChange(string File, string? Old, string? New, string Problem);
 
     private static void AssertEvaluated(CriterionResult result, string row, bool passes)
     {

@@ -282,7 +282,8 @@ public sealed record SelectionRunResult(int ExitCode, IReadOnlyList<CandidateRes
 /// scenarios its server-side phases run (the report's <c>checks[]</c> scenarios), the agreement checks (every mode's
 /// required builds) and the measurements. A phase the candidate later skips, because an earlier status decides every mode
 /// or the phase is not built yet in this slice, goes to its <see cref="CandidateResult.SkippedPhases"/> and stays here; a
-/// Rapier whose fit check failed plans <see cref="SelectionPhases.FitCheck"/> alone, with empty lists.
+/// Rapier whose fit check failed plans <see cref="SelectionPhases.FitCheck"/> alone, and one whose phase 1 did not run
+/// the run's <see cref="SelectionPhases.FitCheck"/> and <see cref="SelectionPhases.License"/>, with empty lists.
 /// </summary>
 public sealed record CandidatePlan(
     string Candidate,

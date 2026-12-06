@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
 using MmoEngine.SimCore.Tests.Support;
+using MmoEngine.SimCore.Vehicles.Selection.FitCheck;
 using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 using MmoEngine.SimCore.Vehicles.Selection.Report;
 using MmoEngine.SimCore.Vehicles.Server;
@@ -29,10 +30,13 @@ namespace MmoEngine.SimCore.Vehicles.Tests.FitCheck;
 /// </para>
 /// <list type="bullet">
 /// <item><c>SelectionRunOptions</c> gains init-only <c>string? FitCheckInput</c>: the fit-check input file phase 1 reads
-/// for the candidate whose engine is <c>rapier</c>, opened read-only, in process (phase 1 starts no child process). These
-/// tests always name one of the committed fixtures; what a null input means (the shared run of
-/// <c>SelectionRunInputTests</c> names none, and its report must still carry Rapier's <c>fitCheck</c>) is T119's to
-/// settle and document, and tasks.md T175 replaces the input with <c>vehicles fitcheck</c>.</item>
+/// for the candidate whose engine is <c>rapier</c>, opened read-only, in process (phase 1 starts no child process). The
+/// scenario tests name one of the committed fixtures, and tasks.md T175 replaces the input with <c>vehicles fitcheck</c>.
+/// T119 settled the rest, which <see cref="WithoutPhaseOneRapierIsNotTestedWithEveryCriterion"/> and the malformed-input
+/// tests pin: with no input, or with phase 1 left out of the run's phases, phase 1 does not run, every criterion is a
+/// fail, not evaluated, and Rapier is NotTested (<c>FitCheckFailed</c>) in every mode, since a fit check that did not
+/// run passed none of the six (FR-030); an input that cannot be read or is not the contract's shape stops the run
+/// before its first phase with exit 2.</item>
 /// <item>A fit-check input, <c>simcore/vehicles/fixtures/fitcheck/&lt;name&gt;.json</c>, is
 /// <c>{"order": ["c","b","d","f","a","e"], "criteria": {"a": {"verdict", "notEvaluated", "evidence"}, …, "f": …},
 /// "license": {"server": &lt;license result&gt;, "browser": &lt;license result&gt;}}</c>: <c>order</c> and
@@ -61,15 +65,20 @@ namespace MmoEngine.SimCore.Vehicles.Tests.FitCheck;
 /// <c>download</c>, <c>startup</c> or <c>stepCost</c>), <c>string? Mode</c>, <c>string? Runtime</c> (<c>node</c> or
 /// <c>chromium-worker</c>) and <c>int? Vehicles</c>.</item>
 /// <item>The plan's rules. <c>Phases</c> is the options' phases, <c>FitCheck</c> kept for Rapier only and taken out for
-/// every other candidate; a Rapier whose fit check failed has <c>FitCheck</c> alone and empty lists. <c>Scenarios</c> is
+/// every other candidate; a Rapier whose fit check failed has <c>FitCheck</c> alone and empty lists, and one whose phase 1
+/// did not run the run's <c>FitCheck</c> and <c>License</c> and empty lists. <c>Scenarios</c> is
 /// US1 scenarios 1 to 11 when <c>ServerChecks</c> is planned, then <c>US1.12</c> when <c>LockTest</c> is: the report's
 /// <c>checks[]</c> scenarios. <c>Agreement</c>, when <c>Agreement</c> is planned, is every mode in the report's mode order
 /// with each of its required builds in FR-018's order. <c>Measurements</c>, when <c>Measurements</c> is planned, is FR-023's
 /// server benchmarks at 1, 16, 64 and 256 vehicles (mode and runtime null) and, per mode, FR-024's <c>download</c> and
 /// <c>startup</c> (runtime and vehicles null) and <c>stepCost</c> in <c>node</c> and <c>chromium-worker</c> at 1, 16 and
-/// 64 vehicles, each once (these tests compare them as a set). The plan is the schedule: a phase a candidate later skips
-/// (an earlier status decides every mode, or the phase is not built yet in this slice) goes to its
-/// <c>SkippedPhases</c> and stays in its plan.</item>
+/// 64 vehicles, each once (these tests compare them as a set). A phase a candidate later skips (an earlier status
+/// decides every mode, or the phase is not built yet in this slice) goes to its <c>SkippedPhases</c> and stays in its
+/// plan. The plan is derived from the run's phases by the rules the run's phases follow, so scenario 3's scenario and
+/// agreement halves are checked against the children and agreement runner calls the run makes, not the plan alone; its
+/// measurement half has no run to check until the measurement phase exists (tasks.md T170), so it is planned for slice 2
+/// (tasks.md T168a, <c>SelectionRunMeasurementTests.RapierIsMeasuredLikeBepuAndJolt</c>), and here only the plan's
+/// measurements are compared.</item>
 /// </list>
 /// <para>
 /// Every run here goes through <c>SelectionRun.Run</c> with in-process fakes (<see cref="PhaseFakes"/>,
@@ -146,6 +155,41 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
 
     /// <summary>The phases of scenario 3's fakes run: every phase but the build outcomes.</summary>
     private const SelectionPhases FakedPhases = SelectionPhases.All & ~SelectionPhases.BuildOutcomes;
+
+    /// <summary>The row of a run given no fit-check input.</summary>
+    private const string NoInput = "no-input";
+
+    /// <summary>The row of a run whose phases leave out the fit check.</summary>
+    private const string PhaseLeftOut = "phase-left-out";
+
+    /// <summary>The malformed row of an input that is not JSON.</summary>
+    private const string NotJson = "not-json";
+
+    /// <summary>The malformed row of an input path with no file.</summary>
+    private const string MissingFile = "missing-file";
+
+    /// <summary>
+    /// <c>all-pass.json</c> with one change each, and the problem <c>FitCheckFile.Read</c> names after
+    /// <c>the fit-check input &lt;path&gt; cannot be read: </c>.
+    /// </summary>
+    private static readonly Dictionary<string, MalformedInput> MalformedInputs = new(StringComparer.Ordinal)
+    {
+        ["order-reversed"] = new(
+            input => input["order"] = new JsonArray([.. Enumerable.Reverse(CriterionOrder).Select(criterion => (JsonNode)criterion)]),
+            "order: must be [\"c\",\"b\",\"d\",\"f\",\"a\",\"e\"]"),
+        ["criterion-g-added"] = new(input => input["criteria"]!["g"] = input["criteria"]!["a"]!.DeepClone(), "criteria: \"g\" is not a member"),
+        ["criterion-f-removed"] = new(input => input["criteria"]!.AsObject().Remove("f"), "criteria: missing f"),
+        ["verdict-maybe"] = new(input => input["criteria"]!["c"]!["verdict"] = "maybe", "criteria.c.verdict: must be \"pass\" or \"fail\""),
+        ["not-evaluated-pass"] = new(
+            input => input["criteria"]!["a"]!["notEvaluated"] = true,
+            "criteria.a: a criterion that was not evaluated is a fail, never a pass"),
+        ["blank-evidence"] = new(input => input["criteria"]!["b"]!["evidence"] = " ", "criteria.b.evidence: must be a non-blank string"),
+        ["license-target-a-string"] = new(input => input["license"]!["server"] = "Pass", "license.server: must be a license result object"),
+        ["license-target-without-verdict"] = new(
+            input => input["license"]!["browser"]!.AsObject().Remove("verdict"),
+            "license.browser: verdict: must be a non-empty string"),
+        ["member-not-in-the-shape"] = new(input => input["extra"] = 1, "the input: \"extra\" is not a member"),
+    };
 
     private readonly FitCheckOrchestrationRuns _runs;
 
@@ -311,7 +355,8 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     /// a full candidate (no <c>FitCheckFailed</c>, not NotTested, its report <c>fitCheck</c> the input's) and the plan lists
     /// for Rapier exactly the phases, scenarios (US1.1 to US1.12), agreement checks (every mode's required builds) and
     /// measurements (the server at 1, 16, 64 and 256 vehicles; per mode download, startup and step cost in node and
-    /// chromium-worker at 1, 16 and 64) it lists for Bepu and Jolt, phase 1 being Rapier's alone. And When Bepu, Jolt and
+    /// chromium-worker at 1, 16 and 64) it lists for Bepu and Jolt, phase 1 being Rapier's alone (no measurement runs in
+    /// slice 1, so the measurement half is the plan's alone here; the run's is tasks.md T168a's, in slice 2). And When Bepu, Jolt and
     /// Rapier run with every phase but the build outcomes, the phases answered by in-process fakes, Then the plan is the
     /// same again; Rapier's children and agreement runner calls are Bepu's and Jolt's (each with its own engine and work
     /// folder: server checks, lock test, allocation evidence, agreement prepare and compare, and divergence per mode); all
@@ -415,6 +460,194 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
         AssertReportStatuses(rapier, nameof(CandidateStatus.Qualified), new JsonArray(), "the fakes run");
     }
 
+    /// <summary>The runs in which phase 1 does not run: no input with every phase, and phase 1 left out of the phases.</summary>
+    public static TheoryData<string> NotRunRows => [NoInput, PhaseLeftOut];
+
+    /// <summary>The malformed fit-check inputs, one per rule of contracts/selection-report.md#fit-check's input shape.</summary>
+    public static TheoryData<string> MalformedRows => [.. MalformedInputs.Keys, NotJson, MissingFile];
+
+    /// <summary>The malformed inputs <see cref="AMalformedFitCheckInputStopsTheRunBeforeItsFirstPhase"/> runs end to end.</summary>
+    public static TheoryData<string> MalformedRunRows => ["order-reversed", MissingFile];
+
+    /// <summary>
+    /// FR-030 ("Rapier is a full candidate only if all six pass. Otherwise it is NotTested (<c>FitCheckFailed</c>).") when
+    /// phase 1 does not run (contracts/selection-report.md#fit-check; tasks.md T119). Given the default candidates with
+    /// every phase and no fit-check input (<c>no-input</c>), or with every phase but the fit check and an input that is not
+    /// JSON (<c>phase-left-out</c>, so reading it would stop the run with exit 2), and the outcome files and fakes of the
+    /// class's runs, When <c>SelectionRun</c> runs, Then it exits 0 with a report that validates; Rapier's report
+    /// <c>fitCheck</c> is the order c, b, d, f, a, e with every criterion <c>fail</c>, not evaluated, its evidence exactly
+    /// <c>SelectionRun.FitCheckNoInput</c> or <c>SelectionRun.FitCheckNotRun</c>; its <c>FailedCriteria</c> is all six in
+    /// that order, and in every mode it is NotTested with exactly the six <c>FitCheckFailed</c> reasons in that order,
+    /// criterion c first (on its status line and in the report); its <c>license</c> is phase 3's scan of its build outputs,
+    /// of which there are none (Pass on both targets with no component); it has no build, and its twelve checks are
+    /// <c>NotRun</c> with <c>skipped: NotTested decides every mode</c>; its skipped phases are the run's but the license
+    /// scan; its plan is the run's fit check and license phases with empty lists; no child process or agreement runner call
+    /// names it; and each other candidate is decided as usual, its report entry, plan and children those it has in the
+    /// <c>all-pass</c> run.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NotRunRows))]
+    public void WithoutPhaseOneRapierIsNotTestedWithEveryCriterion(string row)
+    {
+        using var directory = TempDirectories.Create("fitcheck-" + row);
+        string? inputPath = null;
+        var phases = SelectionPhases.All;
+        var evidence = SelectionRun.FitCheckNoInput;
+        if (row == PhaseLeftOut)
+        {
+            inputPath = directory.Combine("not-json.json");
+            File.WriteAllText(inputPath, "{ \"order\": ", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+            phases &= ~SelectionPhases.FitCheck;
+            evidence = SelectionRun.FitCheckNotRun;
+        }
+
+        var run = FitCheckOrchestrationRuns.Run(directory, row, inputPath, phases);
+        var baseline = _runs.Of(AllPass);
+
+        AssertRunEnded(run);
+        var rapier = ResultOf(run, EngineCatalog.Rapier);
+        Assert.Equal(CriterionOrder, rapier.FailedCriteria);
+        var expected = new JsonArray([.. CriterionOrder.Select(criterion => (JsonNode)new JsonObject
+        {
+            ["code"] = StatusTable.FitCheckFailed,
+            ["details"] = CriterionDetails(criterion),
+        })]);
+        var lines = Lines(run.Stdout);
+        foreach (var mode in Modes)
+        {
+            var status = StatusTable.Decide(rapier, mode);
+            Assert.Equal(CandidateStatus.NotTested, status.Status);
+            Assert.True(
+                JsonNode.DeepEquals(expected, Reasons(status.Reasons)),
+                $"rapier {mode} in the {row} run: reasons {Reasons(status.Reasons).ToJsonString()}, not {expected.ToJsonString()}");
+            Assert.Contains(
+                $"{EngineCatalog.Rapier} {mode}: {nameof(CandidateStatus.NotTested)} {StatusTable.FitCheckFailed} {CriterionDetails("c").ToJsonString()}",
+                lines);
+        }
+
+        var entry = EntryOf(run.Report, EngineCatalog.Rapier);
+        AssertReportStatuses(entry, nameof(CandidateStatus.NotTested), expected, row);
+        var criteria = new JsonObject();
+        foreach (var criterion in CriterionOrder.Order(StringComparer.Ordinal))
+        {
+            criteria[criterion] = new JsonObject { ["verdict"] = "fail", ["notEvaluated"] = true, ["evidence"] = evidence };
+        }
+
+        var fitCheck = new JsonObject { ["order"] = new JsonArray([.. CriterionOrder.Select(criterion => (JsonNode)criterion)]), ["criteria"] = criteria };
+        AssertDeepEqual(fitCheck, entry["fitCheck"], $"rapier's report fitCheck in the {row} run");
+        foreach (var target in LicenseTargets)
+        {
+            var scanned = new JsonObject { ["blocked"] = new JsonArray(), ["boundary"] = new JsonArray(), ["componentCount"] = 0, ["verdict"] = "Pass" };
+            AssertDeepEqual(scanned, entry["license"]![target], $"rapier's report license.{target} in the {row} run");
+        }
+
+        AssertDeepEqual(new JsonArray(), entry["builds"], $"rapier's report builds in the {row} run");
+        Assert.Equal(ExpectedScenarios, rapier.Checks.Select(check => check.Scenario));
+        Assert.All(rapier.Checks, check => Assert.True(
+            check.Verdict == CheckVerdict.NotRun && check.NotRunReason == "skipped: NotTested decides every mode",
+            $"rapier's {check.Scenario} in the {row} run is {check.Verdict} ({check.NotRunReason})"));
+        Assert.Equal(phases & ~SelectionPhases.License, rapier.SkippedPhases);
+
+        var plan = PlanOf(run, EngineCatalog.Rapier);
+        Assert.Equal(phases & (SelectionPhases.FitCheck | SelectionPhases.License), plan.Phases);
+        Assert.Empty(plan.Scenarios);
+        Assert.Empty(plan.Agreement);
+        Assert.Empty(plan.Measurements);
+        Assert.DoesNotContain(run.Requests, request => request.Candidate == EngineCatalog.Rapier);
+        Assert.DoesNotContain(run.RunnerRequests, request => request.Candidate == EngineCatalog.Rapier);
+
+        foreach (var other in OtherCandidates)
+        {
+            AssertDeepEqual(EntryOf(baseline.Report, other), EntryOf(run.Report, other), $"{other}'s report entry in the {row} run against all-pass.json");
+            Assert.Equal(Describe(PlanOf(baseline, other)), Describe(PlanOf(run, other)));
+            Assert.Equal(Children(baseline, other), Children(run, other));
+        }
+    }
+
+    /// <summary>
+    /// contracts/selection-report.md#fit-check: "An input that cannot be read, or is not that shape (the order not c, b, d,
+    /// f, a, e, criteria other than a to f, a verdict other than <c>pass</c> or <c>fail</c>, a criterion not evaluated that
+    /// passes, blank evidence, or a target that is not a license result), stops the run before its first phase (exit 2)."
+    /// Given a copy of <c>all-pass.json</c> with the row's one change (or a file that is not JSON, or no file), When
+    /// <c>FitCheckFile.Read</c> reads it, Then it is refused with an <c>InvalidDataException</c> whose message is exactly
+    /// <c>the fit-check input &lt;path&gt; cannot be read: &lt;problem&gt;</c>, the problem naming the member and its rule
+    /// (for the file that is not JSON and the missing file, the parser's and the system's own text after that prefix).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MalformedRows))]
+    public void AMalformedFitCheckInputIsRefusedWithItsProblem(string row)
+    {
+        using var directory = TempDirectories.Create("fitcheck-malformed");
+        var path = WriteMalformed(directory, row);
+
+        var refused = Assert.Throws<InvalidDataException>(() => FitCheckFile.Read(path));
+
+        var prefix = $"the fit-check input {path} cannot be read: ";
+        if (MalformedInputs.TryGetValue(row, out var malformed))
+        {
+            Assert.Equal(prefix + malformed.Problem, refused.Message);
+        }
+        else
+        {
+            Assert.StartsWith(prefix, refused.Message, StringComparison.Ordinal);
+            Assert.True(refused.Message.Length > prefix.Length, $"{row}: the refusal names no problem: {refused.Message}");
+        }
+    }
+
+    /// <summary>
+    /// The same refusal through the run: Given the default candidates with every phase, the class's fakes, a report path
+    /// and the row's malformed input, When <c>SelectionRun</c> runs, Then it exits 2 before its first phase: stdout is
+    /// empty, stderr is exactly one line, <c>vehicles select run: the fit-check input &lt;path&gt; cannot be read:
+    /// &lt;problem&gt;</c> (the problem the row's <see cref="AMalformedFitCheckInputIsRefusedWithItsProblem"/> row gives, or
+    /// for the missing file any text after that prefix); the result has no candidate, no plan and no report; no child
+    /// process or agreement runner call was made; and neither the work directory nor the report file was created.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MalformedRunRows))]
+    public void AMalformedFitCheckInputStopsTheRunBeforeItsFirstPhase(string row)
+    {
+        using var directory = TempDirectories.Create("fitcheck-malformed-run");
+        var path = WriteMalformed(directory, row);
+        var fakes = new PhaseFakes();
+        var runner = new RecordingAgreementRunner();
+        var work = directory.Combine("work");
+        var reportPath = directory.Combine("report.json");
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var options = new SelectionRunOptions
+        {
+            RepositoryRoot = RepoPaths.Root,
+            WorkDirectory = work,
+            RunnerClass = SelectionRunInputTests.RunnerClass,
+            ReportPath = reportPath,
+            AgreementRunner = runner,
+            FitCheckInput = path,
+        };
+
+        var result = SelectionRun.Run(options, fakes, stdout, stderr);
+
+        Assert.True(result.ExitCode == 2, $"the run with {row} exited {result.ExitCode}, not 2; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(string.Empty, stdout.ToString());
+        var refusal = Assert.Single(Lines(stderr.ToString()));
+        var prefix = $"vehicles select run: the fit-check input {path} cannot be read: ";
+        if (MalformedInputs.TryGetValue(row, out var malformed))
+        {
+            Assert.Equal(prefix + malformed.Problem, refusal);
+        }
+        else
+        {
+            Assert.StartsWith(prefix, refusal, StringComparison.Ordinal);
+        }
+
+        Assert.Empty(result.Candidates);
+        Assert.Empty(result.Plan);
+        Assert.Null(result.Report);
+        Assert.Empty(fakes.Requests);
+        Assert.Empty(runner.Requests);
+        Assert.False(Directory.Exists(work), $"the run with {row} created its work directory");
+        Assert.False(File.Exists(reportPath), $"the run with {row} wrote a report");
+    }
+
     /// <summary>The path of the committed fit-check input <paramref name="name"/>.</summary>
     internal static string InputPath(string name) => RepoPaths.Combine("simcore", "vehicles", "fixtures", "fitcheck", name + ".json");
 
@@ -438,6 +671,30 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
                 ["fingerprint"] = fingerprint,
             });
         }
+    }
+
+    /// <summary>
+    /// The malformed input of <paramref name="row"/> in <paramref name="directory"/>: <c>all-pass.json</c>, read-only, with
+    /// the row's change; text that is not JSON; or, for the missing file, a path with no file. Returns its path.
+    /// </summary>
+    private static string WriteMalformed(TempDirectory directory, string row)
+    {
+        var path = directory.Combine(row + ".json");
+        if (row == MissingFile)
+        {
+            return path;
+        }
+
+        var text = "{ \"order\": ";
+        if (row != NotJson)
+        {
+            var input = ReadInput(AllPass);
+            MalformedInputs[row].Mutate(input);
+            text = input.ToJsonString();
+        }
+
+        File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        return path;
     }
 
     /// <summary>The committed input <paramref name="name"/>, read-only.</summary>
@@ -689,6 +946,9 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     private static string[] Lines(string text) =>
         [.. text.Split('\n').Select(line => line.TrimEnd('\r')).Where(line => line.Length > 0)];
 
+    /// <summary>A malformed input's change to <c>all-pass.json</c> and the problem its refusal names.</summary>
+    private sealed record MalformedInput(Action<JsonObject> Mutate, string Problem);
+
     /// <summary>
     /// The selection run's children, answered in process with a passing, engine-neutral result (see the class remarks);
     /// every request is recorded in the order the run made it.
@@ -835,10 +1095,12 @@ public sealed class FitCheckOrchestrationRuns : IDisposable
         }
     }
 
-    private FitCheckRun Start(string input)
+    /// <summary>
+    /// A run made in <paramref name="directory"/> as this class makes its runs, but with <paramref name="inputPath"/> as
+    /// the fit-check input (none when null) and <paramref name="phases"/>; <paramref name="name"/> names it in messages.
+    /// </summary>
+    internal static FitCheckRun Run(TempDirectory directory, string name, string? inputPath, SelectionPhases phases)
     {
-        var directory = TempDirectories.Create("fitcheck-" + input);
-        _directories.Enqueue(directory);
         var engines = directory.Combine("engines");
         var publish = directory.Combine("publish");
         SelectionRunInputTests.WriteBuiltOutcomes(engines, publish, SelectionRunInputTests.FixtureFingerprint());
@@ -858,13 +1120,21 @@ public sealed class FitCheckOrchestrationRuns : IDisposable
             PublishDirectory = publish,
             ReportPath = reportPath,
             AgreementRunner = runner,
-            FitCheckInput = FitCheckOrchestrationTests.InputPath(input),
+            Phases = phases,
+            FitCheckInput = inputPath,
         };
 
         var result = SelectionRun.Run(options, fakes, stdout, stderr);
 
         var report = result.Report is { } made ? JsonNode.Parse(made.ToJson())!.AsObject() : new JsonObject();
-        return new FitCheckRun(input, result, report, reportPath, work, stdout.ToString(), stderr.ToString(), fakes.Requests, runner.Requests);
+        return new FitCheckRun(name, result, report, reportPath, work, stdout.ToString(), stderr.ToString(), fakes.Requests, runner.Requests);
+    }
+
+    private FitCheckRun Start(string input)
+    {
+        var directory = TempDirectories.Create("fitcheck-" + input);
+        _directories.Enqueue(directory);
+        return Run(directory, input, FitCheckOrchestrationTests.InputPath(input), SelectionPhases.All);
     }
 }
 

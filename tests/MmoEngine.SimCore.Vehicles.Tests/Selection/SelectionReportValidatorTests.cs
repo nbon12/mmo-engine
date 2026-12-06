@@ -584,6 +584,21 @@ public sealed partial class SelectionReportValidatorTests
         ["rapier-with-five-criteria"] = new(r => Remove(r, "candidates[2].fitCheck.criteria.e"), "candidates[2].fitCheck.criteria: has no criterion e"),
         ["rapier-without-a-fit-check"] = new(r => Set(r, "candidates[2].fitCheck", null), "candidates[2].fitCheck: is required for rapier"),
 
+        // Rapier's statuses agree with its fit check (FR-030: a full candidate only when all six criteria pass).
+        ["rapier-qualified-with-a-failed-criterion"] = new(
+            r =>
+            {
+                Set(r, "candidates[2].statuses[1].status", "Qualified");
+                Set(r, "candidates[2].statuses[1].reasons", new JsonArray());
+            },
+            "candidates[2].statuses[1].reasons: must start with FitCheckFailed naming criterion \"c\", the first criterion fitCheck fails (FR-030)"),
+        ["rapier-first-reason-not-its-first-failed-criterion"] = new(
+            r => Set(r, "candidates[2].fitCheck.criteria.c", Criterion("pass", notEvaluated: false, "no component blocked on server or browser")),
+            "candidates[2].statuses[0].reasons: must start with FitCheckFailed naming criterion \"a\", the first criterion fitCheck fails (FR-030)"),
+        ["rapier-fit-check-reason-for-a-passing-criterion"] = new(
+            r => Node(r, "candidates[2].statuses[2].reasons").AsArray().Insert(1, Reason("FitCheckFailed", new JsonObject { ["criterion"] = "b" })),
+            "candidates[2].statuses[2].reasons[1].details.criterion: is \"b\"; must name a criterion fitCheck fails"),
+
         // parallelEvidence for every candidate and fixture (FR-027).
         ["candidate-without-parallel-evidence"] = new(r => Remove(r, "candidates[0].parallelEvidence"), "candidates[0].parallelEvidence: is required"),
         ["fixture-without-parallel-evidence"] = new(r => Remove(r, "fixtures[1].parallelEvidence"), "fixtures[1].parallelEvidence: is required"),
@@ -818,7 +833,9 @@ public sealed partial class SelectionReportValidatorTests
     /// per defect: Given the valid report with the row's one defect (a mode missing for a candidate; a candidate or
     /// fixture missing or out of order; a status with a required build missing or extra; a Qualified status with a
     /// reason; a status not matching its first reason's row; a reason missing a detail; Rapier without six fit-check
-    /// criteria; a candidate or fixture without <c>parallelEvidence</c>; <c>made</c> true without <c>threads</c> [1, 4] or
+    /// criteria, or with statuses that disagree with them (a mode Qualified though a criterion failed, a first reason not
+    /// <c>FitCheckFailed</c> naming the first failed criterion, a <c>FitCheckFailed</c> reason naming a criterion that
+    /// passed; FR-030); a candidate or fixture without <c>parallelEvidence</c>; <c>made</c> true without <c>threads</c> [1, 4] or
     /// <c>sameHashes</c>, or false without a <c>reason</c>; <c>documented</c> true without a <c>citation</c>; Bepu without its
     /// <c>vectorPin</c>, or another candidate or a fixture with one; <c>checks[]</c> missing a scenario, holding one twice or
     /// out of order, or a <c>NotRun</c> check without a <c>reason</c>; a required build's result without <c>streams</c>; a

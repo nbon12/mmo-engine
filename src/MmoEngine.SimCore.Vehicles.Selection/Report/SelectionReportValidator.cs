@@ -24,7 +24,9 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// It checks exactly the three candidates and the two fixtures in order, each with one status per mode; each status's
 /// required builds exactly the mode's, each with one result and its <c>streams</c>; each status consistent with its
 /// reasons under FR-037's order; every reason's details for its code; Rapier's fit check with six criteria and every
-/// other entry's null; one <c>checks[]</c> entry per US1 scenario 1 to 12 in order, a <c>NotRun</c> one with its reason;
+/// other entry's null, and Rapier's statuses agreeing with its fit check (FR-030: with a criterion failed, every mode's
+/// first reason <c>FitCheckFailed</c> naming the first failed criterion, and no <c>FitCheckFailed</c> reason naming a
+/// criterion that passed); one <c>checks[]</c> entry per US1 scenario 1 to 12 in order, a <c>NotRun</c> one with its reason;
 /// each <c>license</c> target's four members, or a null target beside the <c>BuildNotRun</c> reason of its license scan in
 /// every mode; each <c>builds[]</c> entry's <c>seconds</c>; <c>parallelEvidence</c> and
 /// <c>vectorPin</c>; the <c>fingerprint</c> against the top-level fingerprints and each candidate's identity, its streams
@@ -385,7 +387,75 @@ public static partial class SelectionReportValidator
                 Boolean(value, "notEvaluated", c + ".notEvaluated");
                 Text(value, "evidence", c + ".evidence", v => v.Length > 0, "must not be empty");
             }
+
+            var failed = new List<string>();
+            foreach (var criterion in FitCheckOrder)
+            {
+                if (!criteria.TryGetProperty(criterion, out var value)
+                    || value.ValueKind != JsonValueKind.Object
+                    || !value.TryGetProperty("verdict", out var verdict)
+                    || verdict.ValueKind != JsonValueKind.String
+                    || Array.IndexOf(FitCheckVerdicts, verdict.GetString()) < 0)
+                {
+                    // A criterion with no verdict is its own problem above; the statuses cannot be held to it.
+                    return;
+                }
+
+                if (verdict.GetString() == "fail")
+                {
+                    failed.Add(criterion);
+                }
+            }
+
+            FitCheckStatuses(entry, path, failed);
         }
+
+        /// <summary>
+        /// FR-030's gate on Rapier's statuses: Rapier is a full candidate only when all six criteria pass, so with
+        /// <paramref name="failed"/> not empty every mode's first reason is <c>FitCheckFailed</c> naming its first criterion
+        /// (the status is then NotTested), and no <c>FitCheckFailed</c> reason names a criterion the fit check does not fail.
+        /// A status or reason that cannot be read is its own problem elsewhere.
+        /// </summary>
+        private void FitCheckStatuses(JsonElement entry, string path, List<string> failed)
+        {
+            if (!entry.TryGetProperty("statuses", out var statuses) || statuses.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            var index = 0;
+            foreach (var status in statuses.EnumerateArray())
+            {
+                var at = Index(path + ".statuses", index++);
+                if (status.ValueKind != JsonValueKind.Object || !status.TryGetProperty("reasons", out var reasons) || reasons.ValueKind != JsonValueKind.Array)
+                {
+                    continue;
+                }
+
+                var named = reasons.EnumerateArray().Select(FitCheckCriterion).ToArray();
+                if (failed.Count > 0 && (named.Length == 0 || named[0] != failed[0]))
+                {
+                    Problems.Add($"{at}.reasons: must start with {StatusTable.FitCheckFailed} naming criterion {Quoted(failed[0])}, the first criterion fitCheck fails (FR-030)");
+                }
+
+                for (var i = 0; i < named.Length; i++)
+                {
+                    if (named[i] is { } criterion && !failed.Contains(criterion, StringComparer.Ordinal))
+                    {
+                        Problems.Add($"{Index(at + ".reasons", i)}.details.criterion: is {Quoted(criterion)}; must name a criterion fitCheck fails");
+                    }
+                }
+            }
+        }
+
+        /// <summary>The criterion a <c>FitCheckFailed</c> reason names; null for any other reason, or one without a criterion.</summary>
+        private static string? FitCheckCriterion(JsonElement reason) =>
+            reason.ValueKind == JsonValueKind.Object
+            && reason.TryGetProperty("code", out var code) && code.ValueKind == JsonValueKind.String && code.GetString() == StatusTable.FitCheckFailed
+            && reason.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Object
+            && details.TryGetProperty("criterion", out var criterion) && criterion.ValueKind == JsonValueKind.String
+                ? criterion.GetString()
+                : null;
 
         private void Builds(JsonElement entry, string path)
         {

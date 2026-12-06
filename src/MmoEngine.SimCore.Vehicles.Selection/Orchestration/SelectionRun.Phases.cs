@@ -22,16 +22,22 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 /// input's order, is a <c>FitCheckFailed</c> reason in every mode, so Rapier is NotTested with the first as the status's
 /// criterion, and nothing after phase 1 runs for it: no build outcome, child process or agreement runner call. With no
 /// input, or with the phase left out of the run's phases, phase 1 does not run: Rapier's <c>fitCheck</c> is every
-/// criterion a fail, not evaluated, with why, which adds no reason (as a check that did not run adds none), and Rapier
-/// goes on with phase 2 as any candidate does.
+/// criterion a fail, not evaluated, with why (<see cref="FitCheckNoInput"/>, <see cref="FitCheckNotRun"/>), and a fit
+/// check that did not run passed none of the six, so Rapier is a full candidate only through a fit check that ran
+/// (FR-030): each criterion is a <c>FitCheckFailed</c> reason, NotTested in every mode with criterion c as the status's.
+/// With no criterion (c) scan to stand in for phase 3, its <c>license</c> is phase 3's scan of its build outputs, when
+/// the run has phase 3; nothing else runs for it.
 /// </para>
 /// <para>
 /// <b>Plan</b>: once phase 1 has run and before phase 2, one <see cref="CandidatePlan"/> per candidate. Its phases are the
 /// run's, the fit check kept for Rapier only; a Rapier whose fit check failed plans the fit check alone with empty
-/// lists. Its scenarios are US1 scenarios 1 to 11 with the server checks and US1.12 with the lock test; its agreement
-/// checks every mode's required builds with the agreement phase; its measurements, with the measurement phase, FR-023's
-/// server benchmarks at 1, 16, 64 and 256 vehicles and, per mode, FR-024's download, startup and step cost in each
-/// runtime at 1, 16 and 64 vehicles. A planned phase the candidate later skips stays in its plan.
+/// lists, and one whose phase 1 did not run plans the run's fit check and license phases with empty lists. Its scenarios
+/// are US1 scenarios 1 to 11 with the server checks and US1.12 with the lock test; its agreement checks every mode's
+/// required builds with the agreement phase; its measurements, with the measurement phase, FR-023's server benchmarks at
+/// 1, 16, 64 and 256 vehicles and, per mode, FR-024's download, startup and step cost in each runtime at 1, 16 and 64
+/// vehicles. A planned phase the candidate later skips stays in its plan. The plan is derived from the run's phases by
+/// the rules they follow and the run does not read it, so the measurements it lists are checked against a run only once
+/// the measurement phase exists (tasks.md T170, T168a).
 /// </para>
 /// <para>
 /// <b>Build outcomes</b> (phase 2): <c>&lt;engines&gt;/&lt;engine&gt;/outcomes.json</c>, one entry per native build, read for
@@ -137,10 +143,10 @@ public static partial class SelectionRun
     }
 
     /// <summary>
-    /// A Rapier whose fit check failed: NotTested in every mode, so every later phase is skipped with that reason, its
-    /// checks <c>NotRun</c> and its measurements unmeasured with it.
+    /// A Rapier whose fit check failed or did not run: NotTested in every mode, so every phase of the run but
+    /// <paramref name="ran"/> is skipped with that reason, its checks <c>NotRun</c> and its measurements unmeasured with it.
     /// </summary>
-    private static CandidateResult FitCheckFailed(CandidateResult result, RunContext context)
+    private static CandidateResult FitCheckFailed(CandidateResult result, RunContext context, SelectionPhases ran)
     {
         var reason = SkippedReason(result);
         return result with
@@ -148,7 +154,7 @@ public static partial class SelectionRun
             Checks = [.. Scenarios.Select(scenario => NotRun(scenario, reason))],
             ServerReason = reason,
             Browser = Unmeasured(reason),
-            SkippedPhases = result.SkippedPhases | (context.Phases & ~SelectionPhases.FitCheck)
+            SkippedPhases = result.SkippedPhases | (context.Phases & ~ran)
                 | SelectionPhases.Agreement | SelectionPhases.Windowed | SelectionPhases.Measurements,
         };
     }
@@ -156,9 +162,11 @@ public static partial class SelectionRun
     /// <summary><paramref name="candidate"/>'s plan from the run's <paramref name="phases"/> and its phase 1 (see the remarks).</summary>
     private static CandidatePlan PlanOf(SelectionCandidate candidate, SelectionPhases phases, FitCheckOutcome? fitCheck)
     {
-        if (fitCheck is { Ran: true } && !fitCheck.FitCheck.Passed)
+        if (fitCheck is { } outcome && !outcome.FitCheck.Passed)
         {
-            return new CandidatePlan(candidate.Name, SelectionPhases.FitCheck, [], [], []);
+            // Phase 1 decided Rapier: a failed fit check plans phase 1 alone, one that did not run the run's phases 1 and 3.
+            var decided = outcome.Ran ? SelectionPhases.FitCheck : phases & (SelectionPhases.FitCheck | SelectionPhases.License);
+            return new CandidatePlan(candidate.Name, decided, [], [], []);
         }
 
         var planned = IsRapier(candidate) ? phases : phases & ~SelectionPhases.FitCheck;

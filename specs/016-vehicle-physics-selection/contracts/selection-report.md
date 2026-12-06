@@ -21,14 +21,16 @@ NotBuilt rather than judged on checks that did not run (tasks.md T078). The zero
 is the exception: it decides no status, so its child's failure is only the evidence's reason (tasks.md T105).
 
 1. **Fit check** (Rapier only, FR-030; [Fit check](#fit-check)). Criterion (c)'s scan is written to
-   Rapier's `license` entry, so its blocked components are LicenseNotAllowed reasons too.
+   Rapier's `license` entry, so its blocked components are LicenseNotAllowed reasons too. A Rapier whose
+   fit check did not pass all six criteria, or did not run, is NotTested in every mode, and no later phase
+   runs for it but, when phase 1 did not run, phase 3's scan in place of criterion (c)'s.
 2. **Build outcomes**: the native builds from the `vehicle-engines` artifact's outcome files and each host
    publish's outcome, per target and mode (`Built`, `BuildFailed`, `BuildTimedOut`, with the build, the
    failing step and the last 50 lines), each with its `seconds`. Every `Built` outcome's recorded
    `fingerprint` is compared with the one `simcore vehicles identity --engine <engine>` prints for the
    build's engine, which is its pin file with no `--fault` ([Build outcome files](#build-outcome-files)).
 3. **License scan** per target ([license-scan.md](license-scan.md)). Rapier's is criterion (c)'s scan from
-   phase 1, not a second scan.
+   phase 1, not a second scan, unless phase 1 did not run.
 4. **Server checks**, in a child process per candidate with the candidate's environment (Bepu's vector
    pin), each check on a fresh engine instance (research R22): US1 scenarios 1 to 7 on the committed
    streams; scenario 8 by `simcore streams verify --engine <engine>` in two more child processes;
@@ -392,7 +394,8 @@ true when it could not be evaluated without linking a component (c) rejected, an
 | (e) | each build within 15 minutes, and `flat-accel-30hz` run to completion on the server build and the `interp-prebuilt` browser build |
 
 Rapier is a full candidate only when all six pass. Otherwise it is NotTested (`FitCheckFailed`) in every
-mode, with every failed criterion listed and the first one in the order as the status's criterion.
+mode, with every failed criterion listed and the first one in the order as the status's criterion. A
+criterion not evaluated is a fail, so a fit check that did not run (below) passed none of the six.
 Criterion (c)'s scan of both targets is Rapier's `license` entry, so each component it blocks also adds a
 `LicenseNotAllowed` reason, and the decision record lists it in `amendmentCandidates` (FR-031). The
 committed fit-check fixtures in `simcore/vehicles/fixtures/fitcheck/` (one failing per criterion, one all
@@ -405,15 +408,21 @@ Phase 1 reads the fit-check input that `SelectionRunOptions.FitCheckInput` names
 `browser`, each in [license-scan.md](license-scan.md#output)'s output shape. The orchestration takes the
 verdicts as given. An input that cannot be read, or is not that shape (the order not c, b, d, f, a, e,
 criteria other than a to f, a verdict other than `pass` or `fail`, a criterion not evaluated that
-passes, blank evidence, or a target that is not a license result), stops the run before its first phase
-(exit 2). With no input, or with phase 1 left out of the run's phases, phase 1 does not run: Rapier's
-`fitCheck` holds each criterion as `fail`, `notEvaluated` true, with why, which adds no status reason (as
-a check that did not run adds none), and Rapier goes on with phase 2 as any candidate does, its
-`license` from phase 3 (tasks.md T119). `fail-<x>.json` fails exactly criterion x and passes the other five, so `fail-c.json`'s
+passes, blank evidence, a member outside that shape, or a target that is not a license result), stops the
+run before its first phase (exit 2), with the line `vehicles select run: the fit-check input <path> cannot
+be read: <problem>` on stderr. With no input, or with phase 1 left out of the run's phases, phase 1 does not
+run: Rapier's `fitCheck` holds each criterion as `fail`, `notEvaluated` true, with why. That fit check
+passed none of the six, so Rapier is NotTested in every mode with the six `FitCheckFailed` reasons in the
+order, criterion c the status's (FR-030). No criterion (c) scan stands in for phase 3, so its `license` is
+phase 3's scan of its build outputs when the run has phase 3; nothing else runs for it (tasks.md T119).
+`fail-<x>.json` fails exactly criterion x and passes the other five, so `fail-c.json`'s
 (a) and (e) pass, and only `fail-c.json`'s `license` blocks a component (`foldhash` `0.2.0` `Zlib` on both
-targets). `SelectionRunResult.Plan` is the schedule, one entry per candidate, made after phase 1 and before
-phase 2; a Rapier whose fit check failed plans phase 1 alone. `FitCheckOrchestrationTests`' remarks give
-the plan's members and rules (tasks.md T114, T115, T119).
+targets). `SelectionRunResult.Plan` is one entry per candidate, made after phase 1 and before phase 2 and
+derived from the run's phases by the rules the phases follow; a Rapier whose fit check failed plans phase
+1 alone, and one whose phase 1 did not run the run's phases 1 and 3. Slice 1 checks the plan's scenario and
+agreement halves against the children and agreement runner calls the run makes; its measurements have no
+run to check until the measurement phase exists (tasks.md T170, T168a). `FitCheckOrchestrationTests`'
+remarks give the plan's members and rules (tasks.md T114, T115, T119).
 
 ## What `validate-report` checks
 
@@ -455,7 +464,12 @@ report with every divergence result is larger than a measurement report. It chec
   (`candidates[i].license.server: missing boundary`), or null when every mode's status has a `BuildNotRun` reason
   whose `build` is that target and whose `reason` starts `license scan: ` (`candidates[i].license.server: is null,
   but not every mode has a BuildNotRun reason with build "server" and a reason starting "license scan: "`);
-- the fit check present for Rapier with six criteria;
+- the fit check present for Rapier with six criteria, and Rapier's statuses agreeing with it (FR-030): when a
+  criterion fails, every mode's first reason is `FitCheckFailed` naming the first failed criterion in the order
+  (`candidates[2].statuses[1].reasons: must start with FitCheckFailed naming criterion "c", the first criterion
+  fitCheck fails (FR-030)`), so no mode of a Rapier whose fit check did not pass is anything but NotTested, and no
+  `FitCheckFailed` reason names a criterion that passed (`candidates[2].statuses[2].reasons[1].details.criterion:
+  is "b"; must name a criterion fitCheck fails`);
 - exactly one `checks[]` entry per US1 scenario 1 to 12 for every candidate and fixture, each with a
   verdict, and a `reason` when it is `NotRun` (`candidates[i].checks: missing US1.n`);
 - `streams` on every required build's result;

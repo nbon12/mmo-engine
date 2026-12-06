@@ -2337,14 +2337,19 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `nativeIdentity` is `rapier 0.36.1 enhanced-determinism=1 simd=off f32 libm=0.2.16`, and its identity inputs are the
   crate's manifest, lock file and toolchain file and the adapter's project. The lock file was generated with Rust
   1.97.0 (61 packages); nothing is built.
-- T119: `FitCheckOrchestrationTests` left a null `SelectionRunOptions.FitCheckInput` to T119. With no input, or with
-  phase 1 left out of the run's phases, phase 1 does not run: Rapier's `fitCheck` is each criterion `fail`,
-  `notEvaluated` true, with why (`FitCheckResult.NotRun`), which adds no status reason, as a check that did not run adds
-  none, and Rapier goes on with phase 2, its license from phase 3. Counting those criteria as `FitCheckFailed` would make
-  a run with no collected evidence report the fit check as failed rather than not run, and until T175's
-  `vehicles fitcheck` writes the input, `vehicles select run` names none, so Rapier stays NotBuilt as its missing build
-  makes it. An input that cannot be read or is not the contract's shape stops the run before its first phase (exit 2),
-  as the other inputs the run cannot read do. The selection-report contract states both.
+- T119 (replaced by the Phase 8 review): `FitCheckOrchestrationTests` left a null `SelectionRunOptions.FitCheckInput`
+  to T119. With no input, or with phase 1 left out of the run's phases, phase 1 does not run: Rapier's `fitCheck` is
+  each criterion `fail`, `notEvaluated` true, with why (`FitCheckResult.NotRun`, `SelectionRun.FitCheckNoInput` or
+  `SelectionRun.FitCheckNotRun`). Each of those criteria is a `FitCheckFailed` reason, so Rapier is NotTested in every
+  mode with criterion c the status's, as a failed fit check makes it. T119 first had them add no reason and sent Rapier
+  on to phase 2, but that let a Rapier with no passing fit check be scheduled and, with its builds present, become
+  Qualified and win, against FR-030 ("a full candidate only if all six pass. Otherwise it is NotTested"), T119's task
+  text and the contract's own sentence; and until T175's `vehicles fitcheck` writes the input, `vehicles select run`
+  names none, so every real run took that path. With no criterion (c) scan to stand in for phase 3, Rapier's `license`
+  is phase 3's scan of its build outputs (the report needs a license result or a scan's `BuildNotRun` beside a null
+  target), and nothing else runs for it: its plan is the run's phases 1 and 3 with empty lists. An input that cannot be
+  read or is not the contract's shape stops the run before its first phase (exit 2), as the other inputs the run cannot
+  read do. The selection-report contract states both.
 - T119: the input's license targets are read back with a new `LicenseResult.FromJson`, the inverse of `ToJson`, so the
   report's `license` equals the input's member for member. A Rapier whose fit check failed has every later phase in its
   `SkippedPhases`, its checks `NotRun` and its measurements unmeasured with `skipped: NotTested decides every mode`, and
@@ -2356,3 +2361,23 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   not only `simd8`, since the pin file's identity says `simd=off`, and takes a build command to be a `cargo` line of a
   `.sh` script in `native/` that resolves the crate graph, `--frozen` counting as locked. Criteria (a) and (e) with (c)
   passing and no evidence collected are a fail, not evaluated, never a pass.
+- T119 (Phase 8 review): `validate-report` now holds FR-030's gate as well, so `vehicles decide`, which validates
+  first, never reads a Rapier that passed no fit check as a candidate: with a criterion failed, every mode's first
+  reason must be `FitCheckFailed` naming the first failed criterion in the order, and no `FitCheckFailed` reason may
+  name a criterion that passed. It does not require every failed criterion to be listed, though the run lists them
+  all: the committed `nottested-license-blocked` decision fixture and the validator's base report list only criterion
+  c beside the not-evaluated (a) and (e), and the gate needs only the first.
+- T115 (Phase 8 review): `SelectionRunResult.Plan` is derived from the run's phases by the rules they follow, and
+  `RunCandidate` never reads it, so a plan-only comparison holds by construction. US6 scenario 3's scenario and
+  agreement halves are also checked against the children and agreement runner calls the run makes, but slice 1 has no
+  measurement phase, so its measurement half has nothing to run: it moves to spec.md's planned section (T137) as the
+  measurement half of US6 scenario 3, with a slice-2 test task, T168a
+  (`SelectionRunMeasurementTests.RapierIsMeasuredLikeBepuAndJolt`), that T170 makes pass. Making the run iterate the
+  plan would not make the slice-1 claim true either, since no measurement runs yet.
+- T116, T119 (Phase 8 review): criterion (d)'s adapter half and the fit-check input's refusals had no failing test.
+  `RapierIsolationTests.IsolationCriterionFailsWhenTheAdapterLeavesTheInterface` changes a copy's adapter one way per
+  row, and `FitCheckOrchestrationTests.AMalformedFitCheckInputIsRefusedWithItsProblem` and
+  `AMalformedFitCheckInputStopsTheRunBeforeItsFirstPhase` give each shape rule its exact message, through
+  `FitCheckFile.Read` and once end to end through `SelectionRun`; there is no CLI row because `vehicles select run`
+  takes no fit-check input until T175. The contract now also lists a member outside the input's shape among the
+  refusals, which `FitCheckFile.Read` already refused.

@@ -56,8 +56,9 @@ public sealed class FitCheckResult
 
     /// <summary>
     /// The verdicts of a fit check that was not run: each criterion a fail, not evaluated, with <paramref name="reason"/>.
-    /// The selection run writes it for Rapier when its phase 1 does not run, which, as for a check that did not run, adds
-    /// no reason to its statuses (tasks.md T119).
+    /// The selection run writes it for Rapier when its phase 1 does not run; a fit check that did not run passed none of
+    /// the six, so each criterion is a <c>FitCheckFailed</c> reason and Rapier is NotTested in every mode (FR-030;
+    /// tasks.md T119).
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="reason"/> is blank.</exception>
     public static FitCheckResult NotRun(string reason)

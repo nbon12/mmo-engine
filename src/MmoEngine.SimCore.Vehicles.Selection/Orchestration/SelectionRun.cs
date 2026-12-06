@@ -120,8 +120,9 @@ public sealed class SelectionRunOptions
     /// The fit-check input phase 1 reads for the candidate whose engine is <c>rapier</c>
     /// (contracts/selection-report.md#fit-check): a file of <c>{"order", "criteria", "license"}</c>, opened read-only, in
     /// process, a committed fixture of <c>simcore/vehicles/fixtures/fitcheck/</c> in tests. Null gives phase 1 nothing to
-    /// read, so it does not run: Rapier's <c>fitCheck</c> is every criterion not evaluated with that reason, which adds no
-    /// status reason, and it goes on with phase 2 as any candidate does (tasks.md T119; T175's <c>vehicles fitcheck</c>
+    /// read, so it does not run: Rapier's <c>fitCheck</c> is every criterion not evaluated with that reason, each a
+    /// <c>FitCheckFailed</c> reason, so Rapier is NotTested in every mode with criterion c as the status's, its
+    /// <c>license</c> phase 3's scan and no other phase run for it (FR-030; tasks.md T119; T175's <c>vehicles fitcheck</c>
     /// writes the input).
     /// </summary>
     public string? FitCheckInput { get; init; }
@@ -526,7 +527,9 @@ public static partial class SelectionRun
     }
 
     /// <summary>
-    /// One candidate's or status input's phases, in the contract's order: the build outcomes (phase 2), the license scan
+    /// One candidate's or status input's phases, in the contract's order: for Rapier, the fit check's outcome (phase 1),
+    /// which ends its phases unless all six criteria passed (a fit check that did not run passed none, so its license is
+    /// phase 3's scan and nothing else runs); the build outcomes (phase 2), the license scan
     /// (phase 3), the server-side phases (4 to 6), the agreement (phase 7) and, for a candidate or fixture once the agreement
     /// ran, the windowed runs' divergence (phase 8). The server-side phases are skipped when the build outcomes and the
     /// license already decide every mode, and the agreement and the windowed runs when the phases before it do; a skipped
@@ -554,19 +557,29 @@ public static partial class SelectionRun
             FitCheck = unit.FitCheck?.FitCheck,
         };
 
+        // Phase 1 decides Rapier unless all six criteria passed (FR-030): a failed criterion, or one not evaluated because
+        // phase 1 did not run, is a FitCheckFailed reason in every mode.
         if (unit.FitCheck is { } fitCheck)
         {
-            if (!fitCheck.Ran)
+            result = result with { FailedCriteria = fitCheck.FitCheck.FailedCriteria };
+            if (fitCheck.Ran)
             {
-                result = result with { SkippedPhases = context.Phases & SelectionPhases.FitCheck };
+                result = result with { License = fitCheck.License! };
+                if (!fitCheck.FitCheck.Passed)
+                {
+                    return FitCheckFailed(result, context, SelectionPhases.FitCheck);
+                }
             }
             else
             {
-                result = result with { FailedCriteria = fitCheck.FitCheck.FailedCriteria, License = fitCheck.License! };
-                if (!fitCheck.FitCheck.Passed)
+                // No criterion (c) scan stands in for phase 3, so Rapier's license is phase 3's scan of its build outputs.
+                result = result with { SkippedPhases = context.Phases & SelectionPhases.FitCheck };
+                if ((context.Phases & SelectionPhases.License) != 0)
                 {
-                    return FitCheckFailed(result, context);
+                    result = LicensePhase(unit, context, result);
                 }
+
+                return FitCheckFailed(result, context, SelectionPhases.License);
             }
         }
 
@@ -576,7 +589,7 @@ public static partial class SelectionRun
         }
 
         // Rapier's license is criterion (c)'s scan of both targets from phase 1, not a second scan.
-        if ((context.Phases & SelectionPhases.License) != 0 && unit.FitCheck is not { Ran: true })
+        if ((context.Phases & SelectionPhases.License) != 0 && unit.FitCheck is null)
         {
             result = LicensePhase(unit, context, result);
         }
