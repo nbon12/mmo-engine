@@ -250,6 +250,7 @@ identity.
           { "vehicles": 1, "worldStep": { "meanNs": 9800, "p99Ns": 14100 }, "vehicleStep": { "meanNs": 9800, "p99Ns": 14100 } }
         ]
       },
+      "serverReason": null,
       "browser": [
         {
           "mode": "interp-prebuilt", "produced": true, "reason": null,
@@ -296,8 +297,9 @@ tasks.md T183a's run (`made`, `threads` and `sameHashes`); its `documented` is r
 | `coverage` | the generated streams' coverage check (FR-010; `CoverageCheck`, named `coverage` among the server checks' results, after US1 scenarios 1 to 11): `verdict` and `misses[]`, each `{seed, condition}`, in seed order, a seed's `every vehicle travels at least 50 m` before its `at least one vehicle contact event`, and last, when no seed of the run has a vehicle with all four wheels out of contact, `at least one seed has a vehicle with all four wheels out of contact` naming the last seed evaluated; a `Fail` with a miss is `CoverageNotMet` with the first miss's seed and condition (tasks.md T083), and a step that faults while a seed's stream is generated is `StepFaulted` `{stream, step, fault}` naming that `vseed-<nnn>` (the first faulting seed in order), with no miss; null for a candidate whose checks did not run |
 | `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`, a `NotRun` with its `reason`) with the streams compared on that build (`streams: {named, generated}`, both 0 for `NotRun`; SC-001), and the browser reset result per required build |
 | `divergence[]` | per mode, required build and stream: maxima, p99s, their step and vehicle, the window in steps, and the verdict; one result for each stream the build compared (its `streams.named` plus `streams.generated`), since the decision rule's NonExact branch requires a result for every stream compared on every required build |
-| `server` | the benchmarks at 1, 16, 64 and 256 vehicles, `label: "measurement"`; Bepu's carries `vectorPin`; null for a candidate or fixture whose benchmarks did not run (Rapier NotTested, or every mode decided before the measurement phase) |
-| `browser[]` | per mode: `produced` and its `reason`; download added (raw, Brotli, gzip); startup over 10 cold starts; step cost in `node` and `chromium-worker` at 1, 16 and 64 vehicles, `meanMicros` and `p99Micros` with three decimals; an unmeasured mode is `produced` false with its `reason`, `download` and `startup` null and `stepCost` empty (or null); a mode the run has no measurement of is unmeasured with `the measurement phase gave no result for this mode`. Until tasks.md T170 adds the measurement phase, `select run` writes `server` null and every mode unmeasured with `the measurement phase is not built yet`, or with `skipped: <status> decides every mode` when the earlier phases decide every mode |
+| `server` | the benchmarks at 1, 16, 64 and 256 vehicles, `label: "measurement"`; Bepu's carries `vectorPin`; null for a candidate or fixture whose benchmarks did not run (Rapier NotTested, or every mode decided before the measurement phase), beside its `serverReason` |
+| `serverReason` | why `server` is null, so a candidate whose benchmarks did not run is named with the reason (US4 scenario 5, FR-024): a non-blank string beside a null `server`, for example `skipped: <status> decides every mode`, the measurement phase's reason for a benchmark run that failed, or `the measurement phase gave no server result` when the run names none; null beside a measured one |
+| `browser[]` | per mode: `produced` and its `reason`; download added (raw, Brotli, gzip); startup over 10 cold starts; step cost in `node` and `chromium-worker` at 1, 16 and 64 vehicles, `meanMicros` and `p99Micros` with three decimals; an unmeasured mode is `produced` false with its `reason`, `download` and `startup` null and `stepCost` empty (or null); a mode the run has no measurement of is unmeasured with `the measurement phase gave no result for this mode`. Until tasks.md T170 adds the measurement phase, `select run` writes `server` null and every mode unmeasured with `the measurement phase is not built yet`, or with `skipped: <status> decides every mode` when the earlier phases decide every mode, and that reason as the `serverReason` too |
 | `parallelEvidence` | FR-027's evidence, for every candidate and fixture: `documented` (with its `citation`), `made`, and when made `threads` [1, 4] and `sameHashes`, else the `reason` it was not made; the record copies it into `evidence.parallelPhases` |
 | `vectorPin` | Bepu only: the setting from its pin file and its server-wide effect (research R8); null for every other candidate and the fixtures; the record copies it into `evidence.bepuVectorPin` |
 | `fixtureInputs[]` | one per status input the run evaluated, in name order: `{input, statuses}`, `statuses` shaped as a candidate's; empty when the run was given none. `vehicles select check-fixtures` compares each with its input's `expected.json`; the decision never reads it |
@@ -403,8 +405,11 @@ report with every divergence result is larger than a measurement report. It chec
   256 vehicles and no other count, each once
   (`candidates[i].server.vehicleCounts: has no benchmark at 1 vehicle`, `… at 16 vehicles`), each benchmark's
   `worldStep` and `vehicleStep` `meanNs` and `p99Ns` at least 0, and Bepu's its `vectorPin`
-  (`candidates[0].server.vectorPin: is required for bepu`; absent or null for every other entry); `browser[]`, when
-  present, has an entry for every mode, once each and in mode order
+  (`candidates[0].server.vectorPin: is required for bepu`; absent or null for every other entry); `serverReason` is
+  present, a non-blank string beside a null `server` (`candidates[i].serverReason: is required when server is null`)
+  and null beside a measured one (`candidates[i].serverReason: must be null when server is measured`); `browser[]` is
+  present (`candidates[i].browser: is required`, `fixtures[i].browser: is required`), with an entry for every mode,
+  once each and in mode order
   (`candidates[i].browser: has no aot entry`, one line per mode missing), each with its `mode` and `produced`;
   a produced mode has its `download` and `startup` (`candidates[i].browser[j].download: is required when produced is
   true`), the download's `rawBytes`, `brotliBytes` and `gzipBytes` (`… .download.gzipBytes: is required`), startup's
@@ -412,8 +417,8 @@ report with every divergence result is larger than a measurement report. It chec
   `stepCost[]` entry for each runtime and vehicle count (`candidates[i].browser[j].stepCost: has no node cost at
   16 vehicles`, one line per runtime and count missing; no other runtime or count, each once); an unmeasured mode
   (`produced` false) has its `reason` (`candidates[i].browser[j].reason: is required when produced is false`), a
-  null `download` and `startup`, and a `stepCost` empty or null. An entry without `browser` has no browser rule
-  (tasks.md T106): the decision rule finds no browser measurement of it in any mode;
+  null `download` and `startup`, and a `stepCost` empty or null. So every candidate and fixture holds each
+  measurement or names why it does not (tasks.md T106, Phase 6 review);
 - every reason's details present for its code;
 - every `license` target with `verdict`, `blocked[]`, `boundary[]` and `componentCount`
   (`candidates[i].license.server: missing boundary`), or null when every mode's status has a `BuildNotRun` reason

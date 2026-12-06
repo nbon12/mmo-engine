@@ -222,6 +222,13 @@ public sealed record CandidateResult
     public ServerMeasurement? Server { get; init; }
 
     /// <summary>
+    /// Why the server benchmarks did not run (FR-024: a candidate that could not be measured is named with the reason; the
+    /// report's <c>serverReason</c>), read only while <see cref="Server"/> is null; the report writes a null server with no
+    /// reason with the reason that the measurement phase gave no server result.
+    /// </summary>
+    public string? ServerReason { get; init; }
+
+    /// <summary>
     /// The browser measurements (FR-024; the report's <c>browser[]</c>), at most one per mode; the report writes a mode
     /// with none as unmeasured, with the reason that the measurement phase gave no result for it.
     /// </summary>

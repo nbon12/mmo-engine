@@ -229,8 +229,9 @@ public static partial class SelectionRun
     public const string ParallelEvidenceNotBuilt = "the parallel-phase evidence run is not built yet";
 
     /// <summary>
-    /// Every mode's <c>browser[]</c> reason until tasks.md T170 adds the measurement phase (phase 9, FR-024), beside a null
-    /// <c>server</c>; a candidate whose earlier phases decide every mode has the skip as its reason instead.
+    /// The <c>serverReason</c> of the null <c>server</c> and every mode's <c>browser[]</c> reason until tasks.md T170 adds
+    /// the measurement phase (phase 9, FR-023, FR-024); a candidate whose earlier phases decide every mode has the skip as
+    /// its reason instead.
     /// </summary>
     public const string MeasurementsNotBuilt = "the measurement phase is not built yet";
 
@@ -520,6 +521,7 @@ public static partial class SelectionRun
             Fault = candidate.Fault,
             Identity = IdentityOf(candidate.Engine, context),
             Checks = [.. Scenarios.Select(scenario => NotRun(scenario, scenario == LockScenario ? "the lock test phase was not run" : "the server checks phase was not run"))],
+            ServerReason = MeasurementsNotBuilt,
             Browser = Unmeasured(MeasurementsNotBuilt),
             ParallelEvidence = ParallelEvidenceOf(candidate.Engine),
             VectorPin = VectorPinOf(candidate.Engine, context.Root),
@@ -550,6 +552,7 @@ public static partial class SelectionRun
         {
             return result with
             {
+                ServerReason = SkippedReason(result),
                 Browser = Unmeasured(SkippedReason(result)),
                 SkippedPhases = result.SkippedPhases | SelectionPhases.Agreement | SelectionPhases.Windowed | SelectionPhases.Measurements,
             };

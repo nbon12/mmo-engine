@@ -64,7 +64,8 @@ public sealed class SelectionReport
 /// A candidate's or fixture's server benchmarks, the report's <c>server</c> (contracts/selection-report.md, Fields and
 /// Measurements; FR-023; tasks.md T106): <c>label: "measurement"</c> and one benchmark per vehicle count of
 /// <see cref="Counts"/>; Bepu's carries its <see cref="VectorPin"/>, every other's none. A candidate whose benchmarks did
-/// not run has a null <c>server</c>, never one of these.
+/// not run has a null <c>server</c>, never one of these, beside its <c>serverReason</c>
+/// (<c>CandidateResult.ServerReason</c>).
 /// </summary>
 /// <param name="VehicleCounts">One benchmark per vehicle count, in count order.</param>
 /// <param name="VectorPin">Bepu's vector pin (research R8); null for every other candidate and the fixtures.</param>

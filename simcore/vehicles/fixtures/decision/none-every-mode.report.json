@@ -701,6 +701,7 @@
         ],
         "vectorPin": "DOTNET_PreferredVectorBitWidth=128"
       },
+      "serverReason": null,
       "browser": [
         {
           "mode": "interp-prebuilt",
@@ -1172,6 +1173,7 @@
           }
         ]
       },
+      "serverReason": null,
       "browser": [
         {
           "mode": "interp-prebuilt",
@@ -1712,6 +1714,7 @@
       ],
       "divergence": [],
       "server": null,
+      "serverReason": "rapier is NotTested in every mode: its fit check failed",
       "browser": [
         {
           "mode": "interp-prebuilt",
@@ -2146,6 +2149,7 @@
           }
         ]
       },
+      "serverReason": null,
       "browser": [
         {
           "mode": "interp-prebuilt",
@@ -2810,6 +2814,7 @@
           }
         ]
       },
+      "serverReason": null,
       "browser": [
         {
           "mode": "interp-prebuilt",

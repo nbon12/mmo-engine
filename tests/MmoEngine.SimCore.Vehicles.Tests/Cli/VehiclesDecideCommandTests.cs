@@ -75,8 +75,11 @@ public sealed class VehiclesDecideCommandTests
     /// <summary><see cref="FixturesFlagDecidesOverTheFixturePair"/>'s row that decides the committed report unchanged.</summary>
     private const string AsCommitted = "as committed";
 
-    /// <summary><see cref="FixturesFlagDecidesOverTheFixturePair"/>'s change: both fixtures' <c>browser</c> removed.</summary>
-    private const string NoFixtureBrowser = "no fixture browser";
+    /// <summary>
+    /// <see cref="FixturesFlagDecidesOverTheFixturePair"/>'s change: every mode of both fixtures' <c>browser</c> unmeasured,
+    /// <c>produced</c> false with a reason.
+    /// </summary>
+    private const string FixturePairUnmeasured = "fixture pair unmeasured";
 
     /// <summary><see cref="FixturesFlagDecidesOverTheFixturePair"/>'s change: <c>fixture</c>'s <c>aot</c> status <c>fixture-perturbed</c>'s, Diverged.</summary>
     private const string FixtureDivergedInAot = "fixture Diverged in aot";
@@ -400,10 +403,10 @@ public sealed class VehiclesDecideCommandTests
     /// <summary>
     /// Rows <c>(given, fixture case, the change to its report, stdout with <c>--fixtures</c>, stdout without)</c> for
     /// <see cref="FixturesFlagDecidesOverTheFixturePair"/>: the committed <c>none-every-mode</c> report, whose fixture pair
-    /// carries browser numbers; the same report with both fixtures' <c>browser</c> removed, the shape of a slice-1 report
-    /// the fixture self-check decides (no <c>browser[]</c> until T106); and the committed <c>nonexact-bepu</c> report, whose
-    /// Bepu wins NonExact in every mode, with <c>fixture</c> Diverged in <c>aot</c> (its status there that of
-    /// <c>fixture-perturbed</c>).
+    /// carries browser numbers; the same report with every mode of both fixtures unmeasured, <c>produced</c> false with a
+    /// reason, the shape of a slice-1 report the fixture self-check decides (no measurement phase until T170); and the
+    /// committed <c>nonexact-bepu</c> report, whose Bepu wins NonExact in every mode, with <c>fixture</c> Diverged in
+    /// <c>aot</c> (its status there that of <c>fixture-perturbed</c>).
     /// </summary>
     public static TheoryData<string, string, string, string[], string[]> FixturePairs => new()
     {
@@ -413,7 +416,7 @@ public sealed class VehiclesDecideCommandTests
             ["interp-prebuilt: None -", "interp-relinked: None -", "aot: None -", "decision: unconditional; provisional: no"]
         },
         {
-            "the fixture pair without browser numbers", "none-every-mode", NoFixtureBrowser,
+            "the fixture pair without browser numbers", "none-every-mode", FixturePairUnmeasured,
             ["interp-prebuilt: BitExact fixture", "interp-relinked: BitExact fixture", "aot: BitExact fixture", "decision: unconditional; provisional: no"],
             ["interp-prebuilt: None -", "interp-relinked: None -", "aot: None -", "decision: unconditional; provisional: no"]
         },
@@ -431,10 +434,10 @@ public sealed class VehiclesDecideCommandTests
     /// not apply (a mode without a qualifier is None)"; "a lone qualifier wins without its numbers"; contracts/vehicles-cli.md,
     /// <c>vehicles select check-fixtures</c>: "<c>decide --fixtures</c> giving <c>fixture</c> with BitExact". Given the row's
     /// report (the committed <c>none-every-mode</c>, whose real candidates give None in every mode and whose <c>fixtures</c>
-    /// are <c>fixture</c>, Qualified in every mode, and <c>fixture-perturbed</c>, Diverged in every mode; the same with both
-    /// fixtures' <c>browser</c> removed, so <c>fixture</c> is the lone qualifier without its numbers; or the committed
-    /// <c>nonexact-bepu</c>, whose Bepu is Diverged and within bounds in every mode, with <c>fixture</c> Diverged in
-    /// <c>aot</c>, so no fixture qualifies there), a valid report, When <c>vehicles decide --fixtures</c> runs on it, Then it
+    /// are <c>fixture</c>, Qualified in every mode, and <c>fixture-perturbed</c>, Diverged in every mode; the same with every
+    /// mode of both fixtures unmeasured with its reason, so <c>fixture</c> is the lone qualifier without its numbers; or the
+    /// committed <c>nonexact-bepu</c>, whose Bepu is Diverged and within bounds in every mode, with <c>fixture</c> Diverged
+    /// in <c>aot</c>, so no fixture qualifies there), a valid report, When <c>vehicles decide --fixtures</c> runs on it, Then it
     /// exits 0, stdout is exactly the row's lines, and its record's <c>outcomes</c> are those lines' outcomes and winners,
     /// <c>conditional</c> and <c>conditionalOn</c> follow them, <c>provisional</c> is null, every BitExact mode's reasoning
     /// is the <c>qualified</c> branch ending <c>fixture wins</c> (for the row without numbers, with the step <c>fixture is
@@ -496,7 +499,7 @@ public sealed class VehiclesDecideCommandTests
             Assert.Equal("qualified", Text(entry?["branch"]));
             Assert.Equal(["fixture"], Assert.IsType<JsonArray>(entry?["qualified"]).Select(Text).ToArray());
             Assert.Equal("fixture wins", steps[^1]);
-            if (change == NoFixtureBrowser)
+            if (change == FixturePairUnmeasured)
             {
                 Assert.Equal(["Qualified: fixture", "fixture is the one qualifier, so the cost-tied set holds fixture alone", "fixture wins"], steps);
             }
@@ -792,6 +795,24 @@ public sealed class VehiclesDecideCommandTests
         };
     }
 
+    /// <summary>
+    /// Leaves every mode of <paramref name="entry"/>'s browser build unmeasured, as <see cref="Unmeasure"/> leaves one: each
+    /// mode's <c>browser[]</c> entry <c>produced</c> false with a reason, <c>download</c> and <c>startup</c> null and
+    /// <c>stepCost</c> empty, so the entry holds no step cost and no download in any mode.
+    /// </summary>
+    private static void UnmeasureEveryMode(JsonObject entry)
+    {
+        entry["browser"] = new JsonArray([.. Modes.Select(mode => (JsonNode)new JsonObject
+        {
+            ["mode"] = mode,
+            ["produced"] = false,
+            ["reason"] = "the browser build of this mode was not measured for this test",
+            ["download"] = null,
+            ["startup"] = null,
+            ["stepCost"] = new JsonArray(),
+        })]);
+    }
+
     /// <summary>One mode's entry of the record's <c>outcomes</c>.</summary>
     private sealed record ModeOutcome(string Mode, string Outcome, string? Winner);
 
@@ -844,7 +865,8 @@ public sealed class VehiclesDecideCommandTests
 
     /// <summary>
     /// <see cref="FixturesFlagDecidesOverTheFixturePair"/>'s change to <paramref name="report"/>, then its Given: with
-    /// <see cref="NoFixtureBrowser"/>, neither fixture holds <c>browser</c>; with <see cref="FixtureDivergedInAot"/>,
+    /// <see cref="FixturePairUnmeasured"/>, every mode of both fixtures is unmeasured (<see cref="UnmeasureEveryMode"/>); with
+    /// <see cref="FixtureDivergedInAot"/>,
     /// <c>fixture</c> is Qualified in the two interpreted modes and Diverged in <c>aot</c> with only <c>RecordDiverged</c>
     /// reasons, no real candidate is Qualified in any mode, and Bepu is Diverged in every mode.
     /// </summary>
@@ -853,13 +875,19 @@ public sealed class VehiclesDecideCommandTests
         var fixtures = Assert.IsType<JsonArray>(report["fixtures"]);
         switch (change)
         {
-            case NoFixtureBrowser:
+            case FixturePairUnmeasured:
                 foreach (var entry in fixtures)
                 {
-                    Assert.True(Assert.IsType<JsonObject>(entry).Remove("browser"), $"{fixtureCase}.report.json's {Text(entry?["candidate"])} should hold browser numbers to remove");
+                    var browser = Assert.IsType<JsonArray>(entry?["browser"]);
+                    Assert.True(
+                        browser.Any(mode => mode?["produced"]?.GetValueKind() == JsonValueKind.True),
+                        $"{fixtureCase}.report.json's {Text(entry?["candidate"])} should hold browser numbers to leave unmeasured");
+                    UnmeasureEveryMode(Assert.IsType<JsonObject>(entry));
                 }
 
-                Assert.All(fixtures, entry => Assert.False(Assert.IsType<JsonObject>(entry).ContainsKey("browser")));
+                Assert.All(fixtures, entry => Assert.All(
+                    Assert.IsType<JsonArray>(entry?["browser"]),
+                    mode => Assert.Equal(JsonValueKind.False, mode?["produced"]?.GetValueKind())));
                 break;
 
             case FixtureDivergedInAot:

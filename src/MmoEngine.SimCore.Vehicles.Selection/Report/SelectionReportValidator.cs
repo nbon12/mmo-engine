@@ -31,12 +31,12 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// in path order; the <c>tieBand</c> the decision applies, from 0 to 1 as the selection configuration allows it;
 /// <c>fixtureInputs[]</c> in name order; and every enumerated value. The measurements (tasks.md T106; US4 scenario 5,
 /// FR-023, FR-024): a <c>server</c>, null or <c>label: "measurement"</c> with one benchmark per vehicle count 1, 16, 64
-/// and 256 and Bepu's <c>vectorPin</c>; and <c>browser[]</c>, one entry per mode in mode order, a produced mode with its
+/// and 256 and Bepu's <c>vectorPin</c>; its <c>serverReason</c>, the reason beside a null <c>server</c> and null beside a
+/// measured one; and <c>browser[]</c>, required, one entry per mode in mode order, a produced mode with its
 /// <c>download</c>, its <c>startup</c> over exactly 10 cold starts and a <c>stepCost[]</c> entry per runtime and vehicle
-/// count, an unmeasured one with its <c>reason</c>; every step cost and download size at least 0. An entry without
-/// <c>browser</c> has no browser rule (tasks.md T104, T106): the decision rule finds no browser measurement of it in any
-/// mode, as the fixture pair's <c>vehicles decide</c> case without browser numbers has it. No number is judged against a
-/// threshold (Principle VI). The member tasks.md T113 adds (<c>divergence</c>) is not read until that task adds its rules.
+/// count, an unmeasured one with its <c>reason</c>; every step cost, step time, startup time and download size at least 0.
+/// So every candidate and fixture either holds each measurement or names why it does not (Phase 6 review). No number is
+/// judged against a threshold (Principle VI). The member tasks.md T113 adds (<c>divergence</c>) is not read until that task adds its rules.
 /// </para>
 /// <para>
 /// A candidate's <c>identity.release</c> and <c>identity.fingerprint</c> are null when its pin file is not committed
@@ -278,7 +278,8 @@ public static partial class SelectionReportValidator
             }
 
             Nullable(entry, "server", path + ".server", value => Server(value, path + ".server", name));
-            if (entry.TryGetProperty("browser", out var browser))
+            ServerReason(entry, path);
+            if (Member(entry, "browser", path + ".browser") is { } browser)
             {
                 Browser(browser, path + ".browser");
             }
@@ -887,6 +888,29 @@ public static partial class SelectionReportValidator
             else if (hasPin)
             {
                 Problems.Add($"{path}.vectorPin: is {Shown(pin)}; must be absent or null for {name}");
+            }
+        }
+
+        /// <summary>
+        /// <c>serverReason</c>, present: beside a null <c>server</c>, why the benchmarks did not run, a string that is not
+        /// blank (FR-024: a candidate that could not be measured is named with the reason); beside a measured one, null.
+        /// </summary>
+        private void ServerReason(JsonElement entry, string path)
+        {
+            var at = path + ".serverReason";
+            if (Member(entry, "serverReason", at) is not { } reason || !entry.TryGetProperty("server", out var server))
+            {
+                return;
+            }
+
+            if (server.ValueKind == JsonValueKind.Null
+                && (reason.ValueKind != JsonValueKind.String || reason.GetString()!.Trim().Length == 0))
+            {
+                Problems.Add($"{at}: is required when server is null");
+            }
+            else if (server.ValueKind == JsonValueKind.Object && reason.ValueKind != JsonValueKind.Null)
+            {
+                Problems.Add($"{at}: must be null when server is measured");
             }
         }
 

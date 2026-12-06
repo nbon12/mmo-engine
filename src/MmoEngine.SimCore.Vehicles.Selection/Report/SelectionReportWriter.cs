@@ -13,19 +13,24 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// Writes a <see cref="SelectionReport"/> in the shape of specs/016-vehicle-physics-selection/contracts/selection-report.md
 /// (Example and Fields): the top-level members in the example's order, each candidate's and fixture's entry
 /// (<c>candidate</c>, <c>identity</c>, <c>fitCheck</c>, <c>builds</c>, <c>license</c>, <c>checks</c>, <c>lock</c>,
-/// <c>allocation</c>, <c>coverage</c>, <c>statuses</c>, <c>server</c>, <c>browser</c>, <c>parallelEvidence</c>,
-/// <c>vectorPin</c>), and each status input as <c>{input, statuses}</c>. Each status is <see cref="StatusTable.Decide"/>'s
+/// <c>allocation</c>, <c>coverage</c>, <c>statuses</c>, <c>server</c>, <c>serverReason</c>, <c>browser</c>,
+/// <c>parallelEvidence</c>, <c>vectorPin</c>), and each status input as <c>{input, statuses}</c>. Each status is <see cref="StatusTable.Decide"/>'s
 /// for the mode. UTF-8, two-space indentation, LF, a final line feed, strings with only the escapes JSON requires.
 /// </summary>
 /// <remarks>
 /// The member tasks.md T113 adds (<c>divergence</c>) is not written yet; neither is Rapier's <c>fitCheck</c>, which
 /// tasks.md T119 fills, so a report with a Rapier entry validates from T119 on. <c>browser[]</c> holds one entry per
 /// mode, in mode order: the result's measurement of the mode, or the mode unmeasured with <see cref="NoBrowserResult"/>.
+/// <c>serverReason</c> is null beside a measured <c>server</c>, and beside a null one the result's
+/// <see cref="CandidateResult.ServerReason"/>, or <see cref="NoServerResult"/> when it names none.
 /// </remarks>
 public static class SelectionReportWriter
 {
     /// <summary>The <c>reason</c> of a mode the result has no browser measurement of.</summary>
     public const string NoBrowserResult = "the measurement phase gave no result for this mode";
+
+    /// <summary>The <c>serverReason</c> of a null <c>server</c> whose result names no reason.</summary>
+    public const string NoServerResult = "the measurement phase gave no server result";
 
     /// <summary>The coverage check's scenario name among a candidate's additional checks.</summary>
     private const string CoverageScenario = "coverage";
@@ -113,6 +118,7 @@ public static class SelectionReportWriter
         WriteCoverage(writer, result);
         WriteStatuses(writer, result);
         WriteServer(writer, result.Server);
+        writer.WriteString("serverReason", result.Server is null ? result.ServerReason ?? NoServerResult : null);
         WriteBrowser(writer, result);
         WriteParallelEvidence(writer, result.ParallelEvidence);
         writer.WriteString("vectorPin", result.VectorPin);

@@ -866,7 +866,10 @@ native count is evidence, not a status.
 allocation (glibc's arena lock is invisible to the lock counter).
 
 **Risks**: Bepu's remaining 5 B/step (if it persists with one body per vehicle) must be found before its
-zero-allocation test passes; a Bepu that allocates fails that test, which the selection reports.
+zero-allocation test passes; a Bepu that allocates fails that test, which the selection reports. Outcome
+(plan.md, the T105 decisions): the 5 B/step did not persist, but Bepu's `BufferPool` grew its own bookkeeping after
+warm-up when a step first needed a new solver buffer; `BepuEngine.Load` now ends with a sizing step over
+`maxVehicles` packed chassis, after which Bepu's step allocates nothing.
 
 ## R18. The license scan (FR-031)
 

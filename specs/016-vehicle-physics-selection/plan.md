@@ -2017,7 +2017,8 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `VehicleStepAllocationTests.cs` defines the project's own, under the same name, with parallelization off). With them
   linked, all 12 rows pass when written: the fixture's and Bepu's steps through `SteadyStateSource` allocate 0 bytes in
   every window on `steady-4` and `steady-8` at 20, 30 and 60 Hz, so research R17's 5 B per step did not survive the
-  one-body-per-vehicle design, as R17 expected. The core's `WheelModelContactsAndSerializationAllocateNothing` passes too,
+  one-body-per-vehicle design, as R17 expected (for Bepu only through 015's one rerun: the first T105 bullet below
+  supersedes this "0 bytes in every window"). The core's `WheelModelContactsAndSerializationAllocateNothing` passes too,
   on Phase 2's world-owned buffers. Both stay as guards, and T105 keeps them green while it adds the allocation evidence
   phase. Neither is vacuous: an 8-byte array added to `SteadyStateSource.Step` failed every window of a fixture row, and
   one added to every 5,000th `FakeVehicleEngine.Step` failed a 64-vehicle row with two non-zero windows. In Debug the
@@ -2032,7 +2033,7 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   0. The valid report keeps a null `server` for Rapier (NotTested) and for the fixture whose license scan could not run,
   as the 28 decision fixture reports do, and no row makes an absent `browser` a problem, so
   `VehiclesDecideCommandTests`' `no fixture browser` row stays valid unless T106 requires the member; T106's text says
-  what follows if it does.
+  what follows if it does (it does since Phase 6 review: see the T106 bullets at the end of this list).
 - T105: Bepu's step did allocate after warm-up, so the T103 bullet's "0 bytes in every window" held for Bepu only
   through 015's one rerun. Over 10,000 steps after the 300 warm-up steps, `steady-8` at 30 Hz allocated 280 B in three
   steps (326, 622 and 1000), and five of the six rows allocated in one or two steps: Bepu's `BufferPool` grew its own
@@ -2070,10 +2071,42 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `skipped: <status> decides every mode` reason when the earlier phases decide every mode, as the valid report's fixture
   whose license scan could not run has it. The rules follow T104's lines and keep what T104 settled: `server` is
   required (present, null or an object), `browser` has no rule when absent, so `FixturesFlagDecidesOverTheFixturePair`'s
-  `no fixture browser` row is unchanged, and an unmeasured mode's `stepCost` may be empty or null. Beyond the task's
+  `no fixture browser` row is unchanged (superseded by the Phase 6 review bullets below: `browser` is required and a
+  null `server` names its reason), and an unmeasured mode's `stepCost` may be empty or null. Beyond the task's
   list, the rules also check what the contract's "every field above present with its type" implies: `label:
   "measurement"`; only the listed vehicle counts and runtimes, each once; the modes once each and in mode order;
   server step times and startup's `totalMs` at least 0; Bepu's `server.vectorPin` present and every other entry's absent
   or null; and an unmeasured mode's `download` and `startup` null and no step cost (contracts/selection-report.md now
   lists them). All 28 committed decision fixture reports already had every member these rules require, so none changed
   and no `<case>.expected.json` was rewritten.
+- T106 (Phase 6 review): an entry without `browser` passed validation, so a candidate could leave all three modes
+  unmeasured with no reason, which US4 scenario 5 ("validation fails on a candidate or mode that is missing without
+  one") and FR-024 rule out, and the contract's "every field above present" did too. `browser` is now required
+  (`<entry>.browser: is required`, read like every other required member). The writer always wrote it, so only
+  `VehiclesDecideCommandTests`' `no fixture browser` row changed, to `fixture pair unmeasured`: every mode of both
+  fixtures `produced` false with a reason, which still makes `fixture` the lone qualifier without its numbers.
+  `DecisionRule` keeps its own handling of an absent `browser`, since `DecisionRuleTests` call it without validation.
+- T106 (Phase 6 review): a null `server` passed validation beside any status, so a candidate Qualified and measured in
+  every browser mode could drop its server benchmarks with no reason anywhere (US4 scenario 5, FR-024: "A mode or
+  candidate that could not be measured MUST be named with the reason"). The report has a new member, `serverReason`,
+  written right after `server`: a non-blank reason beside a null `server` and null beside a measured one
+  (`<entry>.serverReason: is required when server is null`, `<entry>.serverReason: must be null when server is
+  measured`, and `is required` when absent, like every member). `CandidateResult.ServerReason` carries it; `SelectionRun`
+  gives it `MeasurementsNotBuilt` or the skip, as it gives each `browser[]` mode, and the writer falls back to `the
+  measurement phase gave no server result`, as it does for a mode with no browser result. Rejected: accepting a null
+  `server` only when no browser mode is produced. It names no reason, and T170's server benchmarks and browser
+  measurements are separate runs, so a failed benchmark run beside measured browser modes could not be reported. The 28
+  decision fixture reports gained the member (Rapier's null `server` with its browser modes' reason); the decision does
+  not read `server`, so every `<case>.expected.json` is unchanged, as `vehicles decide` over each confirmed.
+- T106 (Phase 6 review): the rules T106 added beyond T104's rows had no failing row, though contracts/selection-report.md's
+  Tests asks for one per rule. `SelectionReportValidatorTests.AMeasurementRuleFails` now holds 22 rows (`server` absent
+  or not an object, `label` other than `"measurement"`, a `serverReason` beside a measured `server`, Bepu's
+  `server.vectorPin` absent or null and another entry's set, a benchmark twice or at 32 vehicles, `browser` not an
+  array, modes out of order, twice, unknown or without `produced`, a produced mode's `stepCost` null, a cost in an
+  unknown runtime, at 256 vehicles or twice, and an unmeasured mode with a download, a startup or step costs), and
+  `ANegativeMeasurementFails` gained startup's median and p90 and a server benchmark's mean and p99. Every row passed
+  on T106's rules except the `serverReason` one, which the bullet above adds.
+- T105 (Phase 6 review): tasks.md's T105 text still said T103 passed when written because nothing allocated per step,
+  which the first T105 bullet above contradicts, and it named none of what T105 built. It now describes the sizing
+  step, the buffers moved from `Begin` to `Load`, `simcore vehicles allocation` and the evidence phase that never
+  fails a phase; the T103 bullet says the T105 bullet supersedes it, and research R17's Risks give the outcome.

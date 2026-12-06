@@ -9,12 +9,14 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 
 /// <summary>
 /// The report's measurement members as the selection run writes them (specs/016-vehicle-physics-selection/contracts/selection-report.md,
-/// Fields: <c>server</c> and <c>browser[]</c>; FR-023, FR-024; tasks.md T106): <c>server</c> null or <c>label:
-/// "measurement"</c> with its benchmarks and Bepu's <c>vectorPin</c>; <c>browser[]</c> one entry per mode in mode order, a
+/// Fields: <c>server</c>, <c>serverReason</c> and <c>browser[]</c>; FR-023, FR-024; tasks.md T106): <c>server</c> null
+/// beside its <c>serverReason</c>, or <c>label: "measurement"</c> with its benchmarks and Bepu's <c>vectorPin</c> beside a
+/// null <c>serverReason</c>; <c>browser[]</c> one entry per mode in mode order, a
 /// produced mode with its numbers and its step costs to three decimals, an unmeasured one with its reason. The writer writes
 /// a measurement as the result holds it, so <c>validate-report</c> finds a produced mode without its numbers; and until
 /// tasks.md T170 adds the measurement phase, the run writes <c>server</c> null and every mode unmeasured with
-/// <see cref="SelectionRun.MeasurementsNotBuilt"/>, or with the skip when its earlier phases decide every mode. Each report is
+/// <see cref="SelectionRun.MeasurementsNotBuilt"/>, or with the skip when its earlier phases decide every mode, that reason
+/// also its <c>serverReason</c>. Each report is
 /// read in memory; nothing is written under <c>simcore/</c>.
 /// </summary>
 public sealed class SelectionReportMeasurementTests
@@ -38,7 +40,8 @@ public sealed class SelectionReportMeasurementTests
     /// its <c>interp-prebuilt</c> browser build measured (download, startup over 10 cold starts, and costs in
     /// <c>chromium-worker</c> and <c>node</c> at 1, 16 and 64 vehicles of 41.25 and 77.5004 microseconds), no measurement of
     /// <c>interp-relinked</c>, and <c>aot</c> unmeasured with its reason, When the report is written, Then <c>server</c> is
-    /// <c>label: "measurement"</c> with the four benchmarks in count order and the vector pin; <c>browser[]</c> holds the
+    /// <c>label: "measurement"</c> with the four benchmarks in count order and the vector pin, and <c>serverReason</c> is
+    /// null; <c>browser[]</c> holds the
     /// three modes in mode order: <c>interp-prebuilt</c> produced with a null reason, its download's bytes, its startup and
     /// six costs whose <c>meanMicros</c> and <c>p99Micros</c> read <c>41.250</c> and <c>77.500</c>; <c>interp-relinked</c>
     /// unmeasured with <see cref="SelectionReportWriter.NoBrowserResult"/>; <c>aot</c> unmeasured with its reason, each
@@ -78,6 +81,7 @@ public sealed class SelectionReportMeasurementTests
             Assert.Equal("225600", benchmarks[1].GetProperty("worldStep").GetProperty("p99Ns").GetRawText());
             Assert.Equal("9800", benchmarks[1].GetProperty("vehicleStep").GetProperty("meanNs").GetRawText());
             Assert.Equal(VectorPin, server.GetProperty("vectorPin").GetString());
+            Assert.Equal(JsonValueKind.Null, entry.GetProperty("serverReason").ValueKind);
 
             var browser = entry.GetProperty("browser").EnumerateArray().ToArray();
             Assert.Equal(StatusTable.Modes, browser.Select(b => b.GetProperty("mode").GetString()));
@@ -137,12 +141,53 @@ public sealed class SelectionReportMeasurementTests
     }
 
     /// <summary>
+    /// A null <c>server</c> is never written without its reason (FR-024; contracts/selection-report.md, Fields:
+    /// <c>serverReason</c>): Given Bepu's result with no server benchmarks and the server reason <c>server benchmarks: …</c>,
+    /// Jolt's with no server benchmarks and no server reason, and the fixture's with its benchmarks measured beside a server
+    /// reason left from before they ran, When the report is written, Then Bepu's <c>server</c> is null beside that reason,
+    /// Jolt's null beside <see cref="SelectionReportWriter.NoServerResult"/>, the fixture's an object beside a null
+    /// <c>serverReason</c>, and validation finds no problem in any of their <c>server</c> or <c>serverReason</c> members.
+    /// </summary>
+    [Fact]
+    public void ANullServerIsWrittenWithItsReason()
+    {
+        const string BenchmarksFailed = "server benchmarks: the benchmark process exited 134 before its first result";
+        var bepu = Result(EngineCatalog.Bepu) with { ServerReason = BenchmarksFailed, VectorPin = VectorPin };
+        var jolt = Result(EngineCatalog.Jolt);
+        var fixture = Result(EngineCatalog.Fixture) with
+        {
+            Server = new ServerMeasurement(
+                [.. ServerMeasurement.Counts.Select(n => new ServerBenchmark(n, new StepTime(9800.0 * n, 14100.0 * n), new StepTime(9800, 14100)))],
+                null),
+            ServerReason = SelectionRun.MeasurementsNotBuilt,
+        };
+
+        var (json, problems) = Write(bepu, jolt, fixture);
+        using (json)
+        {
+            var candidates = json.RootElement.GetProperty("candidates");
+            Assert.Equal(JsonValueKind.Null, candidates[0].GetProperty("server").ValueKind);
+            Assert.Equal(BenchmarksFailed, candidates[0].GetProperty("serverReason").GetString());
+            Assert.Equal(JsonValueKind.Null, candidates[1].GetProperty("server").ValueKind);
+            Assert.Equal(SelectionReportWriter.NoServerResult, candidates[1].GetProperty("serverReason").GetString());
+            var measured = json.RootElement.GetProperty("fixtures")[0];
+            Assert.Equal(JsonValueKind.Object, measured.GetProperty("server").ValueKind);
+            Assert.Equal(JsonValueKind.Null, measured.GetProperty("serverReason").ValueKind);
+        }
+
+        string[] members = ["candidates[0].server", "candidates[1].server", "fixtures[0].server"];
+        Assert.DoesNotContain(problems, p => members.Any(member => p.StartsWith(member, StringComparison.Ordinal)));
+    }
+
+    /// <summary>
     /// The run's own measurements until tasks.md T170: Given a selection run over the unfaulted fixture with the row's
     /// phases (none, so every mode stays undecided; or the server checks, whose child crashes, so the candidate is NotBuilt
     /// in every mode and its later phases are skipped), When the run ends, Then it exits 0, the fixture's result has no
-    /// server measurement and one unmeasured browser measurement per mode with the row's reason, and its report's
-    /// <c>fixtures[0]</c> has <c>server</c> null and <c>browser[]</c> the three modes in mode order, each unmeasured with that
-    /// reason, with no validation problem in either member.
+    /// server measurement, the row's reason as its server reason and one unmeasured browser measurement per mode with that
+    /// reason, and its report's <c>fixtures[0]</c> has <c>server</c> null beside <c>serverReason</c> the row's reason and
+    /// <c>browser[]</c> the three modes in mode order, each unmeasured with that reason, with no validation problem in
+    /// <c>server</c>, <c>serverReason</c> or <c>browser</c> (FR-024: "A mode or candidate that could not be measured MUST be
+    /// named with the reason").
     /// </summary>
     [Theory]
     [MemberData(nameof(RunRows))]
@@ -167,6 +212,7 @@ public sealed class SelectionReportMeasurementTests
         Assert.True(childExit is not null || launcher.Requests.IsEmpty, $"{given}: the run launched a child");
         var fixture = Assert.Single(result.Candidates);
         Assert.Null(fixture.Server);
+        Assert.Equal(reason, fixture.ServerReason);
         Assert.Equal(StatusTable.Modes, fixture.Browser.Select(measurement => measurement.Mode));
         Assert.All(fixture.Browser, measurement =>
         {
@@ -182,6 +228,7 @@ public sealed class SelectionReportMeasurementTests
         using var json = JsonDocument.Parse(text);
         var entry = json.RootElement.GetProperty("fixtures")[0];
         Assert.Equal(JsonValueKind.Null, entry.GetProperty("server").ValueKind);
+        Assert.Equal(reason, entry.GetProperty("serverReason").GetString());
         var browser = entry.GetProperty("browser").EnumerateArray().ToArray();
         Assert.Equal(StatusTable.Modes, browser.Select(b => b.GetProperty("mode").GetString()));
         Assert.All(browser, b => AssertUnmeasured(b, reason));
@@ -208,10 +255,10 @@ public sealed class SelectionReportMeasurementTests
     };
 
     /// <summary>
-    /// The report holding only <paramref name="candidate"/>, with the fingerprint a run with no candidate computes over the
+    /// The report holding only <paramref name="results"/>, with the fingerprint a run with no candidate computes over the
     /// repository, written and parsed, and its validation problems.
     /// </summary>
-    private static (JsonDocument Json, IReadOnlyList<string> Problems) Write(CandidateResult candidate)
+    private static (JsonDocument Json, IReadOnlyList<string> Problems) Write(params CandidateResult[] results)
     {
         using var work = TempDirectories.Create("selection-measurements-fingerprint");
         using var stdout = new StringWriter();
@@ -230,7 +277,7 @@ public sealed class SelectionReportMeasurementTests
             RunnerClass = empty.RunnerClass,
             Fingerprint = empty.Fingerprint,
             TieBand = empty.TieBand,
-            Results = [candidate],
+            Results = results,
         };
 
         var text = report.ToJson();
