@@ -28,7 +28,10 @@ namespace MmoEngine.SimCore.Tests.Support;
 /// <see cref="OtherDecodeRefusals"/>, <see cref="OpenRefusals"/> and <see cref="ValidCaseNames"/>) list the
 /// cases with <c>formatVersion</c> 1, 015's contracts' cases, whose tests read 015's shape and rows. The 28
 /// version 2 stream cases of 016 (specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures)
-/// have Theories of their own, <c>VehicleGoldenFixtureTests</c> and <c>VehicleGoldenRefusalTests</c>;
+/// have Theories of their own, <c>VehicleGoldenFixtureTests</c> and <c>VehicleGoldenRefusalTests</c>, whose rows
+/// come from <see cref="Version2ValidCaseNames"/> and <see cref="Version2RefusalCaseNames"/>, classified from the
+/// fixtures' own JSON as 015's are, so a version 2 case committed to <c>stream/</c> reaches its Theory; each of those
+/// classes also has a Fact holding its rows equal to <see cref="Version2StreamCaseNames"/>' part of the table.
 /// <see cref="EveryValidCase"/> lists the valid cases of both versions, for the tests that hold for any
 /// decoder input.
 /// </para>
@@ -206,6 +209,15 @@ public static partial class GoldenFixtures
     /// </summary>
     public static IReadOnlyList<string> Version2StreamCaseNames => Version2StreamCaseNameList;
 
+    /// <summary>The valid version 2 stream cases (<c>formatVersion</c> 2, kind <c>valid</c>), one row per case name, in ordinal order.</summary>
+    public static TheoryData<string> Version2ValidCaseNames => Version2Names(entry => entry.Kind == ValidKind);
+
+    /// <summary>The version 2 stream refusal cases (<c>formatVersion</c> 2, kind <c>refusal</c>), open refusals included, one row per case name, in ordinal order.</summary>
+    public static TheoryData<string> Version2RefusalCaseNames => Version2Names(entry => entry.Kind == RefusalKind);
+
+    /// <summary>The version 2 stream refusal cases with <c>"refusedAt": "open"</c>, one row per case name, in ordinal order.</summary>
+    public static TheoryData<string> Version2OpenRefusalCaseNames => Version2Names(entry => entry.Kind == RefusalKind && entry.RefusedAt == OpenStage);
+
     /// <summary>Every valid case of 015's contracts (<c>formatVersion</c> 1), rows <c>(format, case)</c>.</summary>
     public static TheoryData<string, string> ValidCases => Rows(entry => entry.Version == 1 && entry.Kind == ValidKind);
 
@@ -346,6 +358,20 @@ public static partial class GoldenFixtures
         format == "stream" ? [.. ContractCaseNames(format), .. Version2StreamCaseNameList] : ContractCaseNames(format);
 
     private static bool IsDecodeRefusal(CaseEntry entry) => entry.Version == 1 && entry.Kind == RefusalKind && entry.RefusedAt is null;
+
+    private static TheoryData<string> Version2Names(Func<CaseEntry, bool> include)
+    {
+        var data = new TheoryData<string>();
+        foreach (var entry in Cases.Value)
+        {
+            if (entry.Format == "stream" && entry.Version == 2 && include(entry))
+            {
+                data.Add(entry.Case);
+            }
+        }
+
+        return data;
+    }
 
     private static TheoryData<string, string> Rows(Func<CaseEntry, bool> include)
     {

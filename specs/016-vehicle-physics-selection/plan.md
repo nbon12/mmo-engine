@@ -2484,3 +2484,31 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `v2-characters-and-vehicles`' second vehicle open: vehicle 7 is at (72, 0.85, 36), turned 90° about Y, moving at
   (2.5, 0, −1.25) and turning at 0.5 rad/s, with its front wheels steered 0.25 rad, mixed compressions, one wheel out
   of contact and `lastSequence` 3, so its one step carries a character command and commands for both vehicles.
+- T121 (Phase 9 review): the refusal rows bounded every decode refusal's allocation by `HostileHeaderTests`' 64 KiB,
+  and claimed that showed "nothing allocated past the bounded header". That bound fits 015's hostile counts, whose
+  count-sized buffers are megabytes, not these 1.3 KB fixtures: a full decode of `v2-one-vehicle` allocates about
+  33 KB, so a decoder that built the whole stream before refusing passed every row, and a buffer for
+  `v2-too-many-vehicles`' 257 vehicle records (28,784 bytes) would have passed too. Each decode row now carries the
+  decode check that refuses it, and the bound is that check's stage's: checks 2 to 8 read only the header and the
+  file's length, measure 0.8 to 1.2 KB (the exception and its message), and must stay under 4 KiB; checks 9 to 13
+  must decode every block before the one they refuse (about 30 KB here) to find the error, so for them "nothing past
+  the header" cannot hold, and they keep 64 KiB only as a guard against a buffer sized from a block's limit, with
+  "no partial result" being `RecordedStream.Decode` returning nothing. Comparing them against their base's full
+  decode was not chosen: the margin is 1.1 to 4 KB and moves with any change to how the decoded stream is built,
+  which is not a contract property. The count rule at a scale 64 KiB measures moved to two version 2 rows of
+  `HostileHeaderTests`, `v2-huge-blocks` and `v2-step-count-beyond-block`, which mirror 015's two stream rows. The
+  rows of T120 and T121 also come from the committed fixtures' own JSON now (`GoldenFixtures.Version2ValidCaseNames`,
+  `Version2RefusalCaseNames`, `Version2OpenRefusalCaseNames`), with a Fact each tying them to the contract's table,
+  so a version 2 case committed to `stream/` cannot miss its Theory, as 015's T127 narrowing would otherwise allow.
+- T124 (Phase 9 review): `ANonFiniteFieldStopsTheStepNamingIt` ran over the 26 body floats only, so the wheel
+  fields' finite check, its element index (vehicle × 4 + wheel) and the rollback of an injected wheel value had no
+  failing row, though FR-012's finite check covers every `f32` and the contract asks for "a Theory over every vehicle
+  float field for the −0 and non-finite rules". It now runs over all 50 floats of both vehicles, 150 rows, the wheel
+  rows injected as the −0 Theory injects them, and asserts the element index each kind of field gives.
+- T125 (Phase 9 review): the load rows asserted only the message's prefix, so where two checks share a code, field
+  and offset (a position beyond ±8192 m and one outside the playable area; a compression below 0 and one above
+  `suspensionTravel`) a row could not show which check refused it. Every row now asserts its whole message, and a
+  `position-z-above-8192` row joins the y and x rows, so the byte-only range check is shown on each axis. Pinning the
+  messages showed a rear wheel's refusal naming its range as `[-0, 0]`, the −0 a canonical state never holds coming
+  from negating the rear limit 0; `SimWorld.CheckVehicleFits` now gives a rear wheel the bounds +0 and +0, so the
+  message names `[0, 0]`. Which angles it refuses is unchanged, since x < −0 and x < +0 agree for every float.

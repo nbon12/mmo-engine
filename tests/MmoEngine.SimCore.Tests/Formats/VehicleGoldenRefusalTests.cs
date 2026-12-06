@@ -18,9 +18,11 @@ namespace MmoEngine.SimCore.Tests.Formats;
 /// each committed <c>simcore/golden/stream/v2-*.bin</c> refusal is refused with exactly the contract's
 /// code, the offset its <c>.json</c> lists (which is the one the base's layout gives) and the contract's
 /// field, and returns no partial result. A decode refusal is refused by <see cref="RecordedStream.Decode"/>,
-/// which returns nothing and allocates less than 64 KiB doing so; an open refusal decodes and is refused by
-/// <see cref="StreamRunner"/> when it opens the stream, before any step runs: no record is returned, no
-/// engine instance is created, and the fixture engine's <c>Step</c> is never called.
+/// which returns nothing; one refused by decode checks 2 to 8, which read only the 116-byte header and the
+/// file's length, allocates less than 4 KiB doing so, so nothing past the header is decoded and nothing is
+/// sized from a count. An open refusal decodes and is refused by <see cref="StreamRunner"/> when it opens the
+/// stream, before any step runs: no record is returned, no engine instance is created, and the fixture
+/// engine's <c>Step</c> is never called.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -41,9 +43,21 @@ namespace MmoEngine.SimCore.Tests.Formats;
 /// checks 3 to 7, and the engine instance is created only after check 7
 /// (contracts/vehicle-formats.md#opening-a-version-2-stream-to-run). The outcome is what
 /// <c>StreamsCommand.IsNotComparable</c> decides: NotComparable for the unsupported version, the other vehicle
-/// rules revision and the other engine identity; Refused for every other refusal. The allocation window
-/// follows <see cref="HostileHeaderTests"/>: the method is synchronous and the measured decode follows a
-/// warm-up decode of the same bytes.
+/// rules revision and the other engine identity; Refused for every other refusal.
+/// </para>
+/// <para>
+/// The allocation window follows <see cref="HostileHeaderTests"/>: the method is synchronous and the measured
+/// decode follows a warm-up decode of the same bytes. Its bound is the row's stage's. These cases are about
+/// 1.3 KB, and a full decode of <c>v2-one-vehicle</c> allocates about 33 KB, so <see cref="HostileHeaderTests"/>'
+/// 64 KiB, set against its megabyte-sized hostile counts, would tell nothing apart here. A row refused by decode
+/// checks 2 to 8 gets <see cref="HeaderStageAllocationLimit"/>, 4 KiB: those refusals allocate about 1 KB (the
+/// exception and its message), while decoding the first block or sizing a buffer from <c>v2-too-many-vehicles</c>'
+/// 257 vehicles (28,784 bytes of records) is far over it. A row refused by checks 9 to 13 has decoded every block
+/// before the one it refuses (about 30 KB here), as it must to reach the error, so its bound,
+/// <see cref="BlockStageAllocationLimit"/>, shows only that nothing is sized from a block's limit (a 65,536-byte
+/// config block, a 1 MiB state) instead of its length; for those rows, "no partial result" is
+/// <see cref="RecordedStream.Decode"/> returning nothing. The version 2 rows of <see cref="HostileHeaderTests"/>
+/// show the count rule ("nothing allocated before every count is bounded") at a scale the 64 KiB bound measures.
 /// </para>
 /// </remarks>
 public sealed class VehicleGoldenRefusalTests
@@ -54,8 +68,23 @@ public sealed class VehicleGoldenRefusalTests
     private const string FixtureEngineName = "fixture";
     private const string OpenStage = "open";
 
-    /// <summary>What a decode refusal may allocate on the thread: <see cref="HostileHeaderTests"/>' 64 KiB.</summary>
-    private const long AllocationLimit = 65_536;
+    /// <summary>
+    /// What a refusal by decode checks 2 to 8 may allocate on the thread: 4 KiB, against about 1 KB measured, about
+    /// 30 KB for decoding the blocks and 28,784 bytes for 257 vehicle records.
+    /// </summary>
+    private const long HeaderStageAllocationLimit = 4_096;
+
+    /// <summary>
+    /// What a refusal by decode checks 9 to 13 may allocate on the thread: 64 KiB, against about 30 KB measured; a
+    /// buffer sized from a block's limit (65,536 bytes of config, 1 MiB of state) is over it.
+    /// </summary>
+    private const long BlockStageAllocationLimit = 65_536;
+
+    /// <summary>The last decode check that reads only the header and the file's length (contracts/vehicle-formats.md#decoding): check 8.</summary>
+    private const int LastHeaderCheck = 8;
+
+    /// <summary>The valid cases that open 016's table (contracts/vehicle-formats.md#golden-fixtures, "New valid cases").</summary>
+    private const int Version2ValidCount = 4;
 
     /// <summary><c>tiny-world</c>'s trailer: the collision data every version 2 case names.</summary>
     private const ulong TinyWorldChecksum = 0x9224e3fa3b3fca9cUL;
@@ -118,31 +147,32 @@ public sealed class VehicleGoldenRefusalTests
     private static readonly EngineIdentity GoldenIdentity = new(EngineCode.Fixture, FixtureRelease, FixtureFingerprint);
 
     /// <summary>
-    /// The contract's refusal table, keyed by case: the stage it is refused at, its base, its code (none for
+    /// The contract's refusal table, keyed by case: the stage it is refused at (for a decode refusal, the
+    /// decode check of contracts/vehicle-formats.md#decoding that refuses it), its base, its code (none for
     /// <c>v2-vehicle-config-invalid</c>, refused with a <see cref="ConfigValidationException"/>), its outcome,
     /// and for an open case the engine and collision fixtures it is opened with.
     /// </summary>
     private static readonly Dictionary<string, ContractRow> Contract = new(StringComparer.Ordinal)
     {
-        ["v2-unsupported-version"] = DecodeRow(FormatErrorCode.UnsupportedVersion, Outcome.NotComparable),
-        ["v2-header-length"] = DecodeRow(FormatErrorCode.Inconsistent),
-        ["v2-truncated"] = DecodeRow(FormatErrorCode.Truncated),
-        ["v2-trailing-bytes"] = DecodeRow(FormatErrorCode.Oversized),
-        ["v2-no-entities"] = DecodeRow(FormatErrorCode.OutOfRange),
-        ["v2-too-many-vehicles"] = DecodeRow(FormatErrorCode.Oversized),
-        ["v2-unknown-engine"] = DecodeRow(FormatErrorCode.OutOfRange),
-        ["v2-release-padding"] = DecodeRow(FormatErrorCode.Inconsistent),
-        ["v2-release-non-printable"] = DecodeRow(FormatErrorCode.OutOfRange),
-        ["v2-vehicle-config-unknown-field"] = DecodeRow(FormatErrorCode.Inconsistent),
-        ["v2-vehicle-config-missing-field"] = DecodeRow(FormatErrorCode.Inconsistent),
-        ["v2-state-vehicle-count"] = DecodeRow(FormatErrorCode.Inconsistent),
-        ["v2-vehicle-ids-not-ascending"] = DecodeRow(FormatErrorCode.Inconsistent, baseName: CharactersAndVehicles),
-        ["v2-vehicle-id-zero"] = DecodeRow(FormatErrorCode.OutOfRange),
-        ["v2-vehicle-non-finite"] = DecodeRow(FormatErrorCode.NonFinite),
-        ["v2-vehicle-negative-zero"] = DecodeRow(FormatErrorCode.OutOfRange),
-        ["v2-state-has-vehicle-events"] = DecodeRow(FormatErrorCode.Inconsistent),
-        ["v2-vehicle-command-index"] = DecodeRow(FormatErrorCode.OutOfRange),
-        ["v2-too-many-vehicle-commands"] = DecodeRow(FormatErrorCode.Inconsistent),
+        ["v2-unsupported-version"] = DecodeRow(2, FormatErrorCode.UnsupportedVersion, Outcome.NotComparable),
+        ["v2-header-length"] = DecodeRow(3, FormatErrorCode.Inconsistent),
+        ["v2-truncated"] = DecodeRow(4, FormatErrorCode.Truncated),
+        ["v2-trailing-bytes"] = DecodeRow(4, FormatErrorCode.Oversized),
+        ["v2-no-entities"] = DecodeRow(5, FormatErrorCode.OutOfRange),
+        ["v2-too-many-vehicles"] = DecodeRow(5, FormatErrorCode.Oversized),
+        ["v2-unknown-engine"] = DecodeRow(8, FormatErrorCode.OutOfRange),
+        ["v2-release-padding"] = DecodeRow(8, FormatErrorCode.Inconsistent),
+        ["v2-release-non-printable"] = DecodeRow(8, FormatErrorCode.OutOfRange),
+        ["v2-vehicle-config-unknown-field"] = DecodeRow(10, FormatErrorCode.Inconsistent),
+        ["v2-vehicle-config-missing-field"] = DecodeRow(10, FormatErrorCode.Inconsistent),
+        ["v2-state-vehicle-count"] = DecodeRow(12, FormatErrorCode.Inconsistent),
+        ["v2-vehicle-ids-not-ascending"] = DecodeRow(12, FormatErrorCode.Inconsistent, baseName: CharactersAndVehicles),
+        ["v2-vehicle-id-zero"] = DecodeRow(12, FormatErrorCode.OutOfRange),
+        ["v2-vehicle-non-finite"] = DecodeRow(12, FormatErrorCode.NonFinite),
+        ["v2-vehicle-negative-zero"] = DecodeRow(12, FormatErrorCode.OutOfRange),
+        ["v2-state-has-vehicle-events"] = DecodeRow(12, FormatErrorCode.Inconsistent),
+        ["v2-vehicle-command-index"] = DecodeRow(13, FormatErrorCode.OutOfRange),
+        ["v2-too-many-vehicle-commands"] = DecodeRow(13, FormatErrorCode.Inconsistent),
         ["v2-vehicle-rules-revision"] = OpenRow(FormatErrorCode.VehicleRulesRevisionMismatch, Outcome.NotComparable, FixtureEngineName, TinyWorldOnly),
         ["v2-engine-identity"] = OpenRow(FormatErrorCode.EngineIdentityMismatch, Outcome.NotComparable, FixtureEngineName, TinyWorldOnly),
         ["v2-engine-missing"] = OpenRow(FormatErrorCode.EngineMissing, Outcome.Refused, null, TinyWorldOnly),
@@ -178,8 +208,9 @@ public sealed class VehicleGoldenRefusalTests
     /// layout gives, and the contract's field (for example <c>v2-state-vehicle-count</c> <c>Inconsistent</c>
     /// at the state's <c>vehicleCount</c>, <c>initialState.vehicleCount</c>, and
     /// <c>v2-vehicle-ids-not-ascending</c> <c>Inconsistent</c> at the second vehicle's ID,
-    /// <c>initialState.vehicles[1].id</c>); <see cref="RecordedStream.Decode"/> returns nothing and the
-    /// refusal allocates less than 64 KiB.</description></item>
+    /// <c>initialState.vehicles[1].id</c>); <see cref="RecordedStream.Decode"/> returns nothing; and a
+    /// refusal by decode checks 2 to 8 allocates less than 4 KiB, one by checks 9 to 13 less than 64 KiB
+    /// (the remarks give the reasons).</description></item>
     /// <item><description>Scenario 5: "Given a vehicle stream whose collision data, matched by checksum, is
     /// not supplied, When opened, Then it is refused before any step runs": <c>v2-collision-missing</c> is
     /// <c>CollisionDataMissing</c> at 84, <c>collisionChecksum</c>, and, like every open case
@@ -187,32 +218,13 @@ public sealed class VehicleGoldenRefusalTests
     /// engine factory, <c>v2-vehicle-config-invalid</c>), returns no record, creates no engine instance and
     /// never calls the fixture engine's <c>Step</c>.</description></item>
     /// </list>
+    /// The rows are the committed version 2 refusal fixtures, classified from their own JSON
+    /// (<see cref="GoldenFixtures.Version2RefusalCaseNames"/>), so a refusal case committed to
+    /// <c>stream/</c> reaches this Theory, and one with no row in <see cref="Contract"/> fails here;
+    /// <see cref="EveryVersion2RefusalFixtureHasAContractRow"/> holds the two sets equal.
     /// </summary>
     [Theory]
-    [InlineData("v2-unsupported-version")]
-    [InlineData("v2-header-length")]
-    [InlineData("v2-truncated")]
-    [InlineData("v2-trailing-bytes")]
-    [InlineData("v2-no-entities")]
-    [InlineData("v2-too-many-vehicles")]
-    [InlineData("v2-unknown-engine")]
-    [InlineData("v2-release-padding")]
-    [InlineData("v2-release-non-printable")]
-    [InlineData("v2-vehicle-config-unknown-field")]
-    [InlineData("v2-vehicle-config-missing-field")]
-    [InlineData("v2-state-vehicle-count")]
-    [InlineData("v2-vehicle-ids-not-ascending")]
-    [InlineData("v2-vehicle-id-zero")]
-    [InlineData("v2-vehicle-non-finite")]
-    [InlineData("v2-vehicle-negative-zero")]
-    [InlineData("v2-state-has-vehicle-events")]
-    [InlineData("v2-vehicle-command-index")]
-    [InlineData("v2-too-many-vehicle-commands")]
-    [InlineData("v2-vehicle-rules-revision")]
-    [InlineData("v2-engine-identity")]
-    [InlineData("v2-engine-missing")]
-    [InlineData("v2-collision-missing")]
-    [InlineData("v2-vehicle-config-invalid")]
+    [MemberData(nameof(GoldenFixtures.Version2RefusalCaseNames), MemberType = typeof(GoldenFixtures))]
     public void EachRefusalCaseIsRefusedWithItsCodeOffsetAndField(string caseName)
     {
         var label = $"{StreamFormat}/{caseName}";
@@ -237,17 +249,41 @@ public sealed class VehicleGoldenRefusalTests
     }
 
     /// <summary>
+    /// The rows of <see cref="EachRefusalCaseIsRefusedWithItsCodeOffsetAndField"/> are the contract's: the
+    /// committed version 2 refusal fixtures (<see cref="GoldenFixtures.Version2RefusalCaseNames"/>), the
+    /// refusal part of the table's literals (<see cref="GoldenFixtures.Version2StreamCaseNames"/> after its
+    /// four valid cases) and the keys of <see cref="Contract"/> are one set, and the fixtures refused at open
+    /// (<see cref="GoldenFixtures.Version2OpenRefusalCaseNames"/>) are exactly the <see cref="Contract"/> rows
+    /// of the open stage.
+    /// </summary>
+    [Fact]
+    public void EveryVersion2RefusalFixtureHasAContractRow()
+    {
+        var contract = Contract.Keys.Order(StringComparer.Ordinal).ToArray();
+        var table = GoldenFixtures.Version2StreamCaseNames.Skip(Version2ValidCount).Order(StringComparer.Ordinal).ToArray();
+        var committed = GoldenFixtures.Version2RefusalCaseNames.Select(row => row.Data).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(table, contract);
+        Assert.Equal(contract, committed);
+
+        var openRows = Contract.Where(entry => entry.Value.Stage == Stage.Open).Select(entry => entry.Key).Order(StringComparer.Ordinal).ToArray();
+        var openFixtures = GoldenFixtures.Version2OpenRefusalCaseNames.Select(row => row.Data).Order(StringComparer.Ordinal).ToArray();
+        Assert.Equal(openRows, openFixtures);
+    }
+
+    /// <summary>
     /// When the case's bytes are decoded (once to warm up, then again with
     /// <see cref="GC.GetAllocatedBytesForCurrentThread"/> read around the call), Then
     /// <see cref="RecordedStream.Decode"/> throws a <see cref="CoreFormatException"/> whose error is the
     /// stream's, with the row's code, offset and field, equal to the JSON's <c>expectedError</c>; no stream
-    /// is returned; the refusal allocates less than 64 KiB; and its outcome is the contract's.
+    /// is returned; its outcome is the contract's; and the refusal allocates less than its stage's bound: a
+    /// refusal by decode checks 2 to 8, whose offset lies in the 116-byte header or is check 4's length, less
+    /// than 4 KiB; one by checks 9 to 13, whose offset lies past the header, less than 64 KiB.
     /// </summary>
     private static void RefusedWhenDecoded(string caseName, string label, ContractRow row, RefusalCase json, byte[] bin, (long Offset, string Field) location)
     {
-        if (row.Code is not { } code)
+        if (row.Code is not { } code || row.DecodeCheck is not { } check)
         {
-            Assert.Fail($"{label}: a decode refusal row has no code");
+            Assert.Fail($"{label}: a decode refusal row has no code or no decode check");
             return;
         }
 
@@ -275,9 +311,22 @@ public sealed class VehicleGoldenRefusalTests
         Assert.Equal(field, error.Field);
         Assert.Equal(error.ToString(), refusal.Message);
         AssertOutcome(label, row, error);
-        Assert.True(
-            allocated < AllocationLimit,
-            $"{label}: refusing the {bin.Length}-byte case allocated {allocated} bytes on the thread; the refusal keeps nothing past the bounded header, so it allocates less than {AllocationLimit}");
+        if (check <= LastHeaderCheck)
+        {
+            Assert.True(
+                offset < HeaderLengthV2 || field == "fileLength",
+                $"{label}: decode check {check} reads only the header and the file's length, but the refusal is at offset {offset}, {field}");
+            Assert.True(
+                allocated < HeaderStageAllocationLimit,
+                $"{label}: refusing the {bin.Length}-byte case at decode check {check} allocated {allocated} bytes on the thread; that check reads only the 116-byte header and the file's length, so nothing past the header is decoded and nothing is sized from a count, and it allocates less than {HeaderStageAllocationLimit}");
+        }
+        else
+        {
+            Assert.True(offset >= HeaderLengthV2, $"{label}: decode check {check} refuses a block, but the refusal is at offset {offset}, inside the header");
+            Assert.True(
+                allocated < BlockStageAllocationLimit,
+                $"{label}: refusing the {bin.Length}-byte case at decode check {check} allocated {allocated} bytes on the thread; it decodes the blocks before the one it refuses, at their lengths, and sizes nothing from a block's limit, so it allocates less than {BlockStageAllocationLimit}");
+        }
 
         if (caseName == "v2-unsupported-version")
         {
@@ -752,14 +801,14 @@ public sealed class VehicleGoldenRefusalTests
 
     private static string X16(ulong value) => value.ToString("x16", CultureInfo.InvariantCulture);
 
-    private static ContractRow DecodeRow(FormatErrorCode code, Outcome outcome = Outcome.Refused, string baseName = OneVehicle) =>
-        new(Stage.Decode, baseName, code, outcome, null, []);
+    private static ContractRow DecodeRow(int check, FormatErrorCode code, Outcome outcome = Outcome.Refused, string baseName = OneVehicle) =>
+        new(Stage.Decode, check, baseName, code, outcome, null, []);
 
     private static ContractRow OpenRow(FormatErrorCode? code, Outcome outcome, string? engine, string[] collisionFixtures) =>
-        new(Stage.Open, OneVehicle, code, outcome, engine, collisionFixtures);
+        new(Stage.Open, null, OneVehicle, code, outcome, engine, collisionFixtures);
 
-    /// <summary>One row of the contract's refusal table.</summary>
-    private sealed record ContractRow(Stage Stage, string Base, FormatErrorCode? Code, Outcome Outcome, string? Engine, string[] CollisionFixtures);
+    /// <summary>One row of the contract's refusal table; <c>DecodeCheck</c> is the decode check that refuses a decode refusal, null for an open one.</summary>
+    private sealed record ContractRow(Stage Stage, int? DecodeCheck, string Base, FormatErrorCode? Code, Outcome Outcome, string? Engine, string[] CollisionFixtures);
 
     /// <summary>A refusal case's JSON as <see cref="ReadRefusalCase"/> reads it.</summary>
     private sealed record RefusalCase(

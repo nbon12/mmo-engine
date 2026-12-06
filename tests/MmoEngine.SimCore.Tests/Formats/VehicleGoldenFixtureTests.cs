@@ -98,6 +98,21 @@ public sealed class VehicleGoldenFixtureTests
     };
 
     /// <summary>
+    /// The rows of <see cref="EachValidV2CaseRoundTripsToIdenticalBytes"/> are the contract's: the committed valid
+    /// version 2 fixtures (<see cref="GoldenFixtures.Version2ValidCaseNames"/>) are exactly the four valid cases
+    /// that open the table's literals (<see cref="GoldenFixtures.Version2StreamCaseNames"/>).
+    /// </summary>
+    [Fact]
+    public void EveryValidVersion2FixtureIsAContractCase()
+    {
+        string[] contract = ["v2-one-vehicle", "v2-characters-and-vehicles", "v2-rejected-vehicle-command", "v2-seeded"];
+        Assert.Equal(contract, GoldenFixtures.Version2StreamCaseNames.Take(contract.Length));
+        Assert.Equal(
+            contract.Order(StringComparer.Ordinal),
+            GoldenFixtures.Version2ValidCaseNames.Select(row => row.Data).Order(StringComparer.Ordinal));
+    }
+
+    /// <summary>
     /// US7 scenario 1: Given each new valid golden fixture (<c>v2-one-vehicle</c>,
     /// <c>v2-characters-and-vehicles</c>, <c>v2-rejected-vehicle-command</c>, <c>v2-seeded</c>), a version 2
     /// stream case, When its committed <c>.bin</c> is decoded and re-encoded, Then the bytes are identical,
@@ -106,13 +121,13 @@ public sealed class VehicleGoldenFixtureTests
     /// entry's path its field's), the initial state, every step's character and vehicle commands, expected
     /// hash and version 1 part hash, the block lengths and the checksum. Each case also holds what the
     /// contract pins for it; <c>v2-rejected-vehicle-command</c>'s command with buttons <c>0xFE00</c>
-    /// decodes, and stepped through a world, is rejected.
+    /// decodes, and stepped through a world, is rejected. The rows are the committed valid version 2 fixtures,
+    /// classified from their own JSON (<see cref="GoldenFixtures.Version2ValidCaseNames"/>), so a valid case
+    /// committed to <c>stream/</c> reaches this Theory; <see cref="EveryValidVersion2FixtureIsAContractCase"/>
+    /// holds them equal to the contract's four.
     /// </summary>
     [Theory]
-    [InlineData("v2-one-vehicle")]
-    [InlineData("v2-characters-and-vehicles")]
-    [InlineData("v2-rejected-vehicle-command")]
-    [InlineData("v2-seeded")]
+    [MemberData(nameof(GoldenFixtures.Version2ValidCaseNames), MemberType = typeof(GoldenFixtures))]
     public void EachValidV2CaseRoundTripsToIdenticalBytes(string caseName)
     {
         var label = $"{StreamFormat}/{caseName}";

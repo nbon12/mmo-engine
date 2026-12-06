@@ -13,9 +13,9 @@ namespace MmoEngine.SimCore.Tests.World;
 /// US7 scenario 6 (FR-012; specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#canonicalisation-hashes-and-loading):
 /// 015's canonicalisation and finite check cover every <c>f32</c> of canonical state version 2. A vehicle field that
 /// would be −0 after a step is written and committed as +0, so the state and its hash equal those of the same step
-/// with +0 there; a NaN or an infinity the engine leaves in a body field stops the step with
-/// <c>StepFault { NonFinite, &lt;path&gt; }</c>, for example <c>vehicles[0].angularVelocity.y</c>, and commits
-/// nothing.
+/// with +0 there; a NaN or an infinity in any vehicle <c>f32</c>, a body field the engine left so or a wheel field,
+/// stops the step with <c>StepFault { NonFinite, &lt;path&gt; }</c>, for example
+/// <c>vehicles[0].angularVelocity.y</c> or <c>vehicles[1].wheels[2].spin</c>, and commits nothing.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -34,7 +34,9 @@ namespace MmoEngine.SimCore.Tests.World;
 /// engine can return a −0 there; those rows write the bits into the next state after the vehicle stages, before
 /// stage 6, through the internal <c>SimWorld.StepWithInjectedBits</c>, as 015's <c>CanonicalisationTests</c> do
 /// for the character and projectile floats. That hook names the field as <c>StateSerializer.TryFindField</c>
-/// finds it, a wheel field's element index being the vehicle index × 4 + the wheel. The committed in-memory
+/// finds it, a wheel field's element index being the vehicle index × 4 + the wheel; a non-finite wheel field's
+/// fault names that element index too, while a body field's names the vehicle index. Both Theories run over all
+/// 50 floats of both vehicles, so a wheel of vehicle 1 (element index 4 to 7) is covered. The committed in-memory
 /// vehicles are read back through the internal <c>SimWorld.CommittedVehicles</c>.
 /// </para>
 /// </remarks>
@@ -120,17 +122,17 @@ public sealed class VehicleCanonicalisationTests
     /// <summary>Every vehicle <c>f32</c> of both vehicles, by path: 2 × (13 + 12) = 50 rows.</summary>
     public static TheoryData<string> EveryVehicleFloat => [.. Floats.Select(f => f.Path)];
 
-    /// <summary>Every body float of both vehicles × quiet NaN, +∞ and −∞: 2 × 13 × 3 = 78 rows.</summary>
-    public static TheoryData<string, uint> BodyNonFiniteCases
+    /// <summary>Every vehicle <c>f32</c> of both vehicles × quiet NaN, +∞ and −∞: 2 × (13 + 12) × 3 = 150 rows.</summary>
+    public static TheoryData<string, uint> NonFiniteCases
     {
         get
         {
             var data = new TheoryData<string, uint>();
-            foreach (var body in Floats.Where(f => f.Wheel < 0))
+            foreach (var vehicleFloat in Floats)
             {
                 foreach (var bits in new[] { QuietNaNBits, PositiveInfinityBits, NegativeInfinityBits })
                 {
-                    data.Add(body.Path, bits);
+                    data.Add(vehicleFloat.Path, bits);
                 }
             }
 
@@ -209,15 +211,17 @@ public sealed class VehicleCanonicalisationTests
 
     /// <summary>
     /// US7 scenario 6, second half ("Given a field the engine left as NaN or infinity, Then the step refuses to complete
-    /// and names the field, such as <c>vehicles[0].angularVelocity.y</c>"). Given a world reset from the state, When the
-    /// engine's last call of step 1 returns <c>Ok</c> with the row's NaN, +∞ or −∞ in the row's body field, Then the
-    /// step is refused with <c>NonFinite</c>, the row's path and the vehicle's index as the element, hash 0, no state
-    /// and step 0; the engine was called K times; and nothing is committed: the world's step is still 0, its committed
-    /// vehicles are the loaded ones, bit for bit, and its next plain step commits exactly the state and hash a fresh
-    /// world's first step from the same state commits.
+    /// and names the field, such as <c>vehicles[0].angularVelocity.y</c>"), over every vehicle <c>f32</c> (FR-012's
+    /// finite check covers each). Given a world reset from the state, When step 1 reaches stage 6 with the row's NaN,
+    /// +∞ or −∞ in the row's field (a body field: the engine's last call returns <c>Ok</c> with it; a wheel field:
+    /// written after the vehicle stages), Then the step is refused with <c>NonFinite</c>, the row's path and its
+    /// element index (the vehicle's index for a body field, the vehicle index × 4 + the wheel for a wheel field),
+    /// hash 0, no state and step 0; the engine was called K times; and nothing is committed: the world's step is still
+    /// 0, its committed vehicles are the loaded ones, bit for bit, and its next plain step commits exactly the state
+    /// and hash a fresh world's first step from the same state commits.
     /// </summary>
     [Theory]
-    [MemberData(nameof(BodyNonFiniteCases))]
+    [MemberData(nameof(NonFiniteCases))]
     public void ANonFiniteFieldStopsTheStepNamingIt(string fieldPath, uint bits)
     {
         var field = Field(fieldPath);
@@ -235,7 +239,7 @@ public sealed class VehicleCanonicalisationTests
 
         Assert.Equal(StepFaultCode.NonFinite, fault.Code);
         Assert.Equal(fieldPath, fault.Path);
-        Assert.Equal(field.Vehicle, fault.ElementIndex);
+        Assert.Equal(field.Wheel < 0 ? field.Vehicle : (field.Vehicle * WheelCount) + field.Wheel, fault.ElementIndex);
         Assert.Equal(0UL, reportHash);
         Assert.Equal(0u, reportStep);
         Assert.True(stateIsEmpty, $"{label}: the refused step reported a state");

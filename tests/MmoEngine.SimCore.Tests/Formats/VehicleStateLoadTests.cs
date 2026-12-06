@@ -77,6 +77,9 @@ public sealed class VehicleStateLoadTests
     /// <summary>The placeholder wheel radius.</summary>
     private const float WheelRadius = 0.35f;
 
+    /// <summary>The detail of a −0 float's refusal.</summary>
+    private const string NegativeZeroDetail = "-0 is negative zero, which a canonical state never holds";
+
     /// <summary>The ID of the vehicle of <see cref="ARoofDownOrSideOnStateLoads"/>.</summary>
     private const uint RolledOverId = 4;
 
@@ -85,83 +88,75 @@ public sealed class VehicleStateLoadTests
 
     /// <summary>
     /// One row per check of the contract's loading table, and one per side of each range, each changing one thing in
-    /// the base state: the refused state, the code, the field and the offset the refusal names, the
-    /// <c>vehicles.maxVehicles</c> the world is configured with, and the whole message where the contract gives its
-    /// shape.
+    /// the base state: the refused state, the code, the field and the offset the refusal names, the detail its message
+    /// ends with, and the <c>vehicles.maxVehicles</c> the world is configured with. The detail names the check that
+    /// refused the state where two checks share a code, field and offset: a position beyond ±8192 m gives the bounds
+    /// <c>[-8192, 8192]</c> and one outside the playable area <c>[-64, 64]</c>; a compression below 0 gives
+    /// <c>[0, 8192]</c> and one above <c>suspensionTravel</c> <c>[0, 0.35]</c>. Floats render as
+    /// <c>FormatDetail.OutOfRangeFloat</c> renders them, the shortest round-trip text in the invariant culture.
     /// </summary>
     private static readonly LoadRow[] Rows =
     [
         // vehicleCount ≤ 256.
-        new("vehicle-count-257", c => SetU16(Base(c), V1PartLength, 257), FormatErrorCode.Oversized, "vehicleCount", V1PartLength),
+        new("vehicle-count-257", c => SetU16(Base(c), V1PartLength, 257), FormatErrorCode.Oversized, "vehicleCount", V1PartLength, "257 is above 256"),
 
-        // A record or count runs past the end: Truncated, naming the field being read.
-        new("vehicle-count-past-the-end", c => Base(c)[..(V1PartLength + 1)], FormatErrorCode.Truncated, "vehicleCount", V1PartLength),
-        new("record-past-the-end", c => Base(c)[..(VehicleAt(1) + 50)], FormatErrorCode.Truncated, "vehicles[1].angularVelocity.y", VehicleAt(1) + 48),
-        new("wheel-past-the-end", c => Base(c)[..(WheelAt(1, 3) + 10)], FormatErrorCode.Truncated, "vehicles[1].wheels[3].compression", WheelAt(1, 3) + 8),
-        new("last-sequence-past-the-end", c => Base(c)[..(VehicleAt(1) + LastSequenceOffset + 2)], FormatErrorCode.Truncated, "vehicles[1].lastSequence", VehicleAt(1) + LastSequenceOffset),
-        new("contact-count-past-the-end", c => Base(c)[..ContactCountAt], FormatErrorCode.Truncated, "events.vehicleContacts.count", ContactCountAt),
-        new("rejection-count-past-the-end", c => Base(c)[..(RejectionCountAt + 1)], FormatErrorCode.Truncated, "events.vehicleInputRejections.count", RejectionCountAt),
+        // A record or count runs past the end: Truncated, naming the field being read and the bytes it needs.
+        new("vehicle-count-past-the-end", c => Base(c)[..(V1PartLength + 1)], FormatErrorCode.Truncated, "vehicleCount", V1PartLength, "138 bytes expected, got 137"),
+        new("record-past-the-end", c => Base(c)[..(VehicleAt(1) + 50)], FormatErrorCode.Truncated, "vehicles[1].angularVelocity.y", VehicleAt(1) + 48, "302 bytes expected, got 300"),
+        new("wheel-past-the-end", c => Base(c)[..(WheelAt(1, 3) + 10)], FormatErrorCode.Truncated, "vehicles[1].wheels[3].compression", WheelAt(1, 3) + 8, "357 bytes expected, got 355"),
+        new("last-sequence-past-the-end", c => Base(c)[..(VehicleAt(1) + LastSequenceOffset + 2)], FormatErrorCode.Truncated, "vehicles[1].lastSequence", VehicleAt(1) + LastSequenceOffset, "362 bytes expected, got 360"),
+        new("contact-count-past-the-end", c => Base(c)[..ContactCountAt], FormatErrorCode.Truncated, "events.vehicleContacts.count", ContactCountAt, "364 bytes expected, got 362"),
+        new("rejection-count-past-the-end", c => Base(c)[..(RejectionCountAt + 1)], FormatErrorCode.Truncated, "events.vehicleInputRejections.count", RejectionCountAt, "366 bytes expected, got 365"),
 
         // Bytes left after the last list: Oversized, length.
-        new("bytes-after-the-last-list", c => [.. Base(c), 0], FormatErrorCode.Oversized, "length", StateLength),
+        new("bytes-after-the-last-list", c => [.. Base(c), 0], FormatErrorCode.Oversized, "length", StateLength, "366 bytes expected, got 367"),
 
-        // IDs in [1, 65535] and strictly ascending.
-        new("id-0", c => SetU32(Base(c), VehicleAt(0), 0), FormatErrorCode.OutOfRange, "vehicles[0].id", VehicleAt(0)),
-        new("id-65536", c => SetU32(Base(c), VehicleAt(1), 65536), FormatErrorCode.OutOfRange, "vehicles[1].id", VehicleAt(1)),
-        new(
-            "ids-not-ascending",
-            c => SetU32(SetU32(Base(c), VehicleAt(0), 7), VehicleAt(1), 3),
-            FormatErrorCode.Inconsistent,
-            "vehicles[1].id",
-            VehicleAt(1),
-            Message: "state vehicles[1].id at offset 250: id 3 is not above 7"),
-        new(
-            "ids-repeated",
-            c => SetU32(Base(c), VehicleAt(0), 7),
-            FormatErrorCode.Inconsistent,
-            "vehicles[1].id",
-            VehicleAt(1),
-            Message: "state vehicles[1].id at offset 250: id 7 is not above 7"),
+        // IDs in [1, 65535] and strictly ascending (the contract's message shape: "id 3 is not above 7").
+        new("id-0", c => SetU32(Base(c), VehicleAt(0), 0), FormatErrorCode.OutOfRange, "vehicles[0].id", VehicleAt(0), "id 0 is outside [1, 65535]"),
+        new("id-65536", c => SetU32(Base(c), VehicleAt(1), 65536), FormatErrorCode.OutOfRange, "vehicles[1].id", VehicleAt(1), "id 65536 is outside [1, 65535]"),
+        new("ids-not-ascending", c => SetU32(SetU32(Base(c), VehicleAt(0), 7), VehicleAt(1), 3), FormatErrorCode.Inconsistent, "vehicles[1].id", VehicleAt(1), "id 3 is not above 7"),
+        new("ids-repeated", c => SetU32(Base(c), VehicleAt(0), 7), FormatErrorCode.Inconsistent, "vehicles[1].id", VehicleAt(1), "id 7 is not above 7"),
 
         // Every float finite (NonFinite) and none −0 (OutOfRange).
-        new("linear-velocity-y-nan", c => SetBits(Base(c), VehicleAt(0) + 36, 0x7FC00000u), FormatErrorCode.NonFinite, "vehicles[0].linearVelocity.y", VehicleAt(0) + 36),
-        new("orientation-w-positive-infinity", c => SetBits(Base(c), VehicleAt(1) + 28, 0x7F800000u), FormatErrorCode.NonFinite, "vehicles[1].orientation.w", VehicleAt(1) + 28),
-        new("spin-negative-infinity", c => SetBits(Base(c), WheelAt(1, 3) + 4, 0xFF800000u), FormatErrorCode.NonFinite, "vehicles[1].wheels[3].spin", WheelAt(1, 3) + 4),
-        new("position-y-negative-zero", c => SetBits(Base(c), VehicleAt(0) + 8, 0x80000000u), FormatErrorCode.OutOfRange, "vehicles[0].position.y", VehicleAt(0) + 8),
-        new("angular-velocity-z-negative-zero", c => SetBits(Base(c), VehicleAt(1) + 52, 0x80000000u), FormatErrorCode.OutOfRange, "vehicles[1].angularVelocity.z", VehicleAt(1) + 52),
-        new("steering-angle-negative-zero", c => SetBits(Base(c), WheelAt(1, 0), 0x80000000u), FormatErrorCode.OutOfRange, "vehicles[1].wheels[0].steeringAngle", WheelAt(1, 0)),
+        new("linear-velocity-y-nan", c => SetBits(Base(c), VehicleAt(0) + 36, 0x7FC00000u), FormatErrorCode.NonFinite, "vehicles[0].linearVelocity.y", VehicleAt(0) + 36, "NaN is not finite"),
+        new("orientation-w-positive-infinity", c => SetBits(Base(c), VehicleAt(1) + 28, 0x7F800000u), FormatErrorCode.NonFinite, "vehicles[1].orientation.w", VehicleAt(1) + 28, "Infinity is not finite"),
+        new("spin-negative-infinity", c => SetBits(Base(c), WheelAt(1, 3) + 4, 0xFF800000u), FormatErrorCode.NonFinite, "vehicles[1].wheels[3].spin", WheelAt(1, 3) + 4, "-Infinity is not finite"),
+        new("position-y-negative-zero", c => SetBits(Base(c), VehicleAt(0) + 8, 0x80000000u), FormatErrorCode.OutOfRange, "vehicles[0].position.y", VehicleAt(0) + 8, NegativeZeroDetail),
+        new("angular-velocity-z-negative-zero", c => SetBits(Base(c), VehicleAt(1) + 52, 0x80000000u), FormatErrorCode.OutOfRange, "vehicles[1].angularVelocity.z", VehicleAt(1) + 52, NegativeZeroDetail),
+        new("steering-angle-negative-zero", c => SetBits(Base(c), WheelAt(1, 0), 0x80000000u), FormatErrorCode.OutOfRange, "vehicles[1].wheels[0].steeringAngle", WheelAt(1, 0), NegativeZeroDetail),
 
-        // Positions within ±8192 m.
-        new("position-y-above-8192", c => SetF32(Base(c), VehicleAt(0) + 8, 8192.5f), FormatErrorCode.OutOfRange, "vehicles[0].position.y", VehicleAt(0) + 8),
-        new("position-x-below-minus-8192", c => SetF32(Base(c), VehicleAt(1) + 4, -9000f), FormatErrorCode.OutOfRange, "vehicles[1].position.x", VehicleAt(1) + 4),
+        // Positions within ±8192 m, one row per axis: the byte-only check, whose bounds are [-8192, 8192].
+        new("position-y-above-8192", c => SetF32(Base(c), VehicleAt(0) + 8, 8192.5f), FormatErrorCode.OutOfRange, "vehicles[0].position.y", VehicleAt(0) + 8, "8192.5 is outside [-8192, 8192]"),
+        new("position-x-below-minus-8192", c => SetF32(Base(c), VehicleAt(1) + 4, -9000f), FormatErrorCode.OutOfRange, "vehicles[1].position.x", VehicleAt(1) + 4, "-9000 is outside [-8192, 8192]"),
+        new("position-z-above-8192", c => SetF32(Base(c), VehicleAt(0) + 12, 8200f), FormatErrorCode.OutOfRange, "vehicles[0].position.z", VehicleAt(0) + 12, "8200 is outside [-8192, 8192]"),
 
         // |q|² in [0.998, 1.002]: the orientation is named by its first field, at its offset.
-        new("orientation-length-squared-0.997", c => SetF32(Base(c), VehicleAt(0) + 28, (float)System.Math.Sqrt(0.997)), FormatErrorCode.OutOfRange, "vehicles[0].orientation.x", VehicleAt(0) + 16),
-        new("orientation-length-squared-1.003", c => SetF32(Base(c), VehicleAt(1) + 28, (float)System.Math.Sqrt(1.003)), FormatErrorCode.OutOfRange, "vehicles[1].orientation.x", VehicleAt(1) + 16),
+        new("orientation-length-squared-0.997", c => SetF32(Base(c), VehicleAt(0) + 28, (float)System.Math.Sqrt(0.997)), FormatErrorCode.OutOfRange, "vehicles[0].orientation.x", VehicleAt(0) + 16, "|q|² 0.997 is outside [0.998, 1.002]"),
+        new("orientation-length-squared-1.003", c => SetF32(Base(c), VehicleAt(1) + 28, (float)System.Math.Sqrt(1.003)), FormatErrorCode.OutOfRange, "vehicles[1].orientation.x", VehicleAt(1) + 16, "|q|² 1.0029999 is outside [0.998, 1.002]"),
 
         // contact ≤ 1.
-        new("contact-2", c => SetU8(Base(c), WheelAt(0, 1) + 12, 2), FormatErrorCode.OutOfRange, "vehicles[0].wheels[1].contact", WheelAt(0, 1) + 12),
+        new("contact-2", c => SetU8(Base(c), WheelAt(0, 1) + 12, 2), FormatErrorCode.OutOfRange, "vehicles[0].wheels[1].contact", WheelAt(0, 1) + 12, "2 is outside [0, 1]"),
 
-        // compression in [0, 8192], then ≤ suspensionTravel.
-        new("compression-minus-0.01", c => SetF32(Base(c), WheelAt(0, 2) + 8, -0.01f), FormatErrorCode.OutOfRange, "vehicles[0].wheels[2].compression", WheelAt(0, 2) + 8),
-        new("compression-above-suspension-travel", c => SetF32(Base(c), WheelAt(1, 1) + 8, MathF.BitIncrement(c.SuspensionTravel)), FormatErrorCode.OutOfRange, "vehicles[1].wheels[1].compression", WheelAt(1, 1) + 8),
+        // compression in [0, 8192] (the byte-only check), then ≤ suspensionTravel (the configuration's, 0.35).
+        new("compression-minus-0.01", c => SetF32(Base(c), WheelAt(0, 2) + 8, -0.01f), FormatErrorCode.OutOfRange, "vehicles[0].wheels[2].compression", WheelAt(0, 2) + 8, "-0.01 is outside [0, 8192]"),
+        new("compression-above-suspension-travel", c => SetF32(Base(c), WheelAt(1, 1) + 8, MathF.BitIncrement(c.SuspensionTravel)), FormatErrorCode.OutOfRange, "vehicles[1].wheels[1].compression", WheelAt(1, 1) + 8, "0.35000002 is outside [0, 0.35]"),
 
-        // A rear steering angle not 0; |steeringAngle| above the maximum.
-        new("rear-steering-angle-0.01", c => SetF32(Base(c), WheelAt(0, 3), 0.01f), FormatErrorCode.OutOfRange, "vehicles[0].wheels[3].steeringAngle", WheelAt(0, 3)),
-        new("rear-steering-angle-minus-0.01", c => SetF32(Base(c), WheelAt(1, 2), -0.01f), FormatErrorCode.OutOfRange, "vehicles[1].wheels[2].steeringAngle", WheelAt(1, 2)),
-        new("steering-angle-above-the-maximum", c => SetF32(Base(c), WheelAt(1, 0), MathF.BitIncrement(c.MaxSteerAngle)), FormatErrorCode.OutOfRange, "vehicles[1].wheels[0].steeringAngle", WheelAt(1, 0)),
-        new("steering-angle-below-minus-the-maximum", c => SetF32(Base(c), WheelAt(0, 1), MathF.BitDecrement(-c.MaxSteerAngle)), FormatErrorCode.OutOfRange, "vehicles[0].wheels[1].steeringAngle", WheelAt(0, 1)),
+        // A rear steering angle not 0 (its range is [0, 0]); |steeringAngle| above the maximum, 35° in radians.
+        new("rear-steering-angle-0.01", c => SetF32(Base(c), WheelAt(0, 3), 0.01f), FormatErrorCode.OutOfRange, "vehicles[0].wheels[3].steeringAngle", WheelAt(0, 3), "0.01 is outside [0, 0]"),
+        new("rear-steering-angle-minus-0.01", c => SetF32(Base(c), WheelAt(1, 2), -0.01f), FormatErrorCode.OutOfRange, "vehicles[1].wheels[2].steeringAngle", WheelAt(1, 2), "-0.01 is outside [0, 0]"),
+        new("steering-angle-above-the-maximum", c => SetF32(Base(c), WheelAt(1, 0), MathF.BitIncrement(c.MaxSteerAngle)), FormatErrorCode.OutOfRange, "vehicles[1].wheels[0].steeringAngle", WheelAt(1, 0), "0.61086535 is outside [-0.6108653, 0.6108653]"),
+        new("steering-angle-below-minus-the-maximum", c => SetF32(Base(c), WheelAt(0, 1), MathF.BitDecrement(-c.MaxSteerAngle)), FormatErrorCode.OutOfRange, "vehicles[0].wheels[1].steeringAngle", WheelAt(0, 1), "-0.61086535 is outside [-0.6108653, 0.6108653]"),
 
         // Both vehicle event counts 0: a count of 1 with its record present.
-        new("vehicle-contacts-count-1", c => InsertAt(SetU16(Base(c), ContactCountAt, 1), ContactCountAt + 2, [3, 0, 0, 0, 7, 0, 0, 0]), FormatErrorCode.Inconsistent, "events.vehicleContacts.count", ContactCountAt),
-        new("vehicle-input-rejections-count-1", c => [.. SetU16(Base(c), RejectionCountAt, 1), 7, 0, 0, 0, 1], FormatErrorCode.Inconsistent, "events.vehicleInputRejections.count", RejectionCountAt),
+        new("vehicle-contacts-count-1", c => InsertAt(SetU16(Base(c), ContactCountAt, 1), ContactCountAt + 2, [3, 0, 0, 0, 7, 0, 0, 0]), FormatErrorCode.Inconsistent, "events.vehicleContacts.count", ContactCountAt, "a loaded state has no events, found 1"),
+        new("vehicle-input-rejections-count-1", c => [.. SetU16(Base(c), RejectionCountAt, 1), 7, 0, 0, 0, 1], FormatErrorCode.Inconsistent, "events.vehicleInputRejections.count", RejectionCountAt, "a loaded state has no events, found 1"),
 
-        // Every position inside the playable area, x then z.
-        new("position-x-outside-the-playable-area", c => SetF32(Base(c), VehicleAt(0) + 4, 64.5f), FormatErrorCode.OutOfRange, "vehicles[0].position.x", VehicleAt(0) + 4),
-        new("position-z-outside-the-playable-area", c => SetF32(Base(c), VehicleAt(1) + 12, -64.25f), FormatErrorCode.OutOfRange, "vehicles[1].position.z", VehicleAt(1) + 12),
+        // Every position inside the playable area, x then z: the world's check, whose bounds are [-64, 64].
+        new("position-x-outside-the-playable-area", c => SetF32(Base(c), VehicleAt(0) + 4, 64.5f), FormatErrorCode.OutOfRange, "vehicles[0].position.x", VehicleAt(0) + 4, "64.5 is outside [-64, 64]"),
+        new("position-z-outside-the-playable-area", c => SetF32(Base(c), VehicleAt(1) + 12, -64.25f), FormatErrorCode.OutOfRange, "vehicles[1].position.z", VehicleAt(1) + 12, "-64.25 is outside [-64, 64]"),
 
         // vehicleCount ≤ vehicles.maxVehicles: three vehicles with maxVehicles 2.
-        new("vehicle-count-above-max-vehicles", c => Build([.. BaseVehicles(c), ThirdVehicle(c)]), FormatErrorCode.Oversized, "vehicleCount", V1PartLength, MaxVehicles: 2),
+        new("vehicle-count-above-max-vehicles", c => Build([.. BaseVehicles(c), ThirdVehicle(c)]), FormatErrorCode.Oversized, "vehicleCount", V1PartLength, "3 is above vehicles.maxVehicles 2", MaxVehicles: 2),
     ];
 
     /// <summary>The offset of <c>events.vehicleContacts.count</c> in the base state: past its two vehicle records.</summary>
@@ -181,9 +176,10 @@ public sealed class VehicleStateLoadTests
     /// US7 scenario 4 ("Given a truncated, oversized or internally inconsistent vehicle stream or state, When it is
     /// decoded, Then it is refused with an error naming the offset or field, and no partial result is returned").
     /// Given a world reset from the base state and stepped once, When <c>Reset</c> is given the row's state, Then it
-    /// throws <see cref="CoreFormatException"/> with format <c>state</c>, the row's code, field and offset, and the
-    /// message <c>state &lt;field&gt; at offset &lt;offset&gt;: &lt;detail&gt;</c> (the not-ascending rows' whole
-    /// message, <c>state vehicles[1].id at offset 250: id 3 is not above 7</c>); and the world keeps its previous
+    /// throws <see cref="CoreFormatException"/> with format <c>state</c>, the row's code, field and offset, and exactly
+    /// the message <c>state &lt;field&gt; at offset &lt;offset&gt;: &lt;detail&gt;</c> with the row's detail (for the
+    /// not-ascending row, <c>state vehicles[1].id at offset 250: id 3 is not above 7</c>), so each row shows which
+    /// check refused it; and the world keeps its previous
     /// state: its step is still 1, the engine's <c>Begin</c> was not called again, its committed vehicles are those
     /// of step 1, bit for bit, and its next step commits exactly the state and hash a world that never saw the
     /// refused state commits at step 2.
@@ -210,11 +206,7 @@ public sealed class VehicleStateLoadTests
         Assert.Equal(row.Code, error.Code);
         Assert.Equal(row.Field, error.Field);
         Assert.Equal(row.Offset, error.Offset);
-        Assert.StartsWith($"state {row.Field} at offset {row.Offset}: ", exception.Message, StringComparison.Ordinal);
-        if (row.Message is not null)
-        {
-            Assert.Equal(row.Message, exception.Message);
-        }
+        Assert.Equal($"state {row.Field} at offset {row.Offset}: {row.Detail}", exception.Message);
 
         Assert.Equal(1u, world.CurrentStep);
         Assert.Equal(1, engine.BeginCount);
@@ -467,8 +459,7 @@ public sealed class VehicleStateLoadTests
 
     /// <summary>
     /// One row of <see cref="Rows"/>: its name, the refused state built from the compiled configuration, the code,
-    /// field and offset of the refusal, the world's <c>vehicles.maxVehicles</c>, and the whole message when the row
-    /// pins it.
+    /// field and offset of the refusal, the detail its message ends with, and the world's <c>vehicles.maxVehicles</c>.
     /// </summary>
     private sealed record LoadRow(
         string Name,
@@ -476,8 +467,8 @@ public sealed class VehicleStateLoadTests
         FormatErrorCode Code,
         string Field,
         long Offset,
-        int MaxVehicles = PlaceholderMaxVehicles,
-        string? Message = null);
+        string Detail,
+        int MaxVehicles = PlaceholderMaxVehicles);
 
     /// <summary>A vehicle of a state: its ID, pose, velocities, four wheels and <c>lastSequence</c>.</summary>
     private sealed record VehicleSpec(

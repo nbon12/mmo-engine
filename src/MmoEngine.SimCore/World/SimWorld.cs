@@ -961,10 +961,13 @@ public sealed class SimWorld
                 var wheel = wheels[w];
                 var element = (v * VehicleWheels.WheelCount) + w;
                 var wheelRecord = record + StateSerializer.VehicleWheelsOffset + (StateSerializer.WheelLength * w);
-                var limit = w < 2 ? maxSteer : 0f;
-                if (wheel.SteeringAngle < -limit || wheel.SteeringAngle > limit)
+                // A rear wheel's range is [0, 0]: its lower bound is +0, not the −0 that negating 0 gives, so the
+                // refusal's message names [0, 0].
+                var lower = w < 2 ? -maxSteer : 0f;
+                var upper = w < 2 ? maxSteer : 0f;
+                if (wheel.SteeringAngle < lower || wheel.SteeringAngle > upper)
                 {
-                    throw OutsideArea(context, StateSerializer.SteeringAngleField, element, wheelRecord, wheel.SteeringAngle, -limit, limit);
+                    throw OutsideArea(context, StateSerializer.SteeringAngleField, element, wheelRecord, wheel.SteeringAngle, lower, upper);
                 }
 
                 if (wheel.Compression > travel)

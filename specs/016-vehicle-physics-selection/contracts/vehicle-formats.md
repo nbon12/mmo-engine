@@ -407,7 +407,8 @@ which stay at version 1, keep 015's `this reader supports version 1`.
 extended for version 2):
 
 - A stream case's `formatVersion` is its stream's version: 1 for 015's cases, the moved `unsupported-version`
-  included, and 2 for the `v2-*` cases. A refusal case's version equals its base's. `GoldenJson.Parse`
+  included, and 2 for the `v2-*` cases. A refusal case's version equals its base's (`golden write` refuses one
+  whose version is not, exit 2, nothing written). `GoldenJson.Parse`
   accepts `RecordedStream.SupportedVersions` in the stream folder and refuses any other with
   `$.formatVersion: 3 is not 1 or 2, the stream format's versions`; the input and collision folders keep
   015's single version. A case with `formatVersion` 1 has 015's shape and encodes as version 1.
@@ -467,7 +468,8 @@ listed in each case's JSON):
 | `v2-vehicle-config-invalid` (open) | `vehicles.massKg` set to NaN, `fixChecksum`; opened with the fixture engine and `tiny-world` | `ConfigValidationException`: `vehicles.massKg: must be finite` | |
 
 Tests in `tests/MmoEngine.SimCore.Tests/Formats/`: the round trips (US7 scenario 1); one Theory row per
-refusal, asserting code, offset and field (US7 scenarios 3 to 5); the version 1 fixtures still decoding
-(US7 scenario 2); a Theory over every vehicle float field for the −0 and non-finite rules (US7
-scenario 6); and the version 1 part hash of `characters-and-vehicles` against the same stream with its
-vehicles removed (US7 scenario 7).
+refusal, asserting code, offset and field and no partial result (US7 scenarios 3 to 5), with version 2
+rows in 015's hostile-header Theory for "nothing allocated before every count is bounded"; the version 1
+fixtures still decoding (US7 scenario 2); a Theory over every vehicle float field for the −0 and
+non-finite rules (US7 scenario 6); and the version 1 part hash of `characters-and-vehicles` against the
+same stream with its vehicles removed (US7 scenario 7).
