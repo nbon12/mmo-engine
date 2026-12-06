@@ -104,7 +104,9 @@ rules](input-command-format.md#shared-fixture-rules). This is the only code that
 1. Read every `<case>.json`, in ordinal name order per format. A missing `--dir` or format folder, a
    file that is not valid JSON, a case whose `format` does not match its folder, or a refusal case
    whose `base` is not a valid case of the same format exits 2, and nothing is written. 016 adds a
-   refusal case whose `formatVersion` is not its base's ([vehicles-cli.md](../../016-vehicle-physics-selection/contracts/vehicles-cli.md#changed-015-commands)).
+   refusal case whose `formatVersion` is not its base's, refused with
+   `golden write: refused, <format>/<case>.json: formatVersion <v> is not base "<base>"'s, <baseVersion>`
+   ([vehicles-cli.md](../../016-vehicle-physics-selection/contracts/vehicles-cli.md#changed-015-commands)).
 2. Write each valid case's `.bin` with the core's encoder for its format (`InputCodec.TryEncode`,
    `CollisionFile.Encode`, `RecordedStream.Encode`). An encoder that refuses the values (the
    collision and stream encoders decode their own output; the stream encoder also refuses a

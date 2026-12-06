@@ -2525,3 +2525,11 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   and the parse test reads `Engine` on a decode, an open and a `"engine": null` refusal. 015's `golden write`
   example total in `specs/015-shared-simulation-core/contracts/simcore-cli.md` now reads 120 cases, the count the
   command prints since T127, with a "016 prevails" note.
+- T123 (Phase 9 review, third round): `TheVersion1FilesMatchTheBaseline` pinned the manifest's 20 paths but not
+  its hashes, so a commit that changed a version 1 stream and rewrote `simcore/baseline/015-65112ab.sha256` to
+  match passed. The test now also pins the manifest's own SHA-256 as the literal `ManifestSha256` (each of the
+  manifest's 20 lines re-checked against `git show 65112ab:<path> | sha256sum` before pinning), checked last so a
+  changed file with an unchanged manifest still reports the file by name. One hash pins all 20 pairs with less
+  literal text than the pairs themselves. vehicle-formats.md's version 1 baseline section and T123 say so. 015's
+  `golden write` step 1 in `simcore-cli.md` now also quotes the `formatVersion` refusal's message, which
+  vehicles-cli.md already named.

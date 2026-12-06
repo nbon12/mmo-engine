@@ -382,7 +382,9 @@ version a version 1 manifest names", such as `ManifestFormats`, uses `FormatVers
 
 `simcore/baseline/015-65112ab.sha256` lists the SHA-256 of 015's 19 committed streams and of
 `simcore/content/test-world.mmcd` at commit `65112ab`, one `<sha256>  <path>` line each in path order.
-`Version1BaselineTests.TheVersion1FilesMatchTheBaseline` compares it with the files in the repository and
+`Version1BaselineTests.TheVersion1FilesMatchTheBaseline` compares it with the files in the repository, pins
+the manifest's own SHA-256 as a literal (so a commit that changes a version 1 file and rewrites the manifest to
+match still fails, and changing 015's version 1 bytes needs an explicit edit to the test) and
 asserts `SimCoreVersion.RulesRevision == 1`; `Version1BaselineTests.EveryVersion1StreamStillMatches` runs
 each of the 19 streams under state serialisation version 1 against the expected hashes it carries
 (US7 scenario 2). The manifest is written once, by the implementing task, from `git show

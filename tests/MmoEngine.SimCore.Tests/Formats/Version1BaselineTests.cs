@@ -18,14 +18,24 @@ namespace MmoEngine.SimCore.Tests.Formats;
 /// </summary>
 /// <remarks>
 /// The 20 paths the manifest lists are pinned here, independent of the manifest and of the directory listing,
-/// so a manifest that drops, adds, renames or reorders a file fails. The manifest is written once from
-/// <c>git show 65112ab:&lt;path&gt; | sha256sum</c> and no command writes it afterwards, so these tests never
-/// regenerate it. Every file is opened read-only through <see cref="RepoPaths"/>; nothing here writes.
+/// so a manifest that drops, adds, renames or reorders a file fails. The manifest's own bytes are pinned too, by
+/// their SHA-256 (<see cref="ManifestSha256"/>), so a commit that changes a version 1 file and rewrites the
+/// manifest to match still fails: changing 015's version 1 bytes needs an explicit edit to this test. The
+/// manifest is written once from <c>git show 65112ab:&lt;path&gt; | sha256sum</c> and no command writes it
+/// afterwards, so these tests never regenerate it. Every file is opened read-only through
+/// <see cref="RepoPaths"/>; nothing here writes.
 /// </remarks>
 public sealed class Version1BaselineTests
 {
     /// <summary>The manifest, relative to the repository root.</summary>
     private const string ManifestPath = "simcore/baseline/015-65112ab.sha256";
+
+    /// <summary>
+    /// The SHA-256 of the manifest's bytes as written from commit 65112ab's files (each of its 20 lines checked
+    /// against <c>git show 65112ab:&lt;path&gt; | sha256sum</c>). Pinned here so the manifest cannot be rewritten
+    /// to match a changed version 1 file without this test changing too (FR-015).
+    /// </summary>
+    private const string ManifestSha256 = "9ee668455720f6c77d7af4eef74344c805aac4582fce8a6b73b31e929b9293cd";
 
     /// <summary>015's test world, which every version 1 stream names by its checksum.</summary>
     private const string TestWorldPath = "simcore/content/test-world.mmcd";
@@ -78,7 +88,8 @@ public sealed class Version1BaselineTests
     /// <c>&lt;sha256&gt;  &lt;path&gt;</c> (64 lowercase hex digits, two spaces, a path from the repository root), the
     /// file has exactly 20 such lines, newline-terminated, naming <c>simcore/content/test-world.mmcd</c> and the 19
     /// <c>simcore/streams/*.mmrs</c> in path (ordinal) order, and each line's hash equals the SHA-256 of that file in
-    /// the repository; and <c>SimCoreVersion.RulesRevision</c> is 1, because a vehicle rules change bumps the
+    /// the repository; the manifest's own SHA-256 is the one pinned from commit 65112ab, so it has not been
+    /// rewritten; and <c>SimCoreVersion.RulesRevision</c> is 1, because a vehicle rules change bumps the
     /// vehicle rules revision instead.
     /// </summary>
     [Fact]
@@ -145,6 +156,12 @@ public sealed class Version1BaselineTests
             changed.Count == 0,
             $"{changed.Count} of the {paths.Length} version 1 files differ from commit 65112ab; FR-015 keeps 015's streams and test world unchanged:\n"
                 + string.Join("\n", changed));
+
+        var manifestSha256 = Convert.ToHexStringLower(SHA256.HashData(bytes));
+        Assert.True(
+            string.Equals(manifestSha256, ManifestSha256, StringComparison.Ordinal),
+            $"{ManifestPath} hashes to {manifestSha256}, not {ManifestSha256}: it differs from the manifest written from commit 65112ab's files, "
+                + "and FR-015 says no command rewrites it; changing a version 1 stream or the test world is a change to 015's version 1 behaviour");
     }
 
     /// <summary>
