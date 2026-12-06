@@ -1,0 +1,12 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-collision-missing",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [],
+  "refusedAt": "open",
+  "engine": "fixture",
+  "collisionFixtures": [],
+  "expectedError": { "code": "CollisionDataMissing", "offset": 84, "field": "collisionChecksum" }
+}

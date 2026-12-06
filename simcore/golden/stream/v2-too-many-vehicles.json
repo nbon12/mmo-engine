@@ -1,0 +1,11 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-too-many-vehicles",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 20, "hex": "0101" }
+  ],
+  "expectedError": { "code": "Oversized", "offset": 20, "field": "vehicleCount" }
+}

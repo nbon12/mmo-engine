@@ -1,0 +1,15 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-engine-identity",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 56, "hex": "efcdab8967452302" },
+    { "op": "fixChecksum" }
+  ],
+  "refusedAt": "open",
+  "engine": "fixture",
+  "collisionFixtures": ["tiny-world"],
+  "expectedError": { "code": "EngineIdentityMismatch", "offset": 22, "field": "engine" }
+}

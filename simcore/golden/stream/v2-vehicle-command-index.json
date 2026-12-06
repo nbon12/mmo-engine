@@ -1,0 +1,12 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-vehicle-command-index",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 1193, "hex": "0100" },
+    { "op": "fixChecksum" }
+  ],
+  "expectedError": { "code": "OutOfRange", "offset": 1193, "field": "steps[0].vehicleCommands[0].vehicleIndex" }
+}

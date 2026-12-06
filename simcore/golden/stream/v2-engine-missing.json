@@ -1,0 +1,12 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-engine-missing",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [],
+  "refusedAt": "open",
+  "engine": null,
+  "collisionFixtures": ["tiny-world"],
+  "expectedError": { "code": "EngineMissing", "offset": 22, "field": "engine" }
+}

@@ -1,0 +1,17 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-vehicle-config-invalid",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 830, "hex": "0000c07f" },
+    { "op": "fixChecksum" }
+  ],
+  "refusedAt": "open",
+  "engine": "fixture",
+  "collisionFixtures": ["tiny-world"],
+  "expectedConfigErrors": [
+    { "path": "vehicles.massKg", "message": "must be finite" }
+  ]
+}

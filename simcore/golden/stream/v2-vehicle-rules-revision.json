@@ -1,0 +1,15 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-vehicle-rules-revision",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 12, "hex": "02000000" },
+    { "op": "fixChecksum" }
+  ],
+  "refusedAt": "open",
+  "engine": "fixture",
+  "collisionFixtures": ["tiny-world"],
+  "expectedError": { "code": "VehicleRulesRevisionMismatch", "offset": 12, "field": "vehicleRulesRevision" }
+}

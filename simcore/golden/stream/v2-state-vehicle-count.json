@@ -1,0 +1,12 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-state-vehicle-count",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 20, "hex": "0200" },
+    { "op": "fixChecksum" }
+  ],
+  "expectedError": { "code": "Inconsistent", "offset": 1068, "field": "initialState.vehicleCount" }
+}

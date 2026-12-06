@@ -1,0 +1,12 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-too-many-vehicle-commands",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 1191, "hex": "0200" },
+    { "op": "fixChecksum" }
+  ],
+  "expectedError": { "code": "Inconsistent", "offset": 1191, "field": "steps[0].vehicleCommandCount" }
+}

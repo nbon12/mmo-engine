@@ -1,6 +1,7 @@
 using System.Globalization;
 using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Inputs;
+using MmoEngine.SimCore.Vehicles;
 
 namespace MmoEngine.SimCore.Server.Golden;
 
@@ -98,7 +99,10 @@ public sealed record CollisionValidCase(
 
 /// <summary>
 /// A valid stream case: the stream, its config entries as the JSON lists them, and the block lengths, file
-/// length and trailer checksum the JSON records (outputs the encoder computes, which the tests compare).
+/// length and trailer checksum the JSON records (outputs the encoder computes, which the tests compare). A
+/// version 2 case (016, specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures) also
+/// records its vehicle config entries and the vehicle config block's length; a version 1 case has no vehicle
+/// config entries and <see cref="VehicleConfigLength"/> 0.
 /// </summary>
 public sealed record StreamValidCase(
     string Format,
@@ -113,6 +117,12 @@ public sealed record StreamValidCase(
     ulong Checksum)
     : GoldenCase(Format, FormatVersion, Case, GoldenKind.Valid)
 {
+    /// <summary>A version 2 case's vehicle config entries as the JSON lists them; empty for a version 1 case.</summary>
+    public GoldenConfigEntry[] VehicleConfigEntries { get; init; } = [];
+
+    /// <summary>A version 2 case's <c>vehicleConfigLength</c> as the JSON records it; 0 for a version 1 case.</summary>
+    public long VehicleConfigLength { get; init; }
+
     /// <summary>The stream file, from <see cref="RecordedStream.Encode"/>. A <see cref="CoreFormatException"/> passes through.</summary>
     public byte[] EncodeBin() => Stream.Encode();
 }
@@ -124,6 +134,10 @@ public sealed record StreamValidCase(
 /// by <c>StreamRunner</c> when it opens it, with <see cref="CollisionFixtures"/> the collision cases it is
 /// opened with (which such a case must name, an empty list included), and null for a decoder refusal, whose
 /// <see cref="CollisionFixtures"/> is empty. An absent <c>expectedConfigErrors</c> is empty.
+/// <see cref="Engine"/> (016, specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures)
+/// is the engine whose factory a version 2 case refused at open is opened with, its JSON's <c>engine</c>, or
+/// null when it is opened with none (<c>"engine": null</c>), as every version 1 case and every decoder
+/// refusal is.
 /// </summary>
 public sealed record GoldenRefusalCase(
     string Format,
@@ -134,7 +148,8 @@ public sealed record GoldenRefusalCase(
     GoldenExpectedError? ExpectedError,
     string? RefusedAt,
     string[] CollisionFixtures,
-    (string Path, string Message)[] ExpectedConfigErrors)
+    (string Path, string Message)[] ExpectedConfigErrors,
+    EngineCode? Engine)
     : GoldenCase(Format, FormatVersion, Case, GoldenKind.Refusal);
 
 /// <summary>

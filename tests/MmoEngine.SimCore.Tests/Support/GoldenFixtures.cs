@@ -16,11 +16,22 @@ namespace MmoEngine.SimCore.Tests.Support;
 /// <remarks>
 /// The Theory rows are enumerated from the <c>.json</c> files of each format folder, formats in the order
 /// of <see cref="Formats"/> and cases in ordinal name order, and are classified by reading <c>kind</c>,
-/// <c>refusedAt</c> and <c>expectedError.code</c> with <see cref="JsonDocument"/>, never with the code
-/// under test (<c>GoldenJson</c>). A case the classification cannot place (a <c>kind</c> other than
-/// <c>valid</c> or <c>refusal</c>, or a <c>refusedAt</c> other than <c>open</c> on a refusal) throws, so
-/// no fixture silently drops out of every Theory. The contract's case lists are held separately, as
-/// literals in <see cref="ContractCaseNames"/>, so a missing or extra fixture shows up against them.
+/// <c>formatVersion</c>, <c>refusedAt</c> and <c>expectedError.code</c> with <see cref="JsonDocument"/>,
+/// never with the code under test (<c>GoldenJson</c>). A case the classification cannot place (a
+/// <c>kind</c> other than <c>valid</c> or <c>refusal</c>, a <c>formatVersion</c> other than 1 or, in
+/// <c>stream/</c>, 2, or a <c>refusedAt</c> other than <c>open</c> on a refusal) throws, so no fixture
+/// silently drops out of every Theory. The contract's case lists are held separately, as literals in
+/// <see cref="ContractCaseNames"/> and <see cref="Version2StreamCaseNames"/>, so a missing or extra fixture
+/// shows up against them.
+/// <para>
+/// 015's Theory sources (<see cref="ValidCases"/>, <see cref="RefusalCases"/>, <see cref="DecodeRefusalCases"/>,
+/// <see cref="OtherDecodeRefusals"/>, <see cref="OpenRefusals"/> and <see cref="ValidCaseNames"/>) list the
+/// cases with <c>formatVersion</c> 1, 015's contracts' cases, whose tests read 015's shape and rows. The 28
+/// version 2 stream cases of 016 (specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures)
+/// have Theories of their own, <c>VehicleGoldenFixtureTests</c> and <c>VehicleGoldenRefusalTests</c>;
+/// <see cref="EveryValidCase"/> lists the valid cases of both versions, for the tests that hold for any
+/// decoder input.
+/// </para>
 /// </remarks>
 public static partial class GoldenFixtures
 {
@@ -146,19 +157,68 @@ public static partial class GoldenFixtures
         "config-invalid",
     ];
 
+    /// <summary>
+    /// The 28 version 2 stream cases of 016 (specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures),
+    /// in the contract's order: the 4 valid cases, then the 24 refusal cases (the last five refused when
+    /// opened).
+    /// </summary>
+    private static readonly ImmutableArray<string> Version2StreamCaseNameList =
+    [
+        "v2-one-vehicle",
+        "v2-characters-and-vehicles",
+        "v2-rejected-vehicle-command",
+        "v2-seeded",
+        "v2-unsupported-version",
+        "v2-header-length",
+        "v2-truncated",
+        "v2-trailing-bytes",
+        "v2-no-entities",
+        "v2-too-many-vehicles",
+        "v2-unknown-engine",
+        "v2-release-padding",
+        "v2-release-non-printable",
+        "v2-vehicle-config-unknown-field",
+        "v2-vehicle-config-missing-field",
+        "v2-state-vehicle-count",
+        "v2-vehicle-ids-not-ascending",
+        "v2-vehicle-id-zero",
+        "v2-vehicle-non-finite",
+        "v2-vehicle-negative-zero",
+        "v2-state-has-vehicle-events",
+        "v2-vehicle-command-index",
+        "v2-too-many-vehicle-commands",
+        "v2-vehicle-rules-revision",
+        "v2-engine-identity",
+        "v2-engine-missing",
+        "v2-collision-missing",
+        "v2-vehicle-config-invalid",
+    ];
+
     /// <summary>The committed golden fixtures: <c>simcore/golden/</c> under the repository root.</summary>
     public static string Root => RepoPaths.Combine("simcore", "golden");
 
     /// <summary>The three fixture formats, in the order <c>golden write</c> and the Theory rows visit them.</summary>
     public static IReadOnlyList<string> Formats { get; } = ["input", "collision", "stream"];
 
-    /// <summary>Every valid case, rows <c>(format, case)</c>.</summary>
-    public static TheoryData<string, string> ValidCases => Rows(entry => entry.Kind == ValidKind);
+    /// <summary>
+    /// The 28 version 2 stream case names of 016's contract, as literals in its table order: the 4 valid
+    /// cases, then the 24 refusal cases. Their files sit in <c>stream/</c> beside 015's 32.
+    /// </summary>
+    public static IReadOnlyList<string> Version2StreamCaseNames => Version2StreamCaseNameList;
 
-    /// <summary>Every refusal case, rows <c>(format, case)</c>, open refusals included.</summary>
-    public static TheoryData<string, string> RefusalCases => Rows(entry => entry.Kind == RefusalKind);
+    /// <summary>Every valid case of 015's contracts (<c>formatVersion</c> 1), rows <c>(format, case)</c>.</summary>
+    public static TheoryData<string, string> ValidCases => Rows(entry => entry.Version == 1 && entry.Kind == ValidKind);
 
-    /// <summary>The refusal cases a decoder refuses: those with no <c>refusedAt</c>.</summary>
+    /// <summary>
+    /// Every valid case of every version, rows <c>(format, case)</c>: 015's and 016's version 2 stream
+    /// cases, for the tests that hold for any input a decoder is given.
+    /// </summary>
+    public static TheoryData<string, string> EveryValidCase => Rows(entry => entry.Kind == ValidKind);
+
+    /// <summary>Every refusal case of 015's contracts, rows <c>(format, case)</c>, open refusals included.</summary>
+    public static TheoryData<string, string> RefusalCases => Rows(entry => entry.Version == 1 && entry.Kind == RefusalKind);
+
+    /// <summary>The refusal cases of 015's contracts a decoder refuses: those with no <c>refusedAt</c>.</summary>
     public static TheoryData<string, string> DecodeRefusalCases => Rows(IsDecodeRefusal);
 
     /// <summary>
@@ -170,12 +230,15 @@ public static partial class GoldenFixtures
         && entry.Code != nameof(FormatErrorCode.UnsupportedVersion)
         && entry.Code != nameof(FormatErrorCode.ChecksumMismatch));
 
-    /// <summary>The refusal cases with <c>"refusedAt": "open"</c>: they decode, and <c>StreamRunner</c> refuses them when it opens them.</summary>
-    public static TheoryData<string, string> OpenRefusals => Rows(entry => entry.Kind == RefusalKind && entry.RefusedAt == OpenStage);
+    /// <summary>
+    /// The refusal cases of 015's contracts with <c>"refusedAt": "open"</c>: they decode, and
+    /// <c>StreamRunner</c> refuses them when it opens them.
+    /// </summary>
+    public static TheoryData<string, string> OpenRefusals => Rows(entry => entry.Version == 1 && entry.Kind == RefusalKind && entry.RefusedAt == OpenStage);
 
     /// <summary>
-    /// The valid case names of one format, one row per case, in ordinal order: the rows of
-    /// <see cref="ValidCases"/> for that format.
+    /// The valid case names of one format of 015's contracts, one row per case, in ordinal order: the rows
+    /// of <see cref="ValidCases"/> for that format.
     /// </summary>
     /// <exception cref="ArgumentException"><paramref name="format"/> is not one of <see cref="Formats"/>.</exception>
     public static TheoryData<string> ValidCaseNames(string format)
@@ -184,7 +247,7 @@ public static partial class GoldenFixtures
         var data = new TheoryData<string>();
         foreach (var entry in Cases.Value)
         {
-            if (entry.Format == format && entry.Kind == ValidKind)
+            if (entry.Format == format && entry.Version == 1 && entry.Kind == ValidKind)
             {
                 data.Add(entry.Case);
             }
@@ -274,7 +337,15 @@ public static partial class GoldenFixtures
         _ => throw new ArgumentException($"Unknown golden format '{format}'; expected one of {string.Join(", ", Formats)}.", nameof(format)),
     };
 
-    private static bool IsDecodeRefusal(CaseEntry entry) => entry.Kind == RefusalKind && entry.RefusedAt is null;
+    /// <summary>
+    /// Every case name committed in <paramref name="format"/>'s folder, as the contracts list them:
+    /// <see cref="ContractCaseNames"/>, then for <c>stream</c> the <see cref="Version2StreamCaseNames"/>.
+    /// </summary>
+    /// <exception cref="ArgumentException"><paramref name="format"/> is not one of <see cref="Formats"/>.</exception>
+    public static IReadOnlyList<string> CommittedCaseNames(string format) =>
+        format == "stream" ? [.. ContractCaseNames(format), .. Version2StreamCaseNameList] : ContractCaseNames(format);
+
+    private static bool IsDecodeRefusal(CaseEntry entry) => entry.Version == 1 && entry.Kind == RefusalKind && entry.RefusedAt is null;
 
     private static TheoryData<string, string> Rows(Func<CaseEntry, bool> include)
     {
@@ -322,6 +393,16 @@ public static partial class GoldenFixtures
             throw new InvalidDataException($"{format}/{caseName}.json has kind '{kind}'; expected '{ValidKind}' or '{RefusalKind}'.");
         }
 
+        var maxVersion = format == "stream" ? 2 : 1;
+        if (!root.TryGetProperty("formatVersion", out var versionElement)
+            || versionElement.ValueKind != JsonValueKind.Number
+            || !versionElement.TryGetInt32(out var version)
+            || version < 1
+            || version > maxVersion)
+        {
+            throw new InvalidDataException($"{format}/{caseName}.json has no formatVersion from 1 to {maxVersion}.");
+        }
+
         string? refusedAt = null;
         if (root.TryGetProperty("refusedAt", out var stage))
         {
@@ -341,7 +422,7 @@ public static partial class GoldenFixtures
             code = codeElement.GetString();
         }
 
-        return new CaseEntry(format, caseName, kind, refusedAt, code);
+        return new CaseEntry(format, caseName, version, kind, refusedAt, code);
     }
 
     private static string StringProperty(JsonElement element, string name, string format, string caseName)
@@ -377,6 +458,6 @@ public static partial class GoldenFixtures
     [GeneratedRegex("^[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.CultureInvariant)]
     private static partial Regex CaseNamePattern();
 
-    /// <summary>One fixture as the classification read it: its format, case name, kind, <c>refusedAt</c> and <c>expectedError.code</c>.</summary>
-    private sealed record CaseEntry(string Format, string Case, string Kind, string? RefusedAt, string? Code);
+    /// <summary>One fixture as the classification read it: its format, case name, <c>formatVersion</c>, kind, <c>refusedAt</c> and <c>expectedError.code</c>.</summary>
+    private sealed record CaseEntry(string Format, string Case, int Version, string Kind, string? RefusedAt, string? Code);
 }

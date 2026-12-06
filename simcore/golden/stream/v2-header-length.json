@@ -1,0 +1,11 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-header-length",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 6, "hex": "4000" }
+  ],
+  "expectedError": { "code": "Inconsistent", "offset": 6, "field": "headerLength" }
+}

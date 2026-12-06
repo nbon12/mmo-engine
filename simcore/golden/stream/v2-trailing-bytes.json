@@ -1,0 +1,11 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-trailing-bytes",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "append", "hex": "00000000" }
+  ],
+  "expectedError": { "code": "Oversized", "offset": 1259, "field": "fileLength" }
+}

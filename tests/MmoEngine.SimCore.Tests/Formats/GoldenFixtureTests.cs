@@ -42,6 +42,10 @@ public sealed partial class GoldenFixtureTests
 
     private const int TrailerLength = 8;
 
+    /// <summary>016's version 2 stream cases (contracts/vehicle-formats.md#golden-fixtures): 28, the first 4 valid.</summary>
+    private const int Version2StreamCaseCount = 28;
+    private const int Version2StreamValidCount = 4;
+
     /// <summary>Negative zero's bits: <c>tiny-world</c>'s <c>heights[8]</c>, kept bit for bit.</summary>
     private const uint NegativeZeroBits = 0x80000000u;
 
@@ -144,10 +148,12 @@ public sealed partial class GoldenFixtureTests
 
     /// <summary>
     /// FR-023: the case names that have both a <c>.json</c> and a <c>.bin</c> in
-    /// <c>simcore/golden/&lt;format&gt;/</c> are exactly the contract's (38 input, 22 collision and 32
-    /// stream cases), the folder holds nothing else, and every JSON names its folder as its
-    /// <c>format</c>, <c>formatVersion</c> 1, its file name as its <c>case</c>, and the kind the contract's
-    /// table gives it.
+    /// <c>simcore/golden/&lt;format&gt;/</c> are exactly the contracts' (38 input, 22 collision and 32
+    /// stream cases, and in <c>stream/</c> also 016's 28 version 2 cases,
+    /// specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures), the folder holds
+    /// nothing else, and every JSON names its folder as its <c>format</c>, its file name as its
+    /// <c>case</c>, the kind the contract's table gives it, and <c>formatVersion</c> 1, or 2 for a version 2
+    /// stream case.
     /// </summary>
     [Theory]
     [InlineData(InputFormat)]
@@ -164,10 +170,16 @@ public sealed partial class GoldenFixtureTests
         };
         var contract = GoldenFixtures.ContractCaseNames(format);
         Assert.True(contract.Count == total, $"{format}: the contract lists {total} cases; ContractCaseNames holds {contract.Count}");
-        var expected = contract.Order(StringComparer.Ordinal).ToArray();
+        var version2 = format == StreamFormat ? GoldenFixtures.Version2StreamCaseNames : [];
         Assert.True(
-            expected.Distinct(StringComparer.Ordinal).Count() == total,
-            $"{format}: ContractCaseNames repeats a name: {string.Join(", ", expected)}");
+            version2.Count == (format == StreamFormat ? Version2StreamCaseCount : 0),
+            $"{format}: 016's contract lists {(format == StreamFormat ? Version2StreamCaseCount : 0)} version 2 cases; Version2StreamCaseNames holds {version2.Count}");
+        var committed = GoldenFixtures.CommittedCaseNames(format);
+        Assert.Equal([.. contract, .. version2], committed);
+        var expected = committed.Order(StringComparer.Ordinal).ToArray();
+        Assert.True(
+            expected.Distinct(StringComparer.Ordinal).Count() == committed.Count,
+            $"{format}: the contracts' case lists repeat a name: {string.Join(", ", expected)}");
 
         var entries = Directory.GetFileSystemEntries(Path.Combine(GoldenFixtures.Root, format))
             .Select(path => Path.GetFileName(path))
@@ -187,14 +199,25 @@ public sealed partial class GoldenFixtureTests
         var others = entries.Where(entry => !allowed.Contains(entry)).ToArray();
         Assert.True(others.Length == 0, $"{format}/ holds entries that are not a contract case's .json and .bin: {string.Join(", ", others)}");
 
-        for (var i = 0; i < contract.Count; i++)
+        AssertTable(format, contract, valid, 1);
+        AssertTable(format, version2, Version2StreamValidCount, 2);
+    }
+
+    /// <summary>
+    /// Every JSON of one contract table, <paramref name="names"/> in table order with the first
+    /// <paramref name="valid"/> valid: its folder as its <c>format</c>, <paramref name="version"/> as its
+    /// <c>formatVersion</c>, its file name as its <c>case</c>, and the kind the table gives it.
+    /// </summary>
+    private static void AssertTable(string format, IReadOnlyList<string> names, int valid, int version)
+    {
+        for (var i = 0; i < names.Count; i++)
         {
-            var name = contract[i];
+            var name = names[i];
             var label = $"{format}/{name}.json";
             using var json = GoldenFixtures.ReadJson(format, name);
             var root = json.RootElement;
             Assert.True(Text(root, "format", label) == format, $"{label}: format is {root.GetProperty("format").GetRawText()}, expected \"{format}\"");
-            Assert.True(Integer(root, "formatVersion", label, 0, int.MaxValue) == 1, $"{label}: formatVersion is {root.GetProperty("formatVersion").GetRawText()}, expected 1");
+            Assert.True(Integer(root, "formatVersion", label, 0, int.MaxValue) == version, $"{label}: formatVersion is {root.GetProperty("formatVersion").GetRawText()}, expected {version}");
             Assert.True(Text(root, "case", label) == name, $"{label}: case is {root.GetProperty("case").GetRawText()}, expected \"{name}\"");
             var kind = i < valid ? "valid" : "refusal";
             Assert.True(Text(root, "kind", label) == kind, $"{label}: kind is {root.GetProperty("kind").GetRawText()}; the contract's table makes it \"{kind}\"");

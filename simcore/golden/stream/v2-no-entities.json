@@ -1,0 +1,11 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-no-entities",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 20, "hex": "0000" }
+  ],
+  "expectedError": { "code": "OutOfRange", "offset": 18, "field": "characterCount" }
+}

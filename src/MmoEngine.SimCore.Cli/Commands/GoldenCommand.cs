@@ -21,7 +21,9 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// <remarks>
 /// A case it cannot build refuses the whole run before anything is written: a missing <c>--dir</c> or format
 /// folder, an unreadable file, invalid JSON or a malformed case (including a <c>format</c> that differs from
-/// its folder), a refusal case whose <c>base</c> is not a valid case of the same format, a mutation that does
+/// its folder), a refusal case whose <c>base</c> is not a valid case of the same format or whose
+/// <c>formatVersion</c> is not its base's (016,
+/// specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures), a mutation that does
 /// not fit, or an encoder that refuses a valid case. It prints
 /// <c>golden write: refused, &lt;format&gt;/&lt;case&gt;.json: &lt;problem&gt;</c>, logs an Error event and
 /// exits 2. A <c>.bin</c> that cannot be written is refused the same way, naming the <c>.bin</c>; the files
@@ -182,6 +184,15 @@ internal static class GoldenCommand
                         ? $"base \"{refusalCase.Base}\" is a refusal case, not a valid case"
                         : $"base \"{refusalCase.Base}\" is not a case of {format}/";
                     refusal = ($"{format}/{refusalCase.Case}.json", why);
+                    return null;
+                }
+
+                var baseVersion = parsed.First(other => other.Case == refusalCase.Base).FormatVersion;
+                if (refusalCase.FormatVersion != baseVersion)
+                {
+                    refusal = (
+                        $"{format}/{refusalCase.Case}.json",
+                        $"formatVersion {refusalCase.FormatVersion} is not base \"{refusalCase.Base}\"'s, {baseVersion}");
                     return null;
                 }
 

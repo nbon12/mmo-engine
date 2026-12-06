@@ -23,8 +23,8 @@ namespace MmoEngine.SimCore.Tests.Cli;
 /// </remarks>
 public sealed class GoldenCommandTests
 {
-    /// <summary>The number of golden cases: 38 input, 22 collision and 32 stream.</summary>
-    private const int CaseCount = 92;
+    /// <summary>The number of golden cases: 38 input, 22 collision and 60 stream (015's 32 and 016's 28 version 2 cases).</summary>
+    private const int CaseCount = 120;
 
     /// <summary>The last-write time every copied file is given before a run.</summary>
     private static readonly DateTime OldWriteTime = new(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc);
@@ -33,11 +33,11 @@ public sealed class GoldenCommandTests
 
     /// <summary>
     /// US6 Independent Test: given a copy of <c>simcore/golden/</c>, when <c>simcore golden write --dir
-    /// &lt;copy&gt;</c> runs, then it exits 0 with no Error-level event on stderr; stdout is exactly 93
+    /// &lt;copy&gt;</c> runs, then it exits 0 with no Error-level event on stderr; stdout is exactly 121
     /// lines, one <c>&lt;format&gt;/&lt;case&gt;: unchanged, &lt;length&gt; bytes</c> line per case (formats in
     /// the order input, collision, stream, cases in ordinal order), starting with
     /// <c>input/aim-pitch-down: unchanged, 17 bytes</c> and ending with
-    /// <c>golden write: 92 cases, 0 written, 92 unchanged</c>; every <c>.bin</c> in the copy is the
+    /// <c>golden write: 120 cases, 0 written, 120 unchanged</c>; every <c>.bin</c> in the copy is the
     /// committed one byte for byte, with its last-write time unchanged, so none was rewritten; and no file
     /// appeared in the copy.
     /// </summary>
@@ -58,7 +58,7 @@ public sealed class GoldenCommandTests
         Assert.Contains("collision/full-cell: unchanged, 3176 bytes", lines);
         Assert.Contains("collision/tiny-world: unchanged, 188 bytes", lines);
         Assert.Contains("stream/two-steps: unchanged, 950 bytes", lines);
-        Assert.Equal("golden write: 92 cases, 0 written, 92 unchanged", lines[^1]);
+        Assert.Equal("golden write: 120 cases, 0 written, 120 unchanged", lines[^1]);
 
         AssertBinsAreTheCommittedOnes(copy.Path);
         var differences = Differences(before, Snapshot(copy.Path));
@@ -71,8 +71,8 @@ public sealed class GoldenCommandTests
     /// contracts/simcore-cli.md#golden-write step 4: given a copy of <c>simcore/golden/</c> with
     /// <c>input/example.bin</c> deleted and byte 20 of <c>collision/tiny-world.bin</c> flipped, when
     /// <c>simcore golden write</c> runs, then it exits 0; the lines <c>input/example: written, 17 bytes</c>
-    /// and <c>collision/tiny-world: written, 188 bytes</c> appear in their ordinal places among 90
-    /// <c>unchanged</c> lines; the total is <c>golden write: 92 cases, 2 written, 90 unchanged</c>; both
+    /// and <c>collision/tiny-world: written, 188 bytes</c> appear in their ordinal places among 118
+    /// <c>unchanged</c> lines; the total is <c>golden write: 120 cases, 2 written, 118 unchanged</c>; both
     /// files equal the committed ones again; and only those two files changed, with no temporary file left
     /// in either folder (the writes go through <c>AtomicFile</c>).
     /// </summary>
@@ -97,7 +97,7 @@ public sealed class GoldenCommandTests
         Assert.Equal(ExpectedLines(written: ["input/example", "collision/tiny-world"]), lines);
         Assert.Contains("input/example: written, 17 bytes", lines);
         Assert.Contains("collision/tiny-world: written, 188 bytes", lines);
-        Assert.Equal("golden write: 92 cases, 2 written, 90 unchanged", lines[^1]);
+        Assert.Equal("golden write: 120 cases, 2 written, 118 unchanged", lines[^1]);
 
         Assert.True(File.Exists(example), $"{example} was not written");
         Assert.Equal(GoldenFixtures.ReadBin("input", "example"), File.ReadAllBytes(example));
@@ -118,7 +118,10 @@ public sealed class GoldenCommandTests
     /// with <c>input/example.bin</c> deleted and one case changed so that it cannot be built
     /// (<paramref name="mutationName"/>: <c>input/neutral.json</c> is not JSON; <c>collision/tiny-world.json</c>
     /// says it is an input case; <c>stream/truncated.json</c>'s base is the refusal case
-    /// <c>checksum-mismatch</c>, or a case that does not exist; <c>collision/heightfield-only.json</c>'s
+    /// <c>checksum-mismatch</c>, or a case that does not exist; <c>stream/v2-truncated.json</c>, a version 2
+    /// case, names the version 1 case <c>two-steps</c> as its base, though a refusal case's version is its
+    /// base's (016, specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures);
+    /// <c>collision/heightfield-only.json</c>'s
     /// <c>cellSize</c> is 0.1, below the 0.25 limit, so <c>CollisionFile.Encode</c> refuses it with
     /// <c>OutOfRange</c> at 24, <c>cellSize</c>; <c>stream/two-steps.json</c>'s config has no weapon entries,
     /// which the block's structure allows and <c>RecordedStream.Encode</c> refuses, because a configuration
@@ -127,7 +130,8 @@ public sealed class GoldenCommandTests
     /// runs, then it exits 2; stdout's last line starts with
     /// <c>golden write: refused, &lt;format&gt;/&lt;case&gt;.json: </c>, naming the changed file (or
     /// <c>stream/</c> for the missing folder), and for the encoder and mutation rows ends with the encoder's
-    /// error or the mutation's in full (<c>encoder-refuses</c>' is the whole line, ending with the encoder's
+    /// error or the mutation's in full, and the version row with
+    /// <c>formatVersion 2 is not base "two-steps"'s, 1</c> (<c>encoder-refuses</c>' is the whole line, ending with the encoder's
     /// <c>collision cellSize at offset 24: 0.1 is outside [0.25, 64]</c>, the <c>OutOfRange</c> detail);
     /// an Error event is logged on stderr; and nothing is written:
     /// <c>input/example.bin</c> is not recreated, and every other file keeps its bytes and last-write time.
@@ -137,6 +141,7 @@ public sealed class GoldenCommandTests
     [InlineData("format-mismatch")]
     [InlineData("base-not-valid")]
     [InlineData("missing-base")]
+    [InlineData("base-version-mismatch")]
     [InlineData("encoder-refuses")]
     [InlineData("encoder-refuses-config")]
     [InlineData("mutation-refused")]
@@ -165,6 +170,9 @@ public sealed class GoldenCommandTests
                 break;
             case "mutation-refused":
                 Assert.EndsWith(": mutations[0]: truncate to 951 bytes is past the length 950", lines[^1], StringComparison.Ordinal);
+                break;
+            case "base-version-mismatch":
+                Assert.Equal("golden write: refused, stream/v2-truncated.json: formatVersion 2 is not base \"two-steps\"'s, 1", lines[^1]);
                 break;
             case "missing-format-folder":
                 Assert.Equal("golden write: refused, stream/: the folder does not exist", lines[^1]);
@@ -247,7 +255,7 @@ public sealed class GoldenCommandTests
         var lines = new List<string>();
         foreach (var format in GoldenFixtures.Formats)
         {
-            foreach (var caseName in GoldenFixtures.ContractCaseNames(format).Order(StringComparer.Ordinal))
+            foreach (var caseName in GoldenFixtures.CommittedCaseNames(format).Order(StringComparer.Ordinal))
             {
                 var label = $"{format}/{caseName}";
                 var status = written.Contains(label, StringComparer.Ordinal) ? "written" : "unchanged";
@@ -303,6 +311,20 @@ public sealed class GoldenCommandTests
                     root["base"] = "no-such-case";
                 });
                 return "stream/truncated.json";
+
+            case "base-version-mismatch":
+                using (var target = GoldenFixtures.ReadJson("stream", "two-steps"))
+                {
+                    Assert.Equal(1, target.RootElement.GetProperty("formatVersion").GetInt32());
+                }
+
+                EditCase(copy, "stream", "v2-truncated", root =>
+                {
+                    Assert.Equal(2, root["formatVersion"]?.GetValue<int>());
+                    Assert.Equal("v2-one-vehicle", root["base"]?.GetValue<string>());
+                    root["base"] = "two-steps";
+                });
+                return "stream/v2-truncated.json";
 
             case "encoder-refuses":
                 // 0.1 parses to exactly these bits, so the JSON is well formed and only the encoder's range

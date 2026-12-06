@@ -1,0 +1,11 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-unsupported-version",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 4, "hex": "0300" }
+  ],
+  "expectedError": { "code": "UnsupportedVersion", "offset": 4, "field": "version" }
+}

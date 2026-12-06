@@ -1,0 +1,12 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-vehicle-non-finite",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 1106, "hex": "0000c07f" },
+    { "op": "fixChecksum" }
+  ],
+  "expectedError": { "code": "NonFinite", "offset": 1106, "field": "initialState.vehicles[0].linearVelocity.y" }
+}

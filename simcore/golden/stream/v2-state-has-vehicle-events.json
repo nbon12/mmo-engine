@@ -1,0 +1,15 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-state-has-vehicle-events",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "write", "offset": 1182, "hex": "0100" },
+    { "op": "insert", "offset": 1184, "hex": "0100000002000000" },
+    { "op": "write", "offset": 100, "hex": "96000000" },
+    { "op": "write", "offset": 108, "hex": "f304000000000000" },
+    { "op": "fixChecksum" }
+  ],
+  "expectedError": { "code": "Inconsistent", "offset": 1182, "field": "initialState.events.vehicleContacts.count" }
+}

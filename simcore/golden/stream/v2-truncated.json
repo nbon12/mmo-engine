@@ -1,0 +1,11 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-truncated",
+  "kind": "refusal",
+  "base": "v2-one-vehicle",
+  "mutations": [
+    { "op": "truncate", "length": 1258 }
+  ],
+  "expectedError": { "code": "Truncated", "offset": 1258, "field": "fileLength" }
+}

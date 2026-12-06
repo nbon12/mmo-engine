@@ -376,11 +376,14 @@ public sealed class SimWorld
 
     /// <summary>
     /// <see cref="Step"/> with <paramref name="bits"/> written into one field of the next state after stage
-    /// 5, before stage 6 checks and serialises it: the canonicalisation and finite-check tests' way to
-    /// reach stage 6 with a value no stage produces. The field is a character, weapon or projectile record
-    /// field, named as <see cref="StateSerializer.FieldPath"/> names it.
+    /// 5 (and, for a world with vehicles, after the vehicle stages V1 to V5), before stage 6 checks and
+    /// serialises it: the canonicalisation and finite-check tests' way to reach stage 6 with a value no stage
+    /// produces. The field is a character, weapon or projectile record field, or (016) a wheel field, named as
+    /// <see cref="StateSerializer.FieldPath"/> names it: a wheel's element index is the vehicle index × 4 + the
+    /// wheel, below the vehicle count × 4. A wheel's floats are the core's own state and never cross to the
+    /// engine, so no engine can put a value there (contracts/engine-adapter.md#interface).
     /// </summary>
-    /// <exception cref="ArgumentOutOfRangeException">The field is not a character, weapon or projectile field of a present element.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The field is not a character, weapon, projectile or wheel field of a present element.</exception>
     internal StepReport StepWithInjectedBits(ReadOnlySpan<CharacterCommand> commands, int fieldOrdinal, int elementIndex, uint bits)
     {
         CheckInjectable(fieldOrdinal, elementIndex);
@@ -1110,8 +1113,11 @@ public sealed class SimWorld
             case StateRecordKind.Projectile:
                 ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(elementIndex, _projectileCount);
                 break;
+            case StateRecordKind.Wheel:
+                ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(elementIndex, _vehicleCount * VehicleWheels.WheelCount);
+                break;
             default:
-                throw new ArgumentOutOfRangeException(nameof(fieldOrdinal), fieldOrdinal, "Only character, weapon and projectile fields can be injected.");
+                throw new ArgumentOutOfRangeException(nameof(fieldOrdinal), fieldOrdinal, "Only character, weapon, projectile and wheel fields can be injected.");
         }
     }
 
@@ -1126,8 +1132,11 @@ public sealed class SimWorld
                 var flat = ((elementIndex / WeaponPathStride) * _weaponSlots) + (elementIndex % WeaponPathStride);
                 InjectWeapon(ref _nextWeapons[flat], fieldOrdinal, bits);
                 break;
-            default:
+            case StateRecordKind.Projectile:
                 InjectProjectile(ref _nextProjectiles[elementIndex], fieldOrdinal, bits);
+                break;
+            default:
+                InjectWheel(ref _nextVehicles[elementIndex / VehicleWheels.WheelCount], elementIndex % VehicleWheels.WheelCount, fieldOrdinal, bits);
                 break;
         }
     }
@@ -1238,6 +1247,31 @@ public sealed class SimWorld
                 p.Position = WithComponent(p.Position, ordinal - StateSerializer.ProjectilePositionXField, bits);
                 break;
         }
+    }
+
+    /// <summary>Writes <paramref name="bits"/> into one field of wheel <paramref name="wheel"/> (0 to 3) of <paramref name="vehicle"/>.</summary>
+    private static void InjectWheel(ref VehicleState vehicle, int wheel, int ordinal, uint bits)
+    {
+        var wheels = vehicle.Wheels;
+        var state = wheels[wheel];
+        switch (ordinal)
+        {
+            case StateSerializer.SteeringAngleField:
+                state.SteeringAngle = BitConverter.UInt32BitsToSingle(bits);
+                break;
+            case StateSerializer.SpinField:
+                state.Spin = BitConverter.UInt32BitsToSingle(bits);
+                break;
+            case StateSerializer.CompressionField:
+                state.Compression = BitConverter.UInt32BitsToSingle(bits);
+                break;
+            default:
+                state.Contact = (byte)bits;
+                break;
+        }
+
+        wheels[wheel] = state;
+        vehicle.Wheels = wheels;
     }
 
     /// <summary>The vector with component <paramref name="axis"/> (0 x, 1 y, 2 z) replaced by the float with <paramref name="bits"/>.</summary>

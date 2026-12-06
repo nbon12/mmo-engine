@@ -4,6 +4,7 @@ using System.Text.Json;
 using MmoEngine.SimCore.Config;
 using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Inputs;
+using MmoEngine.SimCore.Vehicles;
 
 namespace MmoEngine.SimCore.Server.Golden;
 
@@ -27,8 +28,14 @@ namespace MmoEngine.SimCore.Server.Golden;
 /// <c>valueBits</c> <c>0x</c> and 8.</description></item>
 /// <item><description>An integer is a JSON number without a fraction or exponent that fits its field.</description></item>
 /// </list>
-/// The case's <c>format</c> must be its folder's, its <c>formatVersion</c> the format's version, and its
-/// <c>case</c> its file name without <c>.json</c>.
+/// The case's <c>format</c> must be its folder's, its <c>formatVersion</c> the format's version (a stream
+/// case's one of <see cref="RecordedStream.SupportedVersions"/>), and its <c>case</c> its file name without
+/// <c>.json</c>. A stream case with <c>formatVersion</c> 1 has 015's shape; one with <c>formatVersion</c> 2 has
+/// the version 2 shape of specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures
+/// ("JSON"): 015's valid-case members plus <c>vehicleRulesRevision</c>, <c>engine</c>, <c>release</c>,
+/// <c>engineFingerprint</c>, <c>vehicleCount</c>, <c>vehicleConfigLength</c> and <c>vehicleConfig</c>, and per
+/// step <c>vehicleCommands</c> and <c>expectedV1PartHash</c>; its refusal cases refused at open name the
+/// <c>engine</c> they are opened with.
 /// </remarks>
 public static class GoldenJson
 {
@@ -57,11 +64,29 @@ public static class GoldenJson
         "stepsLength", "fileLength", "checksum",
     ];
 
+    /// <summary>A version 2 valid stream case's members: 015's plus the header's engine and vehicle members and the vehicle config block.</summary>
+    private static readonly string[] StreamValidFieldsV2 =
+    [
+        .. StreamValidFields, "vehicleRulesRevision", "engine", "release", "engineFingerprint", "vehicleCount", "vehicleConfig",
+        "vehicleConfigLength",
+    ];
+
+    private static readonly string[] StepFields = ["step", "commands", "expectedHash"];
+    private static readonly string[] StepFieldsV2 = ["step", "commands", "vehicleCommands", "expectedHash", "expectedV1PartHash"];
+    private static readonly string[] VehicleCommandFields = ["vehicleIndex", .. CommandFields];
+
     private static readonly string[] RefusalFields =
     [
         "format", "formatVersion", "case", "kind", "base", "mutations", "expectedError", "expectedConfigErrors",
         "refusedAt", "collisionFixtures",
     ];
+
+    /// <summary>A version 2 stream refusal case's members: 015's plus <c>engine</c>, which only a case refused at open has.</summary>
+    private static readonly string[] RefusalFieldsV2 = [.. RefusalFields, "engine"];
+
+    /// <summary>The JSON's engine names, in the contract's order, and the codes they stand for.</summary>
+    private static readonly (string Name, EngineCode Code)[] EngineNames =
+        [("fixture", EngineCode.Fixture), ("bepu", EngineCode.Bepu), ("jolt", EngineCode.Jolt), ("rapier", EngineCode.Rapier)];
 
     private static readonly string[] DerivedFields =
         ["heightfieldTriangleCount", "meshTriangleIds", "degenerateTriangleIds", "gridCellsX", "gridCellsZ", "cells"];
@@ -161,7 +186,8 @@ public static class GoldenJson
         {
             InputFormat => ParseInput(root, version, caseName),
             CollisionFormat => ParseCollision(root, version, caseName),
-            _ => ParseStream(root, version, caseName),
+            _ when version == RecordedStream.FormatVersionV1 => ParseStream(root, version, caseName),
+            _ => ParseStreamV2(root, version, caseName),
         };
     }
 
@@ -328,19 +354,95 @@ public static class GoldenJson
             throw Problem("$.stepCount", $"{stepCount} is not the length of steps, {steps.Length}");
         }
 
+        // A case's formatVersion is its stream's version: ParseCase reads 015's members only for version 1.
         var stream = new RecordedStream(rulesRevision, stepHz, seed, matchSalt, collisionChecksum, config, initialState, steps);
-        if (version != stream.Version)
-        {
-            // A case's formatVersion is its stream's version: 015's members describe a version 1 stream.
-            throw Problem("$.formatVersion", $"{version} is not {stream.Version}, the version of a stream case with 015's members");
-        }
-
         if (characterCount != stream.CharacterCount)
         {
             throw Problem("$.characterCount", $"{characterCount} is not the initial state's characterCount, {stream.CharacterCount}");
         }
 
         return new StreamValidCase(StreamFormat, version, caseName, stream, entries, configLength, initialStateLength, stepsLength, fileLength, checksum);
+    }
+
+    /// <summary>
+    /// A version 2 valid stream case (016, specs/016-vehicle-physics-selection/contracts/vehicle-formats.md#golden-fixtures):
+    /// 015's members, read as <see cref="ParseStream"/> reads them, plus <c>vehicleRulesRevision</c>; the engine
+    /// identity (<c>engine</c> one of <c>fixture</c>, <c>bepu</c>, <c>jolt</c> and <c>rapier</c>, <c>release</c>
+    /// 1 to 32 printable ASCII characters, <c>engineFingerprint</c> 16 lowercase hex digits);
+    /// <c>vehicleCount</c>; the vehicle config entries, shaped as the config entries and read through the vehicle
+    /// config block; <c>vehicleConfigLength</c>; and per step <c>vehicleCommands</c> and
+    /// <c>expectedV1PartHash</c>. The count rule checks <c>characterCount</c> and <c>vehicleCount</c> against the
+    /// initial state, as the decoder's check 12 does.
+    /// </summary>
+    private static StreamValidCase ParseStreamV2(JsonElement root, int version, string caseName)
+    {
+        OnlyFields(root, RootPath, StreamValidFieldsV2, "a valid stream case");
+        var rulesRevision = (uint)Integer(Required(root, RootPath, "rulesRevision"), "$.rulesRevision", 0, uint.MaxValue);
+        var vehicleRulesRevision = (uint)Integer(Required(root, RootPath, "vehicleRulesRevision"), "$.vehicleRulesRevision", 0, uint.MaxValue);
+        var engine = EngineName(Required(root, RootPath, "engine"), "$.engine", allowNull: false)!.Value;
+        var release = Text(Required(root, RootPath, "release"), "$.release");
+        var fingerprint = X16(Required(root, RootPath, "engineFingerprint"), "$.engineFingerprint");
+        EngineIdentity identity;
+        try
+        {
+            identity = new EngineIdentity(engine, release, fingerprint);
+        }
+        catch (ArgumentException)
+        {
+            throw Problem("$.release", $"\"{release}\" is not 1 to {EngineIdentity.MaxReleaseLength} printable ASCII characters (0x21 to 0x7E)");
+        }
+
+        var stepHz = (int)Integer(Required(root, RootPath, "stepHz"), "$.stepHz", 0, ushort.MaxValue);
+        var characterCount = (int)Integer(Required(root, RootPath, "characterCount"), "$.characterCount", 0, ushort.MaxValue);
+        var vehicleCount = (int)Integer(Required(root, RootPath, "vehicleCount"), "$.vehicleCount", 0, ushort.MaxValue);
+        var stepCount = Integer(Required(root, RootPath, "stepCount"), "$.stepCount", 0, uint.MaxValue);
+        var seed = X16(Required(root, RootPath, "seed"), "$.seed");
+        var matchSalt = X16(Required(root, RootPath, "matchSalt"), "$.matchSalt");
+        var collisionChecksum = X16(Required(root, RootPath, "collisionChecksum"), "$.collisionChecksum");
+        var entries = ConfigEntries(Required(root, RootPath, "config"), "$.config");
+        var config = ConfigFrom(entries);
+        var vehicleEntries = ConfigEntries(Required(root, RootPath, "vehicleConfig"), "$.vehicleConfig");
+        var vehicleConfig = VehicleConfigFrom(vehicleEntries);
+        var initialState = LowercaseHex(Required(root, RootPath, "initialStateHex"), "$.initialStateHex");
+
+        var stepElements = Array(Required(root, RootPath, "steps"), "$.steps");
+        var steps = new RecordedStep[stepElements.GetArrayLength()];
+        var i = 0;
+        foreach (var step in stepElements.EnumerateArray())
+        {
+            steps[i] = StepV2(step, Index("$.steps", i));
+            i++;
+        }
+
+        var configLength = Integer(Required(root, RootPath, "configLength"), "$.configLength", 0, uint.MaxValue);
+        var vehicleConfigLength = Integer(Required(root, RootPath, "vehicleConfigLength"), "$.vehicleConfigLength", 0, uint.MaxValue);
+        var initialStateLength = Integer(Required(root, RootPath, "initialStateLength"), "$.initialStateLength", 0, uint.MaxValue);
+        var stepsLength = Integer(Required(root, RootPath, "stepsLength"), "$.stepsLength", 0, uint.MaxValue);
+        var fileLength = Integer(Required(root, RootPath, "fileLength"), "$.fileLength", 0, long.MaxValue);
+        var checksum = X16(Required(root, RootPath, "checksum"), "$.checksum");
+
+        if (stepCount != steps.Length)
+        {
+            throw Problem("$.stepCount", $"{stepCount} is not the length of steps, {steps.Length}");
+        }
+
+        var stream = new RecordedStream(
+            rulesRevision, vehicleRulesRevision, identity, stepHz, seed, matchSalt, collisionChecksum, config, vehicleConfig, initialState, steps);
+        if (characterCount != stream.CharacterCount)
+        {
+            throw Problem("$.characterCount", $"{characterCount} is not the initial state's characterCount, {stream.CharacterCount}");
+        }
+
+        if (vehicleCount != stream.VehicleCount)
+        {
+            throw Problem("$.vehicleCount", $"{vehicleCount} is not the initial state's vehicleCount, {stream.VehicleCount}");
+        }
+
+        return new StreamValidCase(StreamFormat, version, caseName, stream, entries, configLength, initialStateLength, stepsLength, fileLength, checksum)
+        {
+            VehicleConfigEntries = vehicleEntries,
+            VehicleConfigLength = vehicleConfigLength,
+        };
     }
 
     private static GoldenConfigEntry[] ConfigEntries(JsonElement element, string path)
@@ -415,12 +517,101 @@ public static class GoldenJson
         return config;
     }
 
+    /// <summary>
+    /// The vehicle configuration of the entries (016): written as a vehicle config block and read with
+    /// <see cref="VehicleConfigBlock.Decode(ReadOnlySpan{byte})"/>, so the block's structure rules apply (every
+    /// field of the vehicle rule table, known and ascending), and each entry's <c>path</c> must be its field's
+    /// path in that table.
+    /// </summary>
+    private static VehicleConfig VehicleConfigFrom(GoldenConfigEntry[] entries)
+    {
+        var block = new byte[VehicleConfigBlock.CountLength + (VehicleConfigBlock.EntryLength * entries.Length)];
+        BinaryPrimitives.WriteUInt16LittleEndian(block, (ushort)entries.Length);
+        for (var k = 0; k < entries.Length; k++)
+        {
+            var entry = block.AsSpan(VehicleConfigBlock.CountLength + (VehicleConfigBlock.EntryLength * k));
+            BinaryPrimitives.WriteUInt16LittleEndian(entry, entries[k].FieldId);
+            BinaryPrimitives.WriteUInt32LittleEndian(entry[2..], entries[k].ValueBits);
+        }
+
+        VehicleConfig vehicleConfig;
+        try
+        {
+            vehicleConfig = VehicleConfigBlock.Decode(block);
+        }
+        catch (CoreFormatException ex)
+        {
+            var error = ex.Error;
+            if (error.Field.StartsWith("entries[", StringComparison.Ordinal))
+            {
+                var k = (int)((error.Offset - VehicleConfigBlock.CountLength) / VehicleConfigBlock.EntryLength);
+                throw Problem(Child(Index("$.vehicleConfig", k), "fieldId"), $"{error.Detail}");
+            }
+
+            throw Problem("$.vehicleConfig", $"{error.Field}: {error.Detail}");
+        }
+
+        for (var k = 0; k < entries.Length; k++)
+        {
+            // The block decoded, so every field ID is a field of the vehicle rule table.
+            VehicleConfigFields.TryFind(entries[k].FieldId, out var field);
+            if (entries[k].Path != field!.Path)
+            {
+                throw Problem(Child(Index("$.vehicleConfig", k), "path"), $"\"{entries[k].Path}\" is not field 0x{entries[k].FieldId:X4}'s path \"{field.Path}\"");
+            }
+        }
+
+        return vehicleConfig;
+    }
+
     private static RecordedStep Step(JsonElement element, string path)
     {
         var step = Object(element, path);
-        OnlyFields(step, path, ["step", "commands", "expectedHash"], "a step");
+        OnlyFields(step, path, StepFields, "a step");
         var number = (uint)Integer(Required(step, path, "step"), Child(path, "step"), 0, uint.MaxValue);
+        var commands = CharacterCommands(step, path);
+        var expectedHash = X16(Required(step, path, "expectedHash"), Child(path, "expectedHash"));
+        return new RecordedStep(number, commands, expectedHash);
+    }
 
+    /// <summary>
+    /// A version 2 step (016): 015's <c>step</c>, <c>commands</c> and <c>expectedHash</c>, plus
+    /// <c>vehicleCommands</c> (015's command members with <c>vehicleIndex</c> in place of
+    /// <c>characterIndex</c>) and <c>expectedV1PartHash</c>.
+    /// </summary>
+    private static RecordedStep StepV2(JsonElement element, string path)
+    {
+        var step = Object(element, path);
+        OnlyFields(step, path, StepFieldsV2, "a step");
+        var number = (uint)Integer(Required(step, path, "step"), Child(path, "step"), 0, uint.MaxValue);
+        var commands = CharacterCommands(step, path);
+
+        var vehicleCommandsPath = Child(path, "vehicleCommands");
+        var vehicleElements = Array(Required(step, path, "vehicleCommands"), vehicleCommandsPath);
+        if (vehicleElements.GetArrayLength() > ushort.MaxValue)
+        {
+            throw Problem(vehicleCommandsPath, $"{vehicleElements.GetArrayLength()} vehicle commands; vehicleCommandCount holds at most {ushort.MaxValue}");
+        }
+
+        var vehicleCommands = new RecordedVehicleCommand[vehicleElements.GetArrayLength()];
+        var v = 0;
+        foreach (var item in vehicleElements.EnumerateArray())
+        {
+            var commandPath = Index(vehicleCommandsPath, v);
+            var command = Object(item, commandPath);
+            var vehicleIndex = (ushort)Integer(Required(command, commandPath, "vehicleIndex"), Child(commandPath, "vehicleIndex"), 0, ushort.MaxValue);
+            vehicleCommands[v] = new RecordedVehicleCommand(vehicleIndex, Command(command, commandPath, VehicleCommandFields));
+            v++;
+        }
+
+        var expectedHash = X16(Required(step, path, "expectedHash"), Child(path, "expectedHash"));
+        var expectedV1PartHash = X16(Required(step, path, "expectedV1PartHash"), Child(path, "expectedV1PartHash"));
+        return new RecordedStep(number, commands, vehicleCommands, expectedHash, expectedV1PartHash);
+    }
+
+    /// <summary>A step's <c>commands</c>: at most 255, each a <c>characterIndex</c> and 015's command members.</summary>
+    private static RecordedCommand[] CharacterCommands(JsonElement step, string path)
+    {
         var commandsPath = Child(path, "commands");
         var commandElements = Array(Required(step, path, "commands"), commandsPath);
         if (commandElements.GetArrayLength() > byte.MaxValue)
@@ -439,8 +630,7 @@ public static class GoldenJson
             c++;
         }
 
-        var expectedHash = X16(Required(step, path, "expectedHash"), Child(path, "expectedHash"));
-        return new RecordedStep(number, commands, expectedHash);
+        return commands;
     }
 
     /// <summary>An input command's six fields, from an object whose fields are exactly <paramref name="fields"/>.</summary>
@@ -459,7 +649,8 @@ public static class GoldenJson
 
     private static GoldenRefusalCase ParseRefusal(JsonElement root, string format, int version, string caseName)
     {
-        OnlyFields(root, RootPath, RefusalFields, "a refusal case");
+        var isStreamV2 = format == StreamFormat && version == RecordedStream.FormatVersion;
+        OnlyFields(root, RootPath, isStreamV2 ? RefusalFieldsV2 : RefusalFields, "a refusal case");
         var baseName = Text(Required(root, RootPath, "base"), "$.base");
 
         var mutationElements = Array(Required(root, RootPath, "mutations"), "$.mutations");
@@ -562,7 +753,52 @@ public static class GoldenJson
             throw Problem("$.collisionFixtures", $"is required for a case refused at open");
         }
 
-        return new GoldenRefusalCase(format, version, caseName, baseName, mutations, expectedError, refusedAt, collisionFixtures, configErrors);
+        // 016: a version 2 case refused at open names the engine factory it is opened with, a name or null for
+        // none, and a case that is never opened has none to name, as with its collision fixtures.
+        EngineCode? engine = null;
+        var hasEngine = root.TryGetProperty("engine", out var engineElement);
+        if (hasEngine)
+        {
+            engine = EngineName(engineElement, "$.engine", allowNull: true);
+            if (refusedAt is null)
+            {
+                throw Problem("$.engine", $"only a case refused at open names an engine");
+            }
+        }
+        else if (isStreamV2 && refusedAt is not null)
+        {
+            throw Problem("$.engine", $"is required for a version 2 case refused at open");
+        }
+
+        return new GoldenRefusalCase(format, version, caseName, baseName, mutations, expectedError, refusedAt, collisionFixtures, configErrors, engine);
+    }
+
+    /// <summary>
+    /// An engine name: <c>fixture</c>, <c>bepu</c>, <c>jolt</c> or <c>rapier</c>, written exactly, or, with
+    /// <paramref name="allowNull"/>, <c>null</c> for no engine, which gives null.
+    /// </summary>
+    private static EngineCode? EngineName(JsonElement element, string path, bool allowNull)
+    {
+        if (allowNull && element.ValueKind == JsonValueKind.Null)
+        {
+            return null;
+        }
+
+        if (element.ValueKind == JsonValueKind.String)
+        {
+            var text = element.GetString();
+            foreach (var (name, code) in EngineNames)
+            {
+                if (text == name)
+                {
+                    return code;
+                }
+            }
+        }
+
+        throw allowNull
+            ? Problem(path, $"must be \"fixture\", \"bepu\", \"jolt\", \"rapier\" or null")
+            : Problem(path, $"must be \"fixture\", \"bepu\", \"jolt\" or \"rapier\"");
     }
 
     /// <summary>

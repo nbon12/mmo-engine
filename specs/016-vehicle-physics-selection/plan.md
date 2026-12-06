@@ -2471,3 +2471,16 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   bits into the next state after the vehicle stages, before stage 6, through the internal
   `SimWorld.StepWithInjectedBits`, as 015's `CanonicalisationTests` reach the character floats, the element index the
   vehicle index × 4 + the wheel. T127 extends that test-only hook to wheel fields; T124's and T127's text says so.
+- T127: the 28 version 2 cases sit in `simcore/golden/stream/` beside 015's 32, so 015's golden Theory sources in
+  `tests/MmoEngine.SimCore.Tests/Support/GoldenFixtures.cs` (`ValidCases`, `RefusalCases`, `DecodeRefusalCases`,
+  `OtherDecodeRefusals`, `OpenRefusals`, `ValidCaseNames`) now list only the cases with `formatVersion` 1: their tests
+  read 015's JSON shape and hold 015's rows (T218's 43 decode rows, the two no-mutation open cases, one `fieldId` per
+  config entry), while the version 2 cases have Theories of their own (T120, T121). `GoldenFixtures` gains 016's
+  table as `Version2StreamCaseNames` and `EveryValidCase`; `GoldenFixtureTests.EveryContractCaseIsCommitted` checks
+  `stream/` against both tables (version 1 for 015's, 2 for 016's), `GoldenCommandTests` counts 120 cases, and
+  `DecoderPropertyTests` runs over `EveryValidCase`, so the version 2 valid cases are truncated and flipped too.
+  `golden write` also refuses a refusal case whose `formatVersion` is not its base's, the contract's "A refusal
+  case's version equals its base's", with a `GoldenCommandTests` row. The contract leaves
+  `v2-characters-and-vehicles`' second vehicle open: vehicle 7 is at (72, 0.85, 36), turned 90° about Y, moving at
+  (2.5, 0, −1.25) and turning at 0.5 rad/s, with its front wheels steered 0.25 rad, mixed compressions, one wheel out
+  of contact and `lastSequence` 3, so its one step carries a character command and commands for both vehicles.

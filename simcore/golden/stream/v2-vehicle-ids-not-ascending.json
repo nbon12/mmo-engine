@@ -1,0 +1,12 @@
+{
+  "format": "stream",
+  "formatVersion": 2,
+  "case": "v2-vehicle-ids-not-ascending",
+  "kind": "refusal",
+  "base": "v2-characters-and-vehicles",
+  "mutations": [
+    { "op": "write", "offset": 1294, "hex": "01000000" },
+    { "op": "fixChecksum" }
+  ],
+  "expectedError": { "code": "Inconsistent", "offset": 1294, "field": "initialState.vehicles[1].id" }
+}

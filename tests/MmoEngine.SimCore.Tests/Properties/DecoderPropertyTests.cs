@@ -34,6 +34,11 @@ namespace MmoEngine.SimCore.Tests.Properties;
 /// <see cref="Seed"/>, the iteration, its CsCheck seed, the change and the changed bytes' length.
 /// </para>
 /// <para>
+/// The cases are <see cref="GoldenFixtures.EveryValidCase"/>: 015's valid cases and, since 016's T127,
+/// the four version 2 stream cases, so a changed vehicle stream is held to the same rule (US7 scenario 4,
+/// no partial result).
+/// </para>
+/// <para>
 /// The fixtures are read once per case with <see cref="GoldenFixtures.ReadBin"/>, read-only, and every
 /// change works on a copy, so the test is parallel-safe and leaves <c>simcore/</c> untouched.
 /// </para>
@@ -64,7 +69,7 @@ public sealed class DecoderPropertyTests
     /// exercised.
     /// </summary>
     [Theory]
-    [MemberData(nameof(GoldenFixtures.ValidCases), MemberType = typeof(GoldenFixtures))]
+    [MemberData(nameof(GoldenFixtures.EveryValidCase), MemberType = typeof(GoldenFixtures))]
     public void TruncatedOrCorruptedFixturesNeverYieldAPartialResult(string format, string caseName)
     {
         var valid = GoldenFixtures.ReadBin(format, caseName);
