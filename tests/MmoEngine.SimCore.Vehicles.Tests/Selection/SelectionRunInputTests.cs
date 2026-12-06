@@ -604,6 +604,35 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     }
 
     /// <summary>
+    /// contracts/selection-report.md, How the report is produced, phase 8 ("for the candidates and the fixture pair only: a
+    /// status input's entry holds only its statuses"): Given the shared run, which runs every phase, the divergence phase
+    /// included, over the default candidates and the committed status inputs, some of whose agreement phases ran a build,
+    /// When the run ends, Then it exits 0; the phase ran for <c>fixture</c> (a <c>divergence</c> child carries its name);
+    /// no <c>divergence</c> child carries the name of any status input, not even one whose agreement ran; and each status
+    /// input's <c>fixtureInputs[]</c> entry holds only <c>input</c> and <c>statuses</c>, no <c>divergence</c>.
+    /// </summary>
+    [Fact]
+    public void StatusInputsHaveNoDivergencePhase()
+    {
+        var shared = _run.Value;
+        AssertExitedZero(shared);
+        Assert.Contains(shared.Requests, request => request.Phase == SelectionRun.DivergencePhaseName && request.Candidate == EngineCatalog.Fixture);
+        var entries = FixtureInputs(shared.Report).Select(entry => entry!).ToArray();
+        Assert.NotEmpty(entries);
+        var agreementRan = entries
+            .Where(entry => Statuses(entry).Any(status => status!["builds"]!.AsArray().Any(build => Text(build!["result"]) != "NotRun")))
+            .Select(entry => Text(entry["input"]))
+            .ToArray();
+        Assert.True(agreementRan.Length > 0, "no status input's agreement phase ran a build, so the test shows nothing");
+        foreach (var entry in entries)
+        {
+            var input = Text(entry["input"]);
+            Assert.DoesNotContain(shared.Requests, request => request.Phase == SelectionRun.DivergencePhaseName && request.Candidate == input);
+            Assert.Equal(["input", "statuses"], entry.AsObject().Select(member => member.Key));
+        }
+    }
+
+    /// <summary>
     /// The US2 Independent Test's status inputs ("the denial scenarios (9 to 11) run through the real harness with the
     /// fixture engine and fixture license inputs"; contracts/selection-report.md#how-the-report-is-produced; data-model.md,
     /// Selection report): Given the shared run with <c>--status-inputs</c> the committed folder, which holds one input per
@@ -1200,12 +1229,12 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
         File.WriteAllText(path, node.ToJsonString(Output) + "\n", new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
-    private static string ServerOutcomesPath(string engines) => Path.Combine(engines, EngineCatalog.Fixture, "outcomes.json");
+    internal static string ServerOutcomesPath(string engines) => Path.Combine(engines, EngineCatalog.Fixture, "outcomes.json");
 
     private static string HostOutcomePath(string publish, string mode) => Path.Combine(publish, FixtureHost, mode, "outcome.json");
 
     /// <summary>A native <c>server</c> build's outcome entry (contracts/selection-report.md#build-outcome-files).</summary>
-    private static JsonObject ServerOutcome(string outcome, string? fingerprint) => new()
+    internal static JsonObject ServerOutcome(string outcome, string? fingerprint) => new()
     {
         ["build"] = "server",
         ["outcome"] = outcome,

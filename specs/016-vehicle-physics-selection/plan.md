@@ -2290,3 +2290,25 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   compared stream) and the `double` comparison of the decision record's divergence maxima, which
   contracts/decision-record.md now states too; `DecisionRuleTests.ADivergenceMaximumBeyondDecimalsRangeIsStillTheLargest`
   holds `DecisionRule` to it with a 1e30 maximum, which a `decimal` comparison skips.
+- T111 (Phase 7 second review): An invalid `--selection-config` makes `vehicles divergence` print one
+  `vehicles divergence: <file>: <path>: <message>` line per validation error, where the contract row and the T111
+  bullet above said one line. The code is kept and the contract row now says so. `vehicles checks` prints an invalid
+  configuration the same way, and one line per invalid field is FR-036's own form. Printing only the first error would
+  hide the rest.
+- T111 (Phase 7 second review): A problem in the server's own windows was reported under a build's file. The
+  measurement's `ArgumentException` on `serverRecords` was caught while that build was measured, so the line named
+  `node-interp/<stream>.windows` and carried .NET's " (Parameter 'serverRecords')". The command now measures the
+  server's records against themselves while it checks the server's files, before it reads any build's file. A state that
+  does not decode or is not its record's step, records with no vehicle, or a value that is not finite each exit 2 naming
+  `server/<stream>.windows`. These would otherwise fail every build's measurement. `DivergenceMeasurement` keeps its
+  `ArgumentException`s and the command prints the reason without the parameter suffix. It removes the suffix exactly as
+  the runtime writes it, taking it from an exception with an empty message and the same parameter. Each build is
+  measured as its file is checked, and nothing is written until every build is measured, so exit 2 still writes nothing.
+- T112 (Phase 7 second review): `SelectionConfigCheckExitCodes` pins the 1 MiB bound from both sides with the committed
+  configuration padded by spaces: exactly 1 MiB exits 0 and one byte more exits 2. The contract's "cannot be read" case
+  has no row. The tests run as root, so file permissions cannot stop a read, and a directory path lands in "does not
+  exist".
+- T113 (Phase 7 second review): Phase 8's branches for status inputs, for a skipped agreement and for an unreadable
+  `report/divergence.json` now have tests. The unreadable file is tested in a small run whose test launcher gives the
+  candidate's `agreement prepare` child one stream (`--streams`, `--seeds none`), so the run costs seconds rather than
+  another full agreement. The phase itself is unchanged.

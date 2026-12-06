@@ -4,6 +4,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using MmoEngine.SimCore.Batch;
+using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 using MmoEngine.SimCore.Vehicles.Server;
@@ -47,11 +48,15 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// The command reads the manifest (its <c>modes</c>, and each <c>streams[]</c> entry's <c>name</c> and
 /// <c>windowSteps</c>) and the <c>.windows</c> files, never a stream or a <c>.records</c> file, which is what lets the pair
 /// stand in for <c>flat-accel-30hz</c>'s windows. <c>--require</c> is read against the required builds of the manifest's
-/// modes, as <c>agreement compare</c> reads it, and defaults to all of them. Every file it reads is checked before any is
-/// measured, so a missing <c>.windows</c> file of the server or of a required build, or the server's windows when they
-/// are not whole windows of the stream, exits 2 with nothing on stdout, no <c>report/divergence.json</c> (an earlier run's
-/// is removed first, so each exit-2 row plants one), and one <c>vehicles divergence: </c> line on stderr naming the file
-/// by its work-relative path (<c>&lt;build&gt;/&lt;stream&gt;.windows</c>, <c>/</c>-separated).
+/// modes, as <c>agreement compare</c> reads it, and defaults to all of them. The server's files are checked, their states
+/// included, before any build's is read, and nothing is written until every build is measured, so a missing
+/// <c>.windows</c> file of the server or of a required build, the server's windows when they are not whole windows of the
+/// stream or hold states that cannot be measured, or a build's that are not whole, restart elsewhere or cannot be paired
+/// with the server's, exits 2 with nothing on stdout, no <c>report/divergence.json</c> (an earlier run's is removed
+/// first, so each exit-2 row plants one), and one <c>vehicles divergence: </c> line on stderr naming the file by its own
+/// work-relative path (<c>&lt;build&gt;/&lt;stream&gt;.windows</c>, <c>/</c>-separated); so does a missing selection
+/// configuration, a manifest that is missing, not JSON or not version 2, or an unknown <c>--require</c> build, while an
+/// invalid selection configuration prints one line per validation error.
 /// </para>
 /// <para>
 /// <c>report/divergence.json</c> holds <c>{ "divergence": [ … ] }</c>, each entry the selection report's
@@ -101,6 +106,12 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
     internal const string MissingBuild = "chromium-worker";
 
     private const string Prefix = "vehicles divergence: ";
+
+    /// <summary>A window's head, <c>u32 startStep | u32 recordCount</c>.</summary>
+    private const int WindowHead = 8;
+
+    /// <summary>Where a step record's state starts: after its <c>u32 step | u32 stateLength</c>.</summary>
+    private const int RecordStateOffset = 8;
 
     private const string WithinBounds = "WithinBounds";
 
@@ -182,6 +193,41 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
     };
 
     /// <summary>
+    /// Rows of <see cref="UnmeasurableInputsExitTwo"/>, each one change to a copy of the work directory or to the options
+    /// (contracts/vehicles-cli.md, the <c>vehicles divergence</c> row's exit 2 causes): a build's <c>.windows</c> file that is
+    /// not whole windows (<c>build-windows-cut-short</c>: <c>node-interp-nojit/flat-accel-60hz.windows</c> without its last
+    /// byte; <c>build-windows-short-head</c>: the same file with 5 bytes after its last window); a build's windows that do
+    /// not restart at the server's steps with the server's record counts (<c>node-interp-nojit/flat-accel-30hz.windows</c>
+    /// with its second window restarted one step late, <c>build-restarts-elsewhere</c>; its 45 records cut into windows of
+    /// 5, <c>build-other-record-counts</c>; or without its last window, <c>build-fewer-windows</c>); states the measurement
+    /// cannot pair with the server's (<c>build-other-vehicle-id</c>: that file's first state with vehicle ID 99 in place of
+    /// its first vehicle's); a state whose step is not its record's, in a build's file (<c>build-state-of-another-step</c>)
+    /// and in the server's (<c>server-state-of-another-step</c>, <c>server/flat-accel-60hz.windows</c>, which must be named
+    /// itself, not the build measured against it); a selection configuration that does not exist
+    /// (<c>missing-selection-config</c>) or is invalid (<c>invalid-selection-config</c>, two errors); a manifest that does not
+    /// exist (<c>missing-manifest</c>), is not JSON (<c>unreadable-manifest</c>) or is not version 2
+    /// (<c>version-1-manifest</c>); and an unknown <c>--require</c> build (<c>unknown-require</c>: <c>node-aot</c>, an
+    /// <c>aot</c> build, in this <c>interp-prebuilt</c> work directory).
+    /// </summary>
+    public static TheoryData<string> UnmeasurableCases =>
+    [
+        "build-windows-cut-short",
+        "build-windows-short-head",
+        "build-restarts-elsewhere",
+        "build-other-record-counts",
+        "build-fewer-windows",
+        "build-other-vehicle-id",
+        "build-state-of-another-step",
+        "server-state-of-another-step",
+        "missing-selection-config",
+        "invalid-selection-config",
+        "missing-manifest",
+        "unreadable-manifest",
+        "version-1-manifest",
+        "unknown-require",
+    ];
+
+    /// <summary>
     /// contracts/vehicles-cli.md, <c>vehicles divergence</c> ("measures the windowed errors of every build's
     /// <c>.windows</c> against the server's (US5); writes <c>report/divergence.json</c> | 0 within bounds; 1 beyond a bound";
     /// its printed lines and <c>--summary</c> section), with US5 scenarios 2 to 5 through the command: Given the fixture's
@@ -222,10 +268,10 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
                 offsetVerdict = WithinBounds;
                 break;
             case "position-beyond":
-                configOption = ["--selection-config", WriteConfig(configDirectory, "maxPositionErrorMetres", 0.02m)];
+                configOption = ["--selection-config", WriteConfig(configDirectory, ("maxPositionErrorMetres", 0.02m))];
                 break;
             case "orientation-beyond":
-                configOption = ["--selection-config", WriteConfig(configDirectory, "maxOrientationErrorDeg", 0.4m)];
+                configOption = ["--selection-config", WriteConfig(configDirectory, ("maxOrientationErrorDeg", 0.4m))];
                 break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown row.");
@@ -413,6 +459,177 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
 
     /// <summary>
     /// contracts/vehicles-cli.md, <c>vehicles divergence</c> ("2 cannot run, with nothing on stdout, no
+    /// <c>report/divergence.json</c> and one <c>vehicles divergence: </c> line on stderr": a <c>.windows</c> file that is not
+    /// whole windows, a build's whose windows do not restart at the server's steps with the server's record counts or whose
+    /// states the measurement cannot pair with the server's, each named by its own work-relative path; a selection
+    /// configuration that does not exist, or one that is invalid, which prints one line per validation error; a manifest
+    /// that does not exist, cannot be read or is not version 2; an unknown <c>--require</c> build): Given the fixture's work
+    /// directory holding an earlier run's <c>report/divergence.json</c>, with the row's change, When
+    /// <c>simcore vehicles divergence --work &lt;it&gt; --require node-interp,node-interp-nojit</c> runs (<c>--require
+    /// node-aot</c> on <c>unknown-require</c>; the row's <c>--selection-config</c> on the two configuration rows), Then it
+    /// exits 2 with nothing on stdout, no unhandled exception, no <c>report/divergence.json</c> (the earlier one is gone),
+    /// and on stderr exactly the row's line: <c>vehicles divergence: </c>, then the file it names (the <c>.windows</c> file's
+    /// work-relative path, <c>--selection-config &lt;file&gt;</c> or <c>--work &lt;dir&gt;: manifest.json</c>) and why, with no
+    /// .NET parameter name in it; for <c>invalid-selection-config</c>, exactly one
+    /// <c>vehicles divergence: &lt;file&gt;: &lt;path&gt;: &lt;message&gt;</c> line per validation error, in the validator's
+    /// order, as <c>vehicles checks</c> prints them. A problem in the server's own states is named under the server's file.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UnmeasurableCases))]
+    public void UnmeasurableInputsExitTwo(string caseName)
+    {
+        using var copy = work.Copy($"divergence-unmeasurable-{caseName}");
+        using var configDirectory = TempDirectories.Create($"divergence-unmeasurable-config-{caseName}");
+        var workDirectory = copy.Path;
+        PlantEarlierReport(workDirectory);
+        string[] requireOption = ["--require", $"{ServerCopyBuild},{OffsetBuild}"];
+        string[] configOption = [];
+        var fixtureWindows = $"{OffsetBuild}/{FixtureStream}.windows";
+        var pairWindows = $"{OffsetBuild}/{PairStream}.windows";
+        var serverFixtureWindows = $"server/{FixtureStream}.windows";
+        string FullPath(string relative) => Path.Combine([workDirectory, .. relative.Split('/')]);
+
+        // Either the exact stderr lines, or the one line's start and a phrase it holds.
+        string[]? exactLines = null;
+        var start = string.Empty;
+        var phrase = string.Empty;
+        switch (caseName)
+        {
+            case "build-windows-cut-short":
+                {
+                    var bytes = File.ReadAllBytes(FullPath(fixtureWindows));
+                    File.WriteAllBytes(FullPath(fixtureWindows), bytes[..^1]);
+                    (start, phrase) = ($"{Prefix}{fixtureWindows}: ", "is not a whole layout 2 record");
+                    break;
+                }
+
+            case "build-windows-short-head":
+                {
+                    var bytes = File.ReadAllBytes(FullPath(fixtureWindows));
+                    var windowCount = WindowSpans(bytes).Count;
+                    File.WriteAllBytes(FullPath(fixtureWindows), [.. bytes, 0, 0, 0, 0, 0]);
+                    (start, phrase) = ($"{Prefix}{fixtureWindows}: ", string.Create(CultureInfo.InvariantCulture, $"5 bytes at byte {bytes.Length} after window {windowCount} are too few for a window's 8-byte head"));
+                    break;
+                }
+
+            case "build-restarts-elsewhere":
+                {
+                    var windows = PairWindows(workDirectory, pairWindows);
+                    var records = windows.SelectMany(WindowRecords).ToArray();
+                    File.WriteAllBytes(FullPath(pairWindows), [.. windows[0], .. Window(16u, records[16..31]), .. windows[2]]);
+                    (start, phrase) = ($"{Prefix}{pairWindows}: ", "window 1 restarts at step 16 with 15 records; the server's restarts at step 15 with 15");
+                    break;
+                }
+
+            case "build-other-record-counts":
+                {
+                    var records = PairWindows(workDirectory, pairWindows).SelectMany(WindowRecords).ToArray();
+                    File.WriteAllBytes(FullPath(pairWindows), [.. records.Chunk(5).SelectMany((chunk, i) => Window((uint)(i * 5), chunk))]);
+                    (start, phrase) = ($"{Prefix}{pairWindows}: ", "window 0 restarts at step 0 with 5 records; the server's restarts at step 0 with 15");
+                    break;
+                }
+
+            case "build-fewer-windows":
+                {
+                    var windows = PairWindows(workDirectory, pairWindows);
+                    File.WriteAllBytes(FullPath(pairWindows), [.. windows[0], .. windows[1]]);
+                    (start, phrase) = ($"{Prefix}{pairWindows}: ", "the file holds 2 windows; the server's holds 3");
+                    break;
+                }
+
+            case "build-other-vehicle-id":
+                File.WriteAllBytes(FullPath(pairWindows), WithFirstVehicleId(File.ReadAllBytes(FullPath(pairWindows)), 99u));
+                (start, phrase) = ($"{Prefix}{pairWindows}: the records cannot be measured against the server's (", "At step 1 the build's vehicles are [99, ");
+                break;
+            case "build-state-of-another-step":
+                {
+                    var (bytes, step) = WithFirstStateStepMoved(File.ReadAllBytes(FullPath(fixtureWindows)), 1000u);
+                    File.WriteAllBytes(FullPath(fixtureWindows), bytes);
+                    exactLines = [string.Create(CultureInfo.InvariantCulture, $"{Prefix}{fixtureWindows}: the records cannot be measured against the server's (The record at byte 0 is step {step}, but its state is step {step + 1000u}.)")];
+                    break;
+                }
+
+            case "server-state-of-another-step":
+                {
+                    var (bytes, step) = WithFirstStateStepMoved(File.ReadAllBytes(FullPath(serverFixtureWindows)), 1000u);
+                    File.WriteAllBytes(FullPath(serverFixtureWindows), bytes);
+                    exactLines = [string.Create(CultureInfo.InvariantCulture, $"{Prefix}{serverFixtureWindows}: the records cannot be measured (The record at byte 0 is step {step}, but its state is step {step + 1000u}.)")];
+                    break;
+                }
+
+            case "missing-selection-config":
+                {
+                    var absent = configDirectory.Combine("absent-selection.json");
+                    configOption = ["--selection-config", absent];
+                    exactLines = [$"{Prefix}--selection-config {absent}: the file does not exist"];
+                    break;
+                }
+
+            case "invalid-selection-config":
+                {
+                    var invalid = WriteConfig(configDirectory, ("windowSeconds", 0m), ("maxPositionErrorMetres", 0m));
+                    configOption = ["--selection-config", invalid];
+                    exactLines =
+                    [
+                        $"{Prefix}{invalid}: divergence.windowSeconds: must be greater than 0 and at most 10",
+                        $"{Prefix}{invalid}: divergence.maxPositionErrorMetres: must be greater than 0 and at most 10",
+                    ];
+                    break;
+                }
+
+            case "missing-manifest":
+                File.Delete(Path.Combine(workDirectory, "manifest.json"));
+                exactLines = [$"{Prefix}--work {workDirectory}: manifest.json does not exist"];
+                break;
+            case "unreadable-manifest":
+                File.WriteAllText(Path.Combine(workDirectory, "manifest.json"), "{");
+                (start, phrase) = ($"{Prefix}--work {workDirectory}: manifest.json cannot be read (", string.Empty);
+                break;
+            case "version-1-manifest":
+                {
+                    var path = Path.Combine(workDirectory, "manifest.json");
+                    var manifest = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+                    Assert.Equal(2, manifest["formatVersion"]!.GetValue<int>());
+                    manifest["formatVersion"] = 1;
+                    File.WriteAllText(path, manifest.ToJsonString() + "\n");
+                    exactLines = [$"{Prefix}--work {workDirectory}: manifest.json is not a vehicle work directory's (manifest format version 2), so it has no windows"];
+                    break;
+                }
+
+            case "unknown-require":
+                requireOption = ["--require", "node-aot"];
+                exactLines = [$"{Prefix}--require names the unknown build node-aot; the known builds are {ServerCopyBuild}, {OffsetBuild}, {MissingBuild}"];
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown row.");
+        }
+
+        string[] args = ["vehicles", "divergence", "--work", workDirectory, .. requireOption, .. configOption];
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(args);
+
+        var label = $"{caseName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.Equal(string.Empty, stdout);
+        Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("(Parameter '", stderr, StringComparison.Ordinal);
+        var lines = stderr.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+        if (exactLines is not null)
+        {
+            Assert.Equal(exactLines, lines);
+        }
+        else
+        {
+            var line = Assert.Single(lines);
+            Assert.StartsWith(start, line, StringComparison.Ordinal);
+            Assert.Contains(phrase, line[start.Length..], StringComparison.Ordinal);
+        }
+
+        Assert.False(File.Exists(Path.Combine(workDirectory, "report", "divergence.json")), $"{label}: report/divergence.json is still there");
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, <c>vehicles divergence</c> ("2 cannot run, with nothing on stdout, no
     /// <c>report/divergence.json</c>": "a <c>report/divergence.json</c> or <c>--summary</c> that cannot be written, the
     /// report then removed"): Given the fixture's work directory, whose windows the command measures, When
     /// <c>simcore vehicles divergence --work &lt;it&gt; --require node-interp,node-interp-nojit --summary &lt;file&gt;</c>
@@ -482,6 +699,76 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
     }
 
     /// <summary>
+    /// The windows of the build's <c>flat-accel-30hz.windows</c> (<paramref name="relative"/>), checked to be the server's
+    /// three windows of 15 records restarted at steps 0, 15 and 30.
+    /// </summary>
+    private static List<byte[]> PairWindows(string workDirectory, string relative)
+    {
+        var server = WindowSpans(File.ReadAllBytes(Path.Combine(workDirectory, "server", PairStream + ".windows")));
+        Assert.Equal(
+            new[] { (0u, 15u), (15u, 15u), (30u, 15u) },
+            server.Select(window => (BinaryPrimitives.ReadUInt32LittleEndian(window), BinaryPrimitives.ReadUInt32LittleEndian(window.AsSpan(4)))));
+        var windows = WindowSpans(File.ReadAllBytes(Path.Combine([workDirectory, .. relative.Split('/')])));
+        Assert.Equal(3, windows.Count);
+        return windows;
+    }
+
+    /// <summary>Each record of <paramref name="window"/> (head and records), in order, as its own bytes.</summary>
+    private static IEnumerable<byte[]> WindowRecords(byte[] window)
+    {
+        var records = new List<byte[]>();
+        var offset = WindowHead;
+        while (offset < window.Length)
+        {
+            Assert.True(StepRecord.TryRead(window.AsSpan(offset), 2, out _, out _, out _, out _, out var length), "a window's record is not whole");
+            records.Add(window[offset..(offset + length)]);
+            offset += length;
+        }
+
+        return records;
+    }
+
+    /// <summary>A window restarted at <paramref name="startStep"/> holding <paramref name="records"/>: its head, then the records.</summary>
+    private static byte[] Window(uint startStep, IReadOnlyCollection<byte[]> records)
+    {
+        var head = new byte[WindowHead];
+        BinaryPrimitives.WriteUInt32LittleEndian(head, startStep);
+        BinaryPrimitives.WriteUInt32LittleEndian(head.AsSpan(4), (uint)records.Count);
+        return [.. head, .. records.SelectMany(record => record)];
+    }
+
+    /// <summary>
+    /// <paramref name="windows"/> with its first record's state given the step <paramref name="by"/> after the record's own,
+    /// every other byte, the record's step included, the same; and the record's step. The state's step is its first
+    /// <c>u32</c>, after the window head and the record's <c>step | stateLength</c>.
+    /// </summary>
+    private static (byte[] Bytes, uint Step) WithFirstStateStepMoved(byte[] windows, uint by)
+    {
+        Assert.True(StepRecord.TryRead(windows.AsSpan(WindowHead), 2, out var step, out _, out _, out _, out _), "the first window holds no whole record");
+        var copy = windows.ToArray();
+        var stateStep = copy.AsSpan(WindowHead + RecordStateOffset);
+        Assert.Equal(step, BinaryPrimitives.ReadUInt32LittleEndian(stateStep));
+        BinaryPrimitives.WriteUInt32LittleEndian(stateStep, step + by);
+        return (copy, step);
+    }
+
+    /// <summary>
+    /// <paramref name="windows"/> with the first vehicle of its first record's state given the ID <paramref name="id"/>, every
+    /// other byte the same: the vehicle part starts after the state's version 1 part with its <c>u16</c> vehicle count, and
+    /// a vehicle record starts with its <c>u32</c> ID.
+    /// </summary>
+    private static byte[] WithFirstVehicleId(byte[] windows, uint id)
+    {
+        Assert.True(StepRecord.TryRead(windows.AsSpan(WindowHead), 2, out _, out var state, out _, out _, out _), "the first window holds no whole record");
+        var vehicles = WindowHead + RecordStateOffset + StateSerializer.V1PartLength(state);
+        var copy = windows.ToArray();
+        Assert.True(BinaryPrimitives.ReadUInt16LittleEndian(copy.AsSpan(vehicles)) > 0, "the first state holds no vehicle");
+        Assert.NotEqual(id, BinaryPrimitives.ReadUInt32LittleEndian(copy.AsSpan(vehicles + 2)));
+        BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(vehicles + 2), id);
+        return copy;
+    }
+
+    /// <summary>
     /// A result's stdout line as the contract gives it: <c>&lt;mode&gt; &lt;build&gt; &lt;stream&gt;: &lt;verdict&gt;, position
     /// &lt;max&gt; (p99 &lt;p99&gt;, step &lt;s&gt;, vehicle &lt;v&gt;), orientation …, linearVelocity …</c>, the step and vehicle
     /// left out of a quantity whose maximum is 0, every number in invariant round-trip form.
@@ -498,13 +785,18 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
     private static double Number(string text) => double.Parse(text, NumberStyles.Float, CultureInfo.InvariantCulture);
 
     /// <summary>
-    /// Writes a copy of the committed selection configuration to <paramref name="directory"/> with
-    /// <c>divergence.&lt;member&gt;</c> set to <paramref name="value"/>, and returns its path.
+    /// Writes a copy of the committed selection configuration to <paramref name="directory"/> with each
+    /// <c>divergence.&lt;member&gt;</c> of <paramref name="changes"/> set to its value, and returns its path.
     /// </summary>
-    private static string WriteConfig(TempDirectory directory, string member, decimal value)
+    private static string WriteConfig(TempDirectory directory, params (string Member, decimal Value)[] changes)
     {
         var config = JsonNode.Parse(RepoPaths.ReadAllText("simcore", "vehicles", "selection.json"))!.AsObject();
-        config["divergence"]![member] = value;
+        foreach (var (member, value) in changes)
+        {
+            Assert.NotNull(config["divergence"]![member]);
+            config["divergence"]![member] = value;
+        }
+
         var path = directory.Combine("selection.json");
         File.WriteAllText(path, config.ToJsonString());
         return path;

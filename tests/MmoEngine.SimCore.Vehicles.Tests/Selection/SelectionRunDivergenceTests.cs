@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using MmoEngine.SimCore.Tests.Support;
@@ -143,6 +144,140 @@ public sealed class SelectionRunDivergenceTests(SelectionRunDivergenceRun run) :
         });
     }
 
+    /// <summary>
+    /// contracts/selection-report.md, Fields, <c>divergence[]</c> ("the array is empty for an entry whose agreement did not
+    /// run") and phase 8 ("for each mode with a build that ran"): Given a run of the build-outcome, agreement and windowed
+    /// phases over one fixture candidate whose native <c>server</c> outcome file says <c>BuildFailed</c>, so the build-outcome
+    /// phase makes it NotBuilt in every mode and its agreement is skipped, and a launcher that records every child and
+    /// starts none, When the run ends, Then it exits 0; the candidate is NotBuilt in every mode; its agreement did not run
+    /// (no build result, and every required build of every mode in its report entry <c>NotRun</c> with the reason
+    /// <c>skipped: NotBuilt decides every mode</c>); no <c>divergence</c> child was asked for; and the candidate's
+    /// report entry has a <c>divergence</c> member that is an empty array.
+    /// </summary>
+    [Fact]
+    public void AnEntryWhoseAgreementDidNotRunHasAnEmptyDivergence()
+    {
+        const string Candidate = "fixture-not-built";
+        using var directory = TempDirectories.Create("selection-divergence-not-built");
+        var engines = directory.Combine("engines");
+        var publish = directory.Combine("publish");
+        var fingerprint = SelectionRunInputTests.FixtureFingerprint();
+        SelectionRunInputTests.WriteBuiltOutcomes(engines, publish, fingerprint);
+        var failed = SelectionRunInputTests.ServerOutcome("BuildFailed", fingerprint);
+        failed["step"] = "cmake --build";
+        failed["lastLines"] = new JsonArray("cmake --build failed");
+        SelectionRunInputTests.WriteJson(SelectionRunInputTests.ServerOutcomesPath(engines), new JsonArray(failed));
+        var launcher = new SelectionRunInputTests.Launcher(inner: null, _ => true);
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var options = new SelectionRunOptions
+        {
+            RepositoryRoot = RepoPaths.Root,
+            WorkDirectory = directory.Combine("work"),
+            RunnerClass = SelectionRunInputTests.RunnerClass,
+            Candidates = [new SelectionCandidate(Candidate, EngineCatalog.Fixture)],
+            Phases = SelectionPhases.BuildOutcomes | SelectionPhases.Agreement | SelectionPhases.Windowed,
+            EnginesDirectory = engines,
+            PublishDirectory = publish,
+            AgreementRunner = new InProcessAgreementRunner(),
+        };
+
+        var result = SelectionRun.Run(options, launcher, stdout, stderr);
+
+        var log = SelectionRunInputTests.Log(stdout, stderr);
+        Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
+        var candidate = Assert.Single(result.Candidates);
+        foreach (var mode in RequiredBuilds.Keys)
+        {
+            var decided = StatusTable.Decide(candidate, mode);
+            Assert.True(decided.Status == CandidateStatus.NotBuilt, $"{Candidate} is {decided.Status} in {mode}, not NotBuilt{log}");
+        }
+
+        Assert.Empty(candidate.Agreement);
+        Assert.DoesNotContain(launcher.Requests, request => request.Phase == SelectionRun.DivergencePhaseName);
+        Assert.Empty(candidate.Divergence);
+        var entry = Entry(JsonNode.Parse(result.Report!.ToJson())!.AsObject(), Candidate);
+        Assert.Equal(
+            RequiredBuilds.SelectMany(mode => mode.Value.Select(build => $"{mode.Key} {build} NotRun skipped: NotBuilt decides every mode")),
+            entry["statuses"]!.AsArray().SelectMany(status => status!["builds"]!.AsArray().Select(build =>
+                $"{Text(status["mode"])} {Text(build!["build"])} {Text(build["result"])} {Text(build["reason"])}")));
+        Assert.True(entry.ContainsKey("divergence"), $"{Candidate}'s report entry has no divergence member");
+        Assert.Empty(Assert.IsType<JsonArray>(entry["divergence"]));
+    }
+
+    /// <summary>
+    /// contracts/selection-report.md, How the report is produced, phase 8 ("a child that exits otherwise than 0 or 1, runs
+    /// past its timeout, or writes a file that cannot be read gives that mode no result"; "the phase decides no status"):
+    /// Given a run of the build-outcome, agreement and windowed phases over one fixture candidate, with the in-process
+    /// agreement runner and the production launcher behind a stub that gives the candidate's <c>agreement prepare</c> child
+    /// one stream, <c>flat-accel-30hz</c> (<c>--streams</c> a folder holding a copy of the committed stream, <c>--seeds
+    /// none</c>), so the run stays small, and that answers the <c>interp-relinked</c> <c>divergence</c> child by writing
+    /// <c>{</c>, which is not JSON, to <c>report/divergence.json</c> and exiting 0, When the run ends, Then it exits 0; it
+    /// asked for one <c>divergence</c> child per mode, in mode order, the <c>interp-relinked</c> one answered with the
+    /// unreadable file in the candidate's <c>agreement/report/divergence.json</c>; the candidate has no <c>divergence[]</c> result in
+    /// <c>interp-relinked</c>; <c>interp-prebuilt</c> and <c>aot</c> keep theirs, one per required build, in order, on
+    /// <c>flat-accel-30hz</c>, each exactly 0 and <c>WithinBounds</c>, since the fixture's windows are the server's; and the
+    /// unreadable file changed no status: every required build of every mode is a <c>Match</c> on one named stream.
+    /// </summary>
+    [Fact]
+    public void ADivergenceFileThatCannotBeReadLeavesItsModeWithoutAResult()
+    {
+        const string Candidate = "fixture-unreadable";
+        const string UnreadableMode = "interp-relinked";
+        using var directory = TempDirectories.Create("selection-divergence-unreadable");
+        var engines = directory.Combine("engines");
+        var publish = directory.Combine("publish");
+        SelectionRunInputTests.WriteBuiltOutcomes(engines, publish, SelectionRunInputTests.FixtureFingerprint());
+        var streams = directory.Combine("streams");
+        Directory.CreateDirectory(streams);
+        using (var source = RepoPaths.OpenRead("simcore", "vehicles", "streams", EngineCatalog.Fixture, FlatAccel30Hz + ".mmrs"))
+        using (var target = new FileStream(Path.Combine(streams, FlatAccel30Hz + ".mmrs"), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        {
+            source.CopyTo(target);
+        }
+
+        var launcher = new OneStreamLauncher(streams, string.Join(',', RequiredBuilds[UnreadableMode]));
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var options = new SelectionRunOptions
+        {
+            RepositoryRoot = RepoPaths.Root,
+            WorkDirectory = directory.Combine("work"),
+            RunnerClass = SelectionRunInputTests.RunnerClass,
+            Candidates = [new SelectionCandidate(Candidate, EngineCatalog.Fixture)],
+            Phases = SelectionPhases.BuildOutcomes | SelectionPhases.Agreement | SelectionPhases.Windowed,
+            EnginesDirectory = engines,
+            PublishDirectory = publish,
+            AgreementRunner = new InProcessAgreementRunner(),
+        };
+
+        var result = SelectionRun.Run(options, launcher, stdout, stderr);
+
+        var log = SelectionRunInputTests.Log(stdout, stderr);
+        Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
+        Assert.Equal(Path.Combine(options.WorkDirectory, Candidate, "agreement", "report", "divergence.json"), launcher.Unreadable);
+        Assert.Equal(
+            RequiredBuilds.Keys.Select(mode => string.Join(',', RequiredBuilds[mode])),
+            launcher.Requests.Where(request => request.Phase == SelectionRun.DivergencePhaseName).Select(request => request.Arguments[^1]));
+        var entry = Entry(JsonNode.Parse(result.Report!.ToJson())!.AsObject(), Candidate);
+        var results = Results(entry);
+        Assert.Equal(
+            RequiredBuilds.Where(mode => mode.Key != UnreadableMode).SelectMany(mode => mode.Value.Select(build => $"{mode.Key} {build} {FlatAccel30Hz}")),
+            results.Select(item => $"{Text(item["mode"])} {Text(item["build"])} {Text(item["stream"])}"));
+        Assert.All(results, item =>
+        {
+            Assert.Equal(nameof(DivergenceVerdict.WithinBounds), Text(item["verdict"]));
+            Assert.All(Quantities, quantity => Assert.True(
+                item[quantity]!["max"]!.GetValue<double>() == 0.0 && item[quantity]!["step"] is null,
+                $"{Text(item["mode"])} {Text(item["build"])}.{quantity}: is {item[quantity]!.ToJsonString()}, not exactly 0"));
+        });
+
+        var candidate = Assert.Single(result.Candidates);
+        Assert.Equal(
+            RequiredBuilds.SelectMany(mode => mode.Value.Select(build => $"{mode.Key} {build} Match 1 0")),
+            candidate.Agreement.Select(build => $"{build.Mode} {build.Build} {build.Result} {build.Streams.Named} {build.Streams.Generated}"));
+    }
+
     /// <summary>The prepared manifest's streams, in order: each name and its window in steps.</summary>
     private static List<(string Name, int WindowSteps)> ManifestStreams(string work)
     {
@@ -152,12 +287,52 @@ public sealed class SelectionRunDivergenceTests(SelectionRunDivergenceRun run) :
             .Select(entry => (entry.GetProperty("name").GetString()!, entry.GetProperty("windowSteps").GetInt32()))];
     }
 
-    private static JsonObject Entry(JsonObject report) =>
-        Assert.Single(report["fixtures"]!.AsArray(), node => Text(node!["candidate"]) == SelectionRunDivergenceRun.Candidate)!.AsObject();
+    private static JsonObject Entry(JsonObject report, string candidate = SelectionRunDivergenceRun.Candidate) =>
+        Assert.Single(report["fixtures"]!.AsArray(), node => Text(node!["candidate"]) == candidate)!.AsObject();
 
     private static JsonObject[] Results(JsonObject entry) => [.. entry["divergence"]!.AsArray().Select(node => node!.AsObject())];
 
     private static string Text(JsonNode? node) => node is null ? "(null)" : node.GetValue<string>();
+
+    /// <summary>
+    /// The launcher of <see cref="ADivergenceFileThatCannotBeReadLeavesItsModeWithoutAResult"/>: records every child; gives
+    /// the <c>agreement prepare</c> child <c>--streams <paramref name="streams"/> --seeds none</c>; answers the
+    /// <c>divergence</c> child whose <c>--require</c> is <paramref name="unreadableBuilds"/> by writing <c>{</c> to its work
+    /// directory's <c>report/divergence.json</c> and exiting 0, starting nothing; and starts every other child with the
+    /// production launcher.
+    /// </summary>
+    private sealed class OneStreamLauncher(string streams, string unreadableBuilds) : IChildProcessLauncher
+    {
+        private readonly ChildProcessLauncher _inner = new();
+
+        public ConcurrentQueue<ChildProcessRequest> Requests { get; } = new();
+
+        /// <summary>The <c>report/divergence.json</c> it wrote <c>{</c> to, or null.</summary>
+        public string? Unreadable { get; private set; }
+
+        public ChildProcessResult Run(ChildProcessRequest request)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            Requests.Enqueue(request);
+            var arguments = request.Arguments;
+            if (request.Phase == SelectionRun.AgreementPhaseName && arguments.Take(2).SequenceEqual(["agreement", "prepare"], StringComparer.Ordinal))
+            {
+                return _inner.Run(request with { Arguments = [.. arguments, "--streams", streams, "--seeds", "none"] });
+            }
+
+            if (request.Phase == SelectionRun.DivergencePhaseName && arguments[^1] == unreadableBuilds)
+            {
+                var work = arguments[arguments.ToList().IndexOf("--work") + 1];
+                var report = Path.Combine(work, "report", "divergence.json");
+                Directory.CreateDirectory(Path.GetDirectoryName(report)!);
+                File.WriteAllText(report, "{");
+                Unreadable = report;
+                return new ChildProcessResult(0, string.Empty, string.Empty, TimedOut: false);
+            }
+
+            return _inner.Run(request);
+        }
+    }
 }
 
 /// <summary>

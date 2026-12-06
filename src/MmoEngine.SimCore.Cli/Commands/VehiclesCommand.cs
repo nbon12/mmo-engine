@@ -1142,21 +1142,27 @@ internal static partial class VehiclesCommand
     /// Runs <c>vehicles divergence</c> and returns the exit code. It first removes any <c>report/divergence.json</c> an
     /// earlier run left, so no exit 2 leaves one behind. It reads the selection configuration's bounds, the manifest's
     /// <c>modes</c> and each <c>streams[]</c> entry's <c>name</c>, <c>steps</c> and <c>windowSteps</c>, then every
-    /// <c>server/&lt;stream&gt;.windows</c> and every required build's <c>&lt;build&gt;/&lt;stream&gt;.windows</c>, each checked
-    /// to be whole windows whose records are the steps after their start steps (<see cref="DivergenceWindows.Read"/>), the
-    /// server's to tile its stream (<see cref="DivergenceWindows.TilingProblem"/>) and a build's to restart where the
-    /// server's do (<see cref="DivergenceWindows.HeadsProblem"/>), before any is measured; it never reads a stream or a
-    /// <c>.records</c> file. It then measures each mode, required build and stream with
-    /// <see cref="DivergenceMeasurement.Measure"/> on the windows' records, writes <c>report/divergence.json</c>
-    /// (<see cref="DivergenceResultJson"/>) atomically, appends the summary section when <c>--summary</c> is given, prints
-    /// one line per result (<see cref="DivergenceLine"/>) and <c>vehicles divergence: &lt;n&gt; results, &lt;w&gt; within
-    /// bounds, &lt;b&gt; beyond bounds</c>, and exits 0 when every result is within bounds and 1 when one is beyond. It exits 2
-    /// with nothing on stdout, no <c>report/divergence.json</c> and one <c>vehicles divergence: </c> line on stderr when it
-    /// cannot run: a selection configuration that is missing or invalid, a manifest that is missing, unreadable or not
-    /// version 2, an unknown <c>--require</c> build, a <c>.windows</c> file that is missing (named by its work-relative
-    /// path, <c>&lt;build&gt;/&lt;stream&gt;.windows</c>), is not whole windows (an empty file holds none), does not tile the
-    /// stream (the server's), restarts elsewhere than the server's, or holds states the measurement cannot pair, or a
-    /// <c>report/divergence.json</c> or <c>--summary</c> that cannot be written (the report is then removed).
+    /// <c>server/&lt;stream&gt;.windows</c>, each checked to be whole windows whose records are the steps after their start
+    /// steps (<see cref="DivergenceWindows.Read"/>), to tile its stream (<see cref="DivergenceWindows.TilingProblem"/>) and
+    /// to hold states the measurement can read, with at least one vehicle and finite values
+    /// (<see cref="DivergenceMeasurement.Errors"/> of the server's records against themselves), before any build's file is
+    /// read; then every required build's
+    /// <c>&lt;build&gt;/&lt;stream&gt;.windows</c>, checked to be whole windows and to restart where the server's do
+    /// (<see cref="DivergenceWindows.HeadsProblem"/>), and measured against the server's records with
+    /// <see cref="DivergenceMeasurement.Measure"/>; it never reads a stream or a <c>.records</c> file. Once every build is
+    /// measured it writes <c>report/divergence.json</c> (<see cref="DivergenceResultJson"/>) atomically, appends the summary
+    /// section when <c>--summary</c> is given, prints one line per result (<see cref="DivergenceLine"/>) and
+    /// <c>vehicles divergence: &lt;n&gt; results, &lt;w&gt; within bounds, &lt;b&gt; beyond bounds</c>, and exits 0 when every
+    /// result is within bounds and 1 when one is beyond. It exits 2 with nothing on stdout and no
+    /// <c>report/divergence.json</c> when it cannot run, with one <c>vehicles divergence: </c> line on stderr: a selection
+    /// configuration that does not exist, a manifest that is missing, unreadable or not version 2, an unknown
+    /// <c>--require</c> build, a <c>.windows</c> file that is missing, is not whole windows (an empty file holds none), does
+    /// not tile the stream or holds states that cannot be measured (the server's), or restarts elsewhere than the server's
+    /// or holds states that cannot be paired with the server's (a build's), each named by its own work-relative path
+    /// (<c>&lt;build&gt;/&lt;stream&gt;.windows</c>), or a <c>report/divergence.json</c> or <c>--summary</c> that cannot be
+    /// written (the report is then removed); an invalid selection configuration prints one
+    /// <c>vehicles divergence: &lt;file&gt;: &lt;path&gt;: &lt;message&gt;</c> line per validation error, as
+    /// <c>vehicles checks</c> does.
     /// </summary>
     internal static int Divergence(DivergenceOptions options, TextWriter stdout, TextWriter stderr, ILogger logger)
     {
@@ -1200,8 +1206,8 @@ internal static partial class VehiclesCommand
             return CliExitCodes.Usage;
         }
 
-        // Every file is read and checked before any is measured.
-        var server = new Dictionary<string, IReadOnlyList<DivergenceWindow>>(StringComparer.Ordinal);
+        // Every server file is read and checked before any build's is, and nothing is written until every build is measured.
+        var server = new Dictionary<string, (IReadOnlyList<DivergenceWindow> Windows, byte[] Records)>(StringComparer.Ordinal);
         foreach (var stream in manifest.Streams)
         {
             if (!TryReadWindows(directory, BuildNames.Server, stream.Name, stderr, out var windows))
@@ -1209,56 +1215,74 @@ internal static partial class VehiclesCommand
                 return CliExitCodes.Usage;
             }
 
+            var relative = WorkDirectory.WindowsFile(BuildNames.Server, stream.Name);
             if (DivergenceWindows.TilingProblem(windows, stream.Steps, WindowStepsOf(stream, vehicles)) is { } tiling)
             {
-                stderr.Write($"{DivergenceName}: {WorkDirectory.WindowsFile(BuildNames.Server, stream.Name)}: {tiling}\n");
+                stderr.Write($"{DivergenceName}: {relative}: {tiling}\n");
                 return CliExitCodes.Usage;
             }
 
-            server.Add(stream.Name, windows);
+            // The server's own states are checked here, under the server's file, before any build is measured against
+            // them: measured against themselves, they must decode and give at least one sample, every error finite.
+            var records = DivergenceWindows.Records(windows);
+            IReadOnlyList<DivergenceSample> self;
+            try
+            {
+                self = DivergenceMeasurement.Errors(records, records);
+            }
+            catch (ArgumentException ex)
+            {
+                stderr.Write($"{DivergenceName}: {relative}: the records cannot be measured ({WithoutParameter(ex)})\n");
+                return CliExitCodes.Usage;
+            }
+
+            if (ServerSamplesProblem(self) is { } unmeasurable)
+            {
+                stderr.Write($"{DivergenceName}: {relative}: the records cannot be measured ({unmeasurable})\n");
+                return CliExitCodes.Usage;
+            }
+
+            server.Add(stream.Name, (windows, records));
         }
 
-        var planned = new List<(string Mode, string Build, ManifestStream Stream, IReadOnlyList<DivergenceWindow> Windows)>();
+        // Each required build's windows are read, held to the server's and measured before anything is written.
+        var results = new List<DivergenceResult>();
         foreach (var mode in vehicles.Modes)
         {
             foreach (var build in BuildNames.VehicleRequired[mode].Where(build => required.Contains(build, StringComparer.Ordinal)))
             {
                 foreach (var stream in manifest.Streams)
                 {
+                    var relative = WorkDirectory.WindowsFile(build, stream.Name);
                     if (!TryReadWindows(directory, build, stream.Name, stderr, out var windows))
                     {
                         return CliExitCodes.Usage;
                     }
 
-                    if (DivergenceWindows.HeadsProblem(server[stream.Name], windows) is { } problem)
+                    var (serverWindows, serverRecords) = server[stream.Name];
+                    if (DivergenceWindows.HeadsProblem(serverWindows, windows) is { } problem)
                     {
-                        stderr.Write($"{DivergenceName}: {WorkDirectory.WindowsFile(build, stream.Name)}: {problem}\n");
+                        stderr.Write($"{DivergenceName}: {relative}: {problem}\n");
                         return CliExitCodes.Usage;
                     }
 
-                    planned.Add((mode, build, stream, windows));
+                    try
+                    {
+                        results.Add(DivergenceMeasurement.Measure(
+                            mode,
+                            build,
+                            stream.Name,
+                            WindowStepsOf(stream, vehicles),
+                            serverRecords,
+                            DivergenceWindows.Records(windows),
+                            selection.Divergence));
+                    }
+                    catch (ArgumentException ex)
+                    {
+                        stderr.Write($"{DivergenceName}: {relative}: the records cannot be measured against the server's ({WithoutParameter(ex)})\n");
+                        return CliExitCodes.Usage;
+                    }
                 }
-            }
-        }
-
-        var results = new List<DivergenceResult>(planned.Count);
-        foreach (var (mode, build, stream, windows) in planned)
-        {
-            try
-            {
-                results.Add(DivergenceMeasurement.Measure(
-                    mode,
-                    build,
-                    stream.Name,
-                    WindowStepsOf(stream, vehicles),
-                    DivergenceWindows.Records(server[stream.Name]),
-                    DivergenceWindows.Records(windows),
-                    selection.Divergence));
-            }
-            catch (ArgumentException ex)
-            {
-                stderr.Write($"{DivergenceName}: {WorkDirectory.WindowsFile(build, stream.Name)}: the records cannot be measured against the server's ({ex.Message})\n");
-                return CliExitCodes.Usage;
             }
         }
 
@@ -1296,6 +1320,45 @@ internal static partial class VehiclesCommand
             results.Count,
             beyond);
         return beyond == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
+    }
+
+    /// <summary>
+    /// Why the server's records, measured against themselves (<paramref name="self"/>), cannot be measured against a build's,
+    /// or null: they hold no vehicle, so no build has a sample, or a vehicle's position, orientation or linear velocity is
+    /// not finite, so every build's error there is not finite either.
+    /// </summary>
+    private static string? ServerSamplesProblem(IReadOnlyList<DivergenceSample> self)
+    {
+        if (self.Count == 0)
+        {
+            return "their states hold no vehicle";
+        }
+
+        foreach (var sample in self)
+        {
+            if (!double.IsFinite(sample.Position) || !double.IsFinite(sample.Orientation) || !double.IsFinite(sample.LinearVelocity))
+            {
+                return string.Create(CultureInfo.InvariantCulture, $"at step {sample.Step}, vehicle {sample.Vehicle} has a position, orientation or linear velocity that is not finite");
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// <paramref name="ex"/>'s message without the <c> (Parameter '&lt;name&gt;')</c> that .NET appends to an
+    /// <see cref="ArgumentException"/>'s message: the command names the file itself, so the parameter's name says nothing.
+    /// </summary>
+    private static string WithoutParameter(ArgumentException ex)
+    {
+        if (ex.ParamName is not { Length: > 0 } name)
+        {
+            return ex.Message;
+        }
+
+        // The suffix as this runtime writes it: the message of an exception with an empty message and the same parameter.
+        var suffix = new ArgumentException(string.Empty, name).Message;
+        return suffix.Length > 0 && ex.Message.EndsWith(suffix, StringComparison.Ordinal) ? ex.Message[..^suffix.Length] : ex.Message;
     }
 
     /// <summary>A manifest stream's window, its <c>windowSteps</c>, or ⌈windows.seconds × rate⌉ where it has none.</summary>

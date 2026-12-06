@@ -102,8 +102,10 @@ public sealed class WindowCheckTests
     /// <c>defaults</c> (no file and no <c>--profiles</c>, from the repository root), <c>invalid-config</c>
     /// (<c>divergence.windowSeconds</c> 0), <c>profile-not-covered</c> (the committed configuration over a folder holding a
     /// profile one step over the window at 20 Hz), <c>window-too-short</c> (a valid configuration whose window is 0.45 s,
-    /// over the committed profiles), <c>missing-config</c>, <c>missing-profiles</c>, <c>empty-profiles</c>,
-    /// <c>profile-not-json</c> and <c>profile-without-jitter</c>.
+    /// over the committed profiles), <c>config-at-the-limit</c> and <c>config-over-the-limit</c> (the committed configuration
+    /// padded with trailing spaces to exactly <see cref="SelectionConfigValidator.MaxFileLength"/> bytes, 1 MiB, and to one
+    /// byte more), <c>missing-config</c>, <c>missing-profiles</c>, <c>empty-profiles</c>, <c>profile-not-json</c> and
+    /// <c>profile-without-jitter</c>.
     /// </summary>
     public static TheoryData<string> ExitCodeCases =>
     [
@@ -112,6 +114,8 @@ public sealed class WindowCheckTests
         "invalid-config",
         "profile-not-covered",
         "window-too-short",
+        "config-at-the-limit",
+        "config-over-the-limit",
         "missing-config",
         "missing-profiles",
         "empty-profiles",
@@ -210,8 +214,11 @@ public sealed class WindowCheckTests
     /// exits 1 and stdout is exactly <c>divergence.windowSeconds: must be greater than 0 and at most 10</c>;
     /// <c>profile-not-covered</c> exits 1 and stdout is exactly <c>profile Over at 20 Hz: reconciliation span 11 steps,
     /// window 10 steps</c>; <c>window-too-short</c> (0.45 s, so 9, 14 and 27 steps) exits 1 and stdout is exactly
-    /// <c>profile Poor at 20 Hz: reconciliation span 10 steps, window 9 steps</c>; and each file it cannot check exits 2
-    /// with nothing on stdout and a <c>vehicles selection-config check: </c> line on stderr naming the file or folder.
+    /// <c>profile Poor at 20 Hz: reconciliation span 10 steps, window 9 steps</c>; <c>config-at-the-limit</c>, a valid
+    /// configuration of exactly 1 MiB, exits 0 with nothing on stdout; and each file it cannot check exits 2 with nothing on
+    /// stdout and a <c>vehicles selection-config check: </c> line on stderr naming the file or folder, among them
+    /// <c>config-over-the-limit</c>, the same valid content one byte over 1 MiB, whose line says it holds more than
+    /// 1048576 bytes (so the size bound, not validation, refused it: an invalid configuration exits 1).
     /// </summary>
     [Theory]
     [MemberData(nameof(ExitCodeCases))]
@@ -224,6 +231,7 @@ public sealed class WindowCheckTests
         int expectedExit;
         string expectedStdout;
         string? named = null;
+        string? because = null;
         switch (caseName)
         {
             case "committed":
@@ -250,6 +258,16 @@ public sealed class WindowCheckTests
             case "window-too-short":
                 options = [WriteConfig(directory, windowSeconds: 0.45m), "--profiles", committedProfiles];
                 (expectedExit, expectedStdout) = (1, "profile Poor at 20 Hz: reconciliation span 10 steps, window 9 steps\n");
+                break;
+            case "config-at-the-limit":
+                options = [PaddedConfig(directory, SelectionConfigValidator.MaxFileLength), "--profiles", committedProfiles];
+                (expectedExit, expectedStdout) = (0, string.Empty);
+                break;
+            case "config-over-the-limit":
+                named = PaddedConfig(directory, SelectionConfigValidator.MaxFileLength + 1);
+                because = string.Create(CultureInfo.InvariantCulture, $"the file holds more than {SelectionConfigValidator.MaxFileLength} bytes");
+                options = [named, "--profiles", committedProfiles];
+                (expectedExit, expectedStdout) = (2, string.Empty);
                 break;
             case "missing-config":
                 named = directory.Combine("absent-selection.json");
@@ -304,9 +322,27 @@ public sealed class WindowCheckTests
         if (named is not null)
         {
             Assert.True(
-                Lines(stderr).Any(line => line.StartsWith(CheckPrefix, StringComparison.Ordinal) && line.Contains(named, StringComparison.Ordinal)),
-                $"{label}: stderr has no \"{CheckPrefix}\" line naming {named}");
+                Lines(stderr).Any(line => line.StartsWith(CheckPrefix, StringComparison.Ordinal) && line.Contains(named, StringComparison.Ordinal)
+                    && (because is null || line.Contains(because, StringComparison.Ordinal))),
+                $"{label}: stderr has no \"{CheckPrefix}\" line naming {named}{(because is null ? string.Empty : " and saying " + because)}");
         }
+    }
+
+    /// <summary>
+    /// Writes the committed selection configuration's bytes, read-only, followed by trailing spaces to exactly
+    /// <paramref name="length"/> bytes, so the content stays valid and in range, and returns its path.
+    /// </summary>
+    private static string PaddedConfig(TempDirectory directory, int length)
+    {
+        var committed = RepoPaths.ReadAllBytes(CommittedConfig);
+        Assert.True(committed.Length < length, $"the committed configuration holds {committed.Length} bytes, not fewer than {length}");
+        var padded = new byte[length];
+        committed.CopyTo(padded, 0);
+        padded.AsSpan(committed.Length).Fill((byte)' ');
+        var path = directory.Combine("padded-selection.json");
+        File.WriteAllBytes(path, padded);
+        Assert.Equal(length, new FileInfo(path).Length);
+        return path;
     }
 
     /// <summary>The committed selection configuration, which must validate.</summary>
