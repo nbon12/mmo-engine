@@ -2464,3 +2464,10 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   named `IVehicleEngine` or `IVehicleEngineFactory`. It does not require a `using MmoEngine.SimCore.Vehicles` or a
   qualified base type: the adapter's namespace sits inside that namespace and its project compiles against the core
   alone, so with no shadow the bare name binds to the core's interface, as the committed adapter has it.
+- T124: the task had `FakeVehicleEngine` return −0 in every vehicle `f32`, but an engine returns only the 13 body
+  floats; the 12 wheel floats (`steeringAngle`, `spin`, `compression` of four wheels) are the core's own state and
+  never cross to it (contracts/engine-adapter.md#interface), so no engine can leave a −0 there. The body rows still
+  set the field through `FakeVehicleEngine.EditBodies` in the step's last engine call; the 24 wheel rows write the
+  bits into the next state after the vehicle stages, before stage 6, through the internal
+  `SimWorld.StepWithInjectedBits`, as 015's `CanonicalisationTests` reach the character floats, the element index the
+  vehicle index × 4 + the wheel. T127 extends that test-only hook to wheel fields; T124's and T127's text says so.
