@@ -2312,3 +2312,8 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `report/divergence.json` now have tests. The unreadable file is tested in a small run whose test launcher gives the
   candidate's `agreement prepare` child one stream (`--streams`, `--seeds none`), so the run costs seconds rather than
   another full agreement. The phase itself is unchanged.
+- T113 (Phase 7 third review): Phase 8's read-back of a `vehicles divergence` child that exits 1 (beyond a bound) now
+  has a test, `SelectionRunDivergenceTests.ABeyondBoundsDivergenceChildKeepsItsResults`. It uses the one-stream run
+  rather than making a mode of the shared 64-stream run beyond bounds, so the shared run's tests keep the committed
+  bounds and the new case costs seconds. Its test launcher appends `--selection-config` with a 1e-12 m position bound to
+  the `interp-relinked` child only, so the same windows are `WithinBounds` in the other modes. The phase is unchanged.

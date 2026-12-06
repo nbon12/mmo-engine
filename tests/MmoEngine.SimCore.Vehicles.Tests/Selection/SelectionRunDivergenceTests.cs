@@ -225,37 +225,20 @@ public sealed class SelectionRunDivergenceTests(SelectionRunDivergenceRun run) :
         const string Candidate = "fixture-unreadable";
         const string UnreadableMode = "interp-relinked";
         using var directory = TempDirectories.Create("selection-divergence-unreadable");
-        var engines = directory.Combine("engines");
-        var publish = directory.Combine("publish");
-        SelectionRunInputTests.WriteBuiltOutcomes(engines, publish, SelectionRunInputTests.FixtureFingerprint());
-        var streams = directory.Combine("streams");
-        Directory.CreateDirectory(streams);
-        using (var source = RepoPaths.OpenRead("simcore", "vehicles", "streams", EngineCatalog.Fixture, FlatAccel30Hz + ".mmrs"))
-        using (var target = new FileStream(Path.Combine(streams, FlatAccel30Hz + ".mmrs"), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+        string? unreadable = null;
+        var launcher = new OneStreamLauncher(OneStream(directory), string.Join(',', RequiredBuilds[UnreadableMode]), (request, _) =>
         {
-            source.CopyTo(target);
-        }
+            var report = Path.Combine(WorkOf(request), "report", "divergence.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(report)!);
+            File.WriteAllText(report, "{");
+            unreadable = report;
+            return new ChildProcessResult(0, string.Empty, string.Empty, TimedOut: false);
+        });
 
-        var launcher = new OneStreamLauncher(streams, string.Join(',', RequiredBuilds[UnreadableMode]));
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        var options = new SelectionRunOptions
-        {
-            RepositoryRoot = RepoPaths.Root,
-            WorkDirectory = directory.Combine("work"),
-            RunnerClass = SelectionRunInputTests.RunnerClass,
-            Candidates = [new SelectionCandidate(Candidate, EngineCatalog.Fixture)],
-            Phases = SelectionPhases.BuildOutcomes | SelectionPhases.Agreement | SelectionPhases.Windowed,
-            EnginesDirectory = engines,
-            PublishDirectory = publish,
-            AgreementRunner = new InProcessAgreementRunner(),
-        };
+        var (result, work, log) = RunOneStream(directory, new SelectionCandidate(Candidate, EngineCatalog.Fixture), launcher);
 
-        var result = SelectionRun.Run(options, launcher, stdout, stderr);
-
-        var log = SelectionRunInputTests.Log(stdout, stderr);
         Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
-        Assert.Equal(Path.Combine(options.WorkDirectory, Candidate, "agreement", "report", "divergence.json"), launcher.Unreadable);
+        Assert.Equal(Path.Combine(work, Candidate, "agreement", "report", "divergence.json"), unreadable);
         Assert.Equal(
             RequiredBuilds.Keys.Select(mode => string.Join(',', RequiredBuilds[mode])),
             launcher.Requests.Where(request => request.Phase == SelectionRun.DivergencePhaseName).Select(request => request.Arguments[^1]));
@@ -272,11 +255,143 @@ public sealed class SelectionRunDivergenceTests(SelectionRunDivergenceRun run) :
                 $"{Text(item["mode"])} {Text(item["build"])}.{quantity}: is {item[quantity]!.ToJsonString()}, not exactly 0"));
         });
 
+        AssertEveryBuildMatchesOnOneStream(result);
+    }
+
+    /// <summary>
+    /// US5 scenario 4 through the selection run ("Given one step beyond either bound, Then Bepu is beyond bounds in that
+    /// mode, and the report names the stream, step, vehicle and value") and phase 8's read-back of a child that exits 1
+    /// (contracts/selection-report.md, How the report is produced: "a child that exits otherwise than 0 or 1 … gives that
+    /// mode no result", so a <c>vehicles divergence</c> exit 1, beyond a bound, keeps its results): Given a run of the
+    /// build-outcome, agreement and windowed phases over one fixture candidate with <c>--fault
+    /// browser-hidden-accumulator</c>, whose windowed runs of <c>flat-accel-30hz</c> are perturbed at step 16 by one ulp of
+    /// the first vehicle's <c>position.x</c>, the <c>agreement prepare</c> child given that one stream (<c>--streams</c>,
+    /// <c>--seeds none</c>), and the production launcher behind a stub that gives the <c>interp-relinked</c>
+    /// <c>divergence</c> child <c>--selection-config</c> a copy of the committed configuration with
+    /// <c>divergence.maxPositionErrorMetres</c> 1e-12, far below the perturbation's error, When the run ends, Then it exits
+    /// 0; the <c>interp-relinked</c> <c>divergence</c> child exited 1 and the <c>interp-prebuilt</c> and <c>aot</c> ones 0;
+    /// the candidate's <c>divergence[]</c> holds one result per required build of every mode, in order, on
+    /// <c>flat-accel-30hz</c>, so the exit-1 child's results were kept; each <c>interp-relinked</c> result is
+    /// <c>BeyondBounds</c> and names the stream, the position maximum's step (from 16 on), its vehicle and its value, above
+    /// the 1e-12 bound; each <c>interp-prebuilt</c> and <c>aot</c> result, measured under the committed bounds, is
+    /// <c>WithinBounds</c>, and every result of every mode has the same position maximum, p99, step and vehicle, since
+    /// every build's windows are the same in-process run's, so the verdict is the bound's, not the windows'; the
+    /// beyond-bounds results changed no status: every required build of every mode is a <c>Match</c> on one named stream;
+    /// and the report's <c>divergence[]</c> gives no problem to <c>validate-report</c>'s rules.
+    /// </summary>
+    [Fact]
+    public void ABeyondBoundsDivergenceChildKeepsItsResults()
+    {
+        const string Candidate = "fixture-beyond-bounds";
+        const string BeyondMode = "interp-relinked";
+        const decimal Bound = 1e-12m;
+        using var directory = TempDirectories.Create("selection-divergence-beyond-bounds");
+        var config = JsonNode.Parse(RepoPaths.ReadAllText("simcore", "vehicles", "selection.json"))!.AsObject();
+        Assert.NotNull(config["divergence"]!["maxPositionErrorMetres"]);
+        config["divergence"]!["maxPositionErrorMetres"] = Bound;
+        var tight = directory.Combine("selection.json");
+        File.WriteAllText(tight, config.ToJsonString());
+        var launcher = new OneStreamLauncher(
+            OneStream(directory),
+            string.Join(',', RequiredBuilds[BeyondMode]),
+            (request, inner) => inner.Run(request with { Arguments = [.. request.Arguments, "--selection-config", tight] }));
+
+        var (result, _, log) = RunOneStream(
+            directory,
+            new SelectionCandidate(Candidate, EngineCatalog.Fixture, FaultCodes.Code(FaultCode.BrowserHiddenAccumulator)),
+            launcher);
+
+        Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
+        Assert.Equal(
+            RequiredBuilds.Keys.Select(mode => $"{string.Join(',', RequiredBuilds[mode])} exit {(mode == BeyondMode ? 1 : 0)}"),
+            launcher.DivergenceResults.Select(child => $"{child.Builds} exit {child.Result.ExitCode}"));
+        var report = JsonNode.Parse(result.Report!.ToJson())!.AsObject();
+        var results = Results(Entry(report, Candidate));
+        Assert.Equal(
+            RequiredBuilds.SelectMany(mode => mode.Value.Select(build => $"{mode.Key} {build} {FlatAccel30Hz}")),
+            results.Select(item => $"{Text(item["mode"])} {Text(item["build"])} {Text(item["stream"])}"));
+
+        var beyond = results.Where(item => Text(item["mode"]) == BeyondMode).ToArray();
+        foreach (var item in beyond)
+        {
+            var at = $"{BeyondMode} {Text(item["build"])} {FlatAccel30Hz}";
+            Assert.True(Text(item["verdict"]) == nameof(DivergenceVerdict.BeyondBounds), $"{at}: verdict {Text(item["verdict"])}, not BeyondBounds under a {Bound} m bound");
+            var position = item["position"]!;
+            Assert.True(position["max"]!.GetValue<double>() > (double)Bound, $"{at}: the position maximum {position["max"]} is not beyond the {Bound} m bound");
+            Assert.True(position["step"] is not null && position["step"]!.GetValue<uint>() >= 16u, $"{at}: the position maximum is at step {position["step"]?.ToJsonString() ?? "null"}, not from the perturbation at 16 on");
+            Assert.NotNull(position["vehicle"]);
+        }
+
+        // Every build's windows are the same in-process run's, so every result's position error is the same; only the
+        // bound the child applied differs.
+        var reference = beyond[0]["position"]!;
+        foreach (var item in results)
+        {
+            var mode = Text(item["mode"]);
+            var at = $"{mode} {Text(item["build"])} {FlatAccel30Hz}";
+            Assert.True(
+                JsonNode.DeepEquals(item["position"], reference),
+                $"{at}: position {item["position"]!.ToJsonString()} is not {BeyondMode} {Text(beyond[0]["build"])}'s {reference.ToJsonString()}, so the windows, not only the bound, differ");
+            if (mode != BeyondMode)
+            {
+                Assert.True(Text(item["verdict"]) == nameof(DivergenceVerdict.WithinBounds), $"{at}: verdict {Text(item["verdict"])}, not WithinBounds under the committed bounds");
+            }
+        }
+
+        AssertEveryBuildMatchesOnOneStream(result);
+        Assert.DoesNotContain(SelectionReportValidator.Validate(report.ToJsonString()), problem => problem.Contains(".divergence", StringComparison.Ordinal));
+    }
+
+    /// <summary>A folder in <paramref name="directory"/> holding a copy of the fixture's committed <c>flat-accel-30hz</c> stream.</summary>
+    private static string OneStream(TempDirectory directory)
+    {
+        var streams = directory.Combine("streams");
+        Directory.CreateDirectory(streams);
+        using var source = RepoPaths.OpenRead("simcore", "vehicles", "streams", EngineCatalog.Fixture, FlatAccel30Hz + ".mmrs");
+        using var target = new FileStream(Path.Combine(streams, FlatAccel30Hz + ".mmrs"), FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        source.CopyTo(target);
+        return streams;
+    }
+
+    /// <summary>
+    /// The build-outcome, agreement and windowed phases over <paramref name="candidate"/> alone, with outcome files
+    /// <c>Built</c> with the fixture's fingerprint, the in-process agreement runner and <paramref name="launcher"/>: the
+    /// run's result, its work directory and its output for failure messages.
+    /// </summary>
+    private static (SelectionRunResult Result, string Work, string Log) RunOneStream(TempDirectory directory, SelectionCandidate candidate, OneStreamLauncher launcher)
+    {
+        var engines = directory.Combine("engines");
+        var publish = directory.Combine("publish");
+        SelectionRunInputTests.WriteBuiltOutcomes(engines, publish, SelectionRunInputTests.FixtureFingerprint());
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var options = new SelectionRunOptions
+        {
+            RepositoryRoot = RepoPaths.Root,
+            WorkDirectory = directory.Combine("work"),
+            RunnerClass = SelectionRunInputTests.RunnerClass,
+            Candidates = [candidate],
+            Phases = SelectionPhases.BuildOutcomes | SelectionPhases.Agreement | SelectionPhases.Windowed,
+            EnginesDirectory = engines,
+            PublishDirectory = publish,
+            AgreementRunner = new InProcessAgreementRunner(),
+        };
+
+        var result = SelectionRun.Run(options, launcher, stdout, stderr);
+        return (result, options.WorkDirectory, SelectionRunInputTests.Log(stdout, stderr));
+    }
+
+    /// <summary>The one-stream run's divergence phase changed no status: every required build of every mode is a <c>Match</c> on one named stream.</summary>
+    private static void AssertEveryBuildMatchesOnOneStream(SelectionRunResult result)
+    {
         var candidate = Assert.Single(result.Candidates);
         Assert.Equal(
             RequiredBuilds.SelectMany(mode => mode.Value.Select(build => $"{mode.Key} {build} Match 1 0")),
             candidate.Agreement.Select(build => $"{build.Mode} {build.Build} {build.Result} {build.Streams.Named} {build.Streams.Generated}"));
     }
+
+    /// <summary>The <c>--work</c> directory a child's arguments name.</summary>
+    private static string WorkOf(ChildProcessRequest request) => request.Arguments[request.Arguments.ToList().IndexOf("--work") + 1];
 
     /// <summary>The prepared manifest's streams, in order: each name and its window in steps.</summary>
     private static List<(string Name, int WindowSteps)> ManifestStreams(string work)
@@ -295,20 +410,24 @@ public sealed class SelectionRunDivergenceTests(SelectionRunDivergenceRun run) :
     private static string Text(JsonNode? node) => node is null ? "(null)" : node.GetValue<string>();
 
     /// <summary>
-    /// The launcher of <see cref="ADivergenceFileThatCannotBeReadLeavesItsModeWithoutAResult"/>: records every child; gives
-    /// the <c>agreement prepare</c> child <c>--streams <paramref name="streams"/> --seeds none</c>; answers the
-    /// <c>divergence</c> child whose <c>--require</c> is <paramref name="unreadableBuilds"/> by writing <c>{</c> to its work
-    /// directory's <c>report/divergence.json</c> and exiting 0, starting nothing; and starts every other child with the
-    /// production launcher.
+    /// The launcher of the one-stream runs (<see cref="ADivergenceFileThatCannotBeReadLeavesItsModeWithoutAResult"/> and
+    /// <see cref="ABeyondBoundsDivergenceChildKeepsItsResults"/>): records every child; gives the <c>agreement prepare</c>
+    /// child <c>--streams <paramref name="streams"/> --seeds none</c>; answers the <c>divergence</c> child whose
+    /// <c>--require</c> is <paramref name="answeredBuilds"/> with <paramref name="answer"/>, given the request and the
+    /// production launcher; starts every other child with the production launcher; and keeps each <c>divergence</c>
+    /// child's <c>--require</c> and result.
     /// </summary>
-    private sealed class OneStreamLauncher(string streams, string unreadableBuilds) : IChildProcessLauncher
+    private sealed class OneStreamLauncher(
+        string streams,
+        string answeredBuilds,
+        Func<ChildProcessRequest, IChildProcessLauncher, ChildProcessResult> answer) : IChildProcessLauncher
     {
         private readonly ChildProcessLauncher _inner = new();
 
         public ConcurrentQueue<ChildProcessRequest> Requests { get; } = new();
 
-        /// <summary>The <c>report/divergence.json</c> it wrote <c>{</c> to, or null.</summary>
-        public string? Unreadable { get; private set; }
+        /// <summary>Each <c>divergence</c> child's <c>--require</c> and result, in the order they ran.</summary>
+        public ConcurrentQueue<(string Builds, ChildProcessResult Result)> DivergenceResults { get; } = new();
 
         public ChildProcessResult Run(ChildProcessRequest request)
         {
@@ -320,17 +439,14 @@ public sealed class SelectionRunDivergenceTests(SelectionRunDivergenceRun run) :
                 return _inner.Run(request with { Arguments = [.. arguments, "--streams", streams, "--seeds", "none"] });
             }
 
-            if (request.Phase == SelectionRun.DivergencePhaseName && arguments[^1] == unreadableBuilds)
+            if (request.Phase != SelectionRun.DivergencePhaseName)
             {
-                var work = arguments[arguments.ToList().IndexOf("--work") + 1];
-                var report = Path.Combine(work, "report", "divergence.json");
-                Directory.CreateDirectory(Path.GetDirectoryName(report)!);
-                File.WriteAllText(report, "{");
-                Unreadable = report;
-                return new ChildProcessResult(0, string.Empty, string.Empty, TimedOut: false);
+                return _inner.Run(request);
             }
 
-            return _inner.Run(request);
+            var result = arguments[^1] == answeredBuilds ? answer(request, _inner) : _inner.Run(request);
+            DivergenceResults.Enqueue((arguments[^1], result));
+            return result;
         }
     }
 }
