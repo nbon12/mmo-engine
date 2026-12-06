@@ -2231,3 +2231,23 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   nothing, so it never passes), and a profile that is not JSON or lacks a member the check reads. contracts/selection-config.md
   now names `WindowCheck`'s result (`Pairs` in ordinal file-name order at 20, 30 and 60 Hz, `Failures` in pair order,
   `Covered`) and reads profile numbers as `System.Decimal`, so Poor's 350 / 1000 × 20 is exactly 7.
+- T111: `DivergenceMeasurement` settles what T107 and T108 left open. A statistic's maximum names the first sample holding
+  it in sample order (step, then vehicle ID), which `BoundsGiveWithinOrBeyond`'s ties allow; the bounds are compared as
+  the doubles nearest their decimals (parsed from the invariant text, so 0.05 is the double 0.05), inclusive; and
+  `Errors` pairs each build record with the server record of its step and refuses (`ArgumentException`) a repeated server
+  step, a build step the server lacks or another vehicle ID set. The `.windows` reader and the `divergence[]` entry's JSON
+  are shared pieces in the server library, `DivergenceWindows` (as `agreement compare` reads them, a window holds at
+  least one record; a build's windows must restart at the server's steps with its record counts) and
+  `DivergenceResultJson` (`report/divergence.json`, which T113's phase reads back), because the selection library cannot
+  reference the CLI. contracts/vehicles-cli.md's `vehicles divergence` row now states its stdout (one line per result,
+  then the total), `--summary`'s section, and the other cannot-run cases (a `.windows` file that is not whole windows,
+  restarts elsewhere or holds states that cannot be paired, a missing or invalid selection configuration, a manifest that
+  is missing or not version 2, an unknown `--require` build), each exit 2 with nothing on stdout and one line on stderr.
+  It checks no engine identity (the windows were compared by `agreement compare`), so `VehiclesDivergenceCommandTests`'
+  remark that it does was corrected. The committed pair was written by running `DivergenceFixtures.Write` from the built
+  test assembly, and `CommittedPairsReproduce` holds it to that writer.
+- T112: `WindowCheck.Run` reports a check it cannot run as `InvalidDataException`, its message naming the folder or file,
+  which `vehicles selection-config check` prints as its exit-2 line. A profile's `name` must be a string and its three
+  numbers JSON numbers, else it lacks that member. The command reads the configuration itself through `BoundedRead`
+  before `SelectionConfigValidator.Check`, so a file that cannot be read or holds more than 1 MiB is exit 2 (a file it
+  cannot check) rather than `SelectionConfigValidator.Load`'s root-path error line and exit 1; the contract row says so.

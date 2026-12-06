@@ -4,6 +4,7 @@ using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using MmoEngine.SimCore.Cli.Agreement;
 using MmoEngine.SimCore.Config;
 using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Server;
@@ -132,6 +133,8 @@ internal static partial class VehiclesCommand
             CreateSelect(stdout, stderr, logger),
             CreateDecide(stdout, stderr, logger),
             CreateDecision(stdout, stderr, logger),
+            CreateDivergence(stdout, stderr, logger),
+            CreateSelectionConfig(stdout, stderr, logger),
         };
     }
 
@@ -1103,6 +1106,394 @@ internal static partial class VehiclesCommand
 
         public string Seeds { get; init; } = AgreementCommand.DefaultSeeds;
     }
+
+    private const string DivergenceName = "vehicles divergence";
+
+    /// <summary>
+    /// <c>vehicles divergence --work &lt;dir&gt; [--require &lt;builds&gt;] [--selection-config simcore/vehicles/selection.json]
+    /// [--summary &lt;file&gt;]</c> (contracts/vehicles-cli.md, <c>vehicles</c> commands; US5, FR-022; tasks.md T111).
+    /// </summary>
+    private static Command CreateDivergence(TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        var work = PathOptions.RequireNonEmpty(new Option<string>("--work") { Description = "The vehicle work directory whose builds ran (manifest version 2).", Required = true });
+        var require = new Option<string>("--require")
+        {
+            Description = "The builds to measure, comma-separated; every required build of the manifest's modes by default.",
+        };
+        var selection = PathOptions.RequireNonEmpty(new Option<string>("--selection-config")
+        {
+            Description = "The selection configuration, whose divergence bounds are applied.",
+            DefaultValueFactory = _ => DefaultSelectionConfig,
+        });
+        var summary = PathOptions.RequireNonEmpty(new Option<string>("--summary") { Description = "A Markdown file to append the summary section to." });
+        var divergence = new Command("divergence", "Measures every required build's windowed errors against the server's (US5) and writes report/divergence.json.")
+        {
+            work, require, selection, summary,
+        };
+        divergence.SetAction(parse => Divergence(
+            new DivergenceOptions(parse.GetValue(work)!, parse.GetValue(require), parse.GetValue(selection)!, parse.GetValue(summary)),
+            stdout,
+            stderr,
+            logger));
+        return divergence;
+    }
+
+    /// <summary>
+    /// Runs <c>vehicles divergence</c> and returns the exit code. It reads the selection configuration's bounds, the
+    /// manifest's <c>modes</c> and each <c>streams[]</c> entry's <c>name</c> and <c>windowSteps</c>, then every
+    /// <c>server/&lt;stream&gt;.windows</c> and every required build's <c>&lt;build&gt;/&lt;stream&gt;.windows</c>, each checked
+    /// to be whole windows (<see cref="DivergenceWindows.Read"/>) and a build's to restart where the server's do
+    /// (<see cref="DivergenceWindows.HeadsProblem"/>), before any is measured; it never reads a stream or a
+    /// <c>.records</c> file. It then measures each mode, required build and stream with
+    /// <see cref="DivergenceMeasurement.Measure"/> on the windows' records, writes <c>report/divergence.json</c>
+    /// (<see cref="DivergenceResultJson"/>) atomically, prints one line per result (<see cref="DivergenceLine"/>) and
+    /// <c>vehicles divergence: &lt;n&gt; results, &lt;w&gt; within bounds, &lt;b&gt; beyond bounds</c>, appends the summary
+    /// section when <c>--summary</c> is given, and exits 0 when every result is within bounds and 1 when one is beyond. It
+    /// exits 2 with nothing on stdout, nothing written and one <c>vehicles divergence: </c> line on stderr when it cannot
+    /// run: a selection configuration that is missing or invalid, a manifest that is missing, unreadable or not version 2,
+    /// an unknown <c>--require</c> build, or a <c>.windows</c> file that is missing (named by its work-relative path,
+    /// <c>&lt;build&gt;/&lt;stream&gt;.windows</c>), is not whole windows, restarts elsewhere than the server's, or holds
+    /// states the measurement cannot pair.
+    /// </summary>
+    internal static int Divergence(DivergenceOptions options, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        if (!File.Exists(options.SelectionConfig))
+        {
+            stderr.Write($"{DivergenceName}: --selection-config {options.SelectionConfig}: the file does not exist\n");
+            return CliExitCodes.Usage;
+        }
+
+        var load = SelectionConfigValidator.Load(options.SelectionConfig);
+        if (load.Config is not { } selection)
+        {
+            foreach (var error in load.Errors)
+            {
+                stderr.Write($"{DivergenceName}: {options.SelectionConfig}: {error.Path}: {error.Message}\n");
+            }
+
+            return CliExitCodes.Usage;
+        }
+
+        var directory = new WorkDirectory(options.Work);
+        if (!TryReadVehicleManifest(directory, options.Work, stderr, out var manifest, out var vehicles))
+        {
+            return CliExitCodes.Usage;
+        }
+
+        var known = BuildNames.RequiredFor(vehicles.Modes);
+        if (!BuildNames.TryParseRequire(options.Require ?? string.Join(',', known), known, out var required, out var unknown))
+        {
+            stderr.Write($"{DivergenceName}: --require names the unknown build {unknown}; the known builds are {string.Join(", ", known)}\n");
+            return CliExitCodes.Usage;
+        }
+
+        // Every file is read and checked before any is measured.
+        var server = new Dictionary<string, IReadOnlyList<DivergenceWindow>>(StringComparer.Ordinal);
+        foreach (var stream in manifest.Streams)
+        {
+            if (!TryReadWindows(directory, BuildNames.Server, stream.Name, stderr, out var windows))
+            {
+                return CliExitCodes.Usage;
+            }
+
+            server.Add(stream.Name, windows);
+        }
+
+        var planned = new List<(string Mode, string Build, ManifestStream Stream, IReadOnlyList<DivergenceWindow> Windows)>();
+        foreach (var mode in vehicles.Modes)
+        {
+            foreach (var build in BuildNames.VehicleRequired[mode].Where(build => required.Contains(build, StringComparer.Ordinal)))
+            {
+                foreach (var stream in manifest.Streams)
+                {
+                    if (!TryReadWindows(directory, build, stream.Name, stderr, out var windows))
+                    {
+                        return CliExitCodes.Usage;
+                    }
+
+                    if (DivergenceWindows.HeadsProblem(server[stream.Name], windows) is { } problem)
+                    {
+                        stderr.Write($"{DivergenceName}: {WorkDirectory.WindowsFile(build, stream.Name)}: {problem}\n");
+                        return CliExitCodes.Usage;
+                    }
+
+                    planned.Add((mode, build, stream, windows));
+                }
+            }
+        }
+
+        var results = new List<DivergenceResult>(planned.Count);
+        foreach (var (mode, build, stream, windows) in planned)
+        {
+            try
+            {
+                results.Add(DivergenceMeasurement.Measure(
+                    mode,
+                    build,
+                    stream.Name,
+                    stream.WindowSteps ?? DivergenceMeasurement.WindowSteps(vehicles.WindowSeconds, stream.StepRateHz),
+                    DivergenceWindows.Records(server[stream.Name]),
+                    DivergenceWindows.Records(windows),
+                    selection.Divergence));
+            }
+            catch (ArgumentException ex)
+            {
+                stderr.Write($"{DivergenceName}: {WorkDirectory.WindowsFile(build, stream.Name)}: the records cannot be measured against the server's ({ex.Message})\n");
+                return CliExitCodes.Usage;
+            }
+        }
+
+        var beyond = results.Count(result => result.Verdict == DivergenceVerdict.BeyondBounds);
+        var totalLine = string.Create(
+            CultureInfo.InvariantCulture,
+            $"{DivergenceName}: {results.Count} results, {results.Count - beyond} within bounds, {beyond} beyond bounds");
+        try
+        {
+            directory.Write(DivergenceResultJson.WorkFile, Encoding.UTF8.GetBytes(DivergenceResultJson.Write(results)));
+            if (options.Summary is { } summary)
+            {
+                AgreementReport.AppendSummary(summary, DivergenceSummary(results, totalLine));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            stderr.Write($"{DivergenceName}: the report cannot be written ({ex.Message})\n");
+            return CliExitCodes.Usage;
+        }
+
+        var text = new StringBuilder();
+        foreach (var result in results)
+        {
+            text.Append(DivergenceLine(result)).Append('\n');
+        }
+
+        text.Append(totalLine).Append('\n');
+        stdout.Write(text.ToString());
+        logger.Information(
+            "Measured the divergence of {Work}: {Results} results, {Beyond} beyond bounds",
+            options.Work,
+            results.Count,
+            beyond);
+        return beyond == 0 ? CliExitCodes.Success : CliExitCodes.Failed;
+    }
+
+    /// <summary>
+    /// One result as <c>vehicles divergence</c> prints it: <c>&lt;mode&gt; &lt;build&gt; &lt;stream&gt;: &lt;verdict&gt;,
+    /// position &lt;max&gt; (p99 &lt;p99&gt;, step &lt;s&gt;, vehicle &lt;v&gt;), orientation …, linearVelocity …</c>, the step
+    /// and vehicle left out of a quantity whose maximum is 0, every number in invariant round-trip form.
+    /// </summary>
+    internal static string DivergenceLine(DivergenceResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        return $"{result.Mode} {result.Build} {result.Stream}: {result.Verdict}, position {Statistic(result.Position)}, orientation {Statistic(result.Orientation)}, linearVelocity {Statistic(result.LinearVelocity)}";
+
+        static string Statistic(DivergenceStatistic statistic) => statistic.Step is { } step && statistic.Vehicle is { } vehicle
+            ? string.Create(CultureInfo.InvariantCulture, $"{statistic.Max:R} (p99 {statistic.P99:R}, step {step}, vehicle {vehicle})")
+            : string.Create(CultureInfo.InvariantCulture, $"{statistic.Max:R} (p99 {statistic.P99:R})");
+    }
+
+    /// <summary>The <c>--summary</c> section: a <c>## Vehicle divergence</c> heading, the total line and one table row per result.</summary>
+    private static string DivergenceSummary(IReadOnlyList<DivergenceResult> results, string totalLine)
+    {
+        var text = new StringBuilder();
+        text.Append("\n## Vehicle divergence\n\n").Append(totalLine).Append("\n\n");
+        text.Append("| Mode | Build | Stream | Window steps | Position max (m) | Orientation max (deg) | Linear velocity max (m/s) | Verdict |\n");
+        text.Append("| --- | --- | --- | --- | --- | --- | --- | --- |\n");
+        foreach (var result in results)
+        {
+            text.Append(string.Create(
+                CultureInfo.InvariantCulture,
+                $"| {result.Mode} | {result.Build} | {result.Stream} | {result.WindowSteps} | {result.Position.Max:R} | {result.Orientation.Max:R} | {result.LinearVelocity.Max:R} | {result.Verdict} |\n"));
+        }
+
+        return text.ToString();
+    }
+
+    /// <summary>
+    /// Reads <paramref name="directory"/>'s manifest, which must be a vehicle work directory's (version 2), or prints why it
+    /// cannot (a <c>vehicles divergence: </c> line) and returns false.
+    /// </summary>
+    private static bool TryReadVehicleManifest(
+        WorkDirectory directory,
+        string work,
+        TextWriter stderr,
+        [NotNullWhen(true)] out AgreementManifest? manifest,
+        [NotNullWhen(true)] out ManifestVehicles? vehicles)
+    {
+        manifest = null;
+        vehicles = null;
+        var path = directory.FullPath(WorkDirectory.ManifestFile);
+        if (!File.Exists(path))
+        {
+            stderr.Write($"{DivergenceName}: --work {work}: {WorkDirectory.ManifestFile} does not exist\n");
+            return false;
+        }
+
+        try
+        {
+            using var document = JsonDocument.Parse(File.ReadAllBytes(path));
+            manifest = AgreementManifest.Read(document.RootElement);
+        }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            stderr.Write($"{DivergenceName}: --work {work}: {WorkDirectory.ManifestFile} cannot be read ({ex.Message})\n");
+            return false;
+        }
+
+        if (manifest.Vehicles is not { } read)
+        {
+            stderr.Write($"{DivergenceName}: --work {work}: {WorkDirectory.ManifestFile} is not a vehicle work directory's (manifest format version 2), so it has no windows\n");
+            return false;
+        }
+
+        vehicles = read;
+        return true;
+    }
+
+    /// <summary>
+    /// Reads and checks <c>&lt;build&gt;/&lt;stream&gt;.windows</c>, or prints why it cannot, naming the file by its
+    /// work-relative path, and returns false.
+    /// </summary>
+    private static bool TryReadWindows(WorkDirectory directory, string build, string stream, TextWriter stderr, [NotNullWhen(true)] out IReadOnlyList<DivergenceWindow>? windows)
+    {
+        windows = null;
+        var relative = WorkDirectory.WindowsFile(build, stream);
+        var path = directory.FullPath(relative);
+        if (!File.Exists(path))
+        {
+            var error = WorkDirectory.WindowsErrorFile(build, stream);
+            var instead = File.Exists(directory.FullPath(error)) ? $"; the build wrote {error} instead" : string.Empty;
+            stderr.Write($"{DivergenceName}: {relative}: the file does not exist{instead}\n");
+            return false;
+        }
+
+        try
+        {
+            windows = DivergenceWindows.Read(File.ReadAllBytes(path));
+            return true;
+        }
+        catch (Exception ex) when (ex is InvalidDataException or IOException or UnauthorizedAccessException)
+        {
+            stderr.Write($"{DivergenceName}: {relative}: {ex.Message}\n");
+            return false;
+        }
+    }
+
+    private const string SelectionConfigCheckName = "vehicles selection-config check";
+
+    /// <summary>The network profiles <c>vehicles selection-config check --profiles</c> defaults to.</summary>
+    public const string DefaultProfiles = "harness/profiles";
+
+    /// <summary>
+    /// <c>vehicles selection-config check [&lt;file&gt;] [--profiles harness/profiles]</c> (contracts/vehicles-cli.md,
+    /// <c>vehicles</c> commands; US5 scenario 6, FR-022; tasks.md T112).
+    /// </summary>
+    private static Command CreateSelectionConfig(TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        var file = PathOptions.RequireNonEmpty(new Argument<string>("file")
+        {
+            Description = $"The selection configuration to check (default {DefaultSelectionConfig}).",
+            Arity = ArgumentArity.ZeroOrOne,
+            DefaultValueFactory = _ => DefaultSelectionConfig,
+        });
+        var profiles = PathOptions.RequireNonEmpty(new Option<string>("--profiles")
+        {
+            Description = "The folder of network profiles whose reconciliation spans the window must cover.",
+            DefaultValueFactory = _ => DefaultProfiles,
+        });
+        var check = new Command("check", "Validates the selection configuration and runs the window check over every network profile.") { file, profiles };
+        check.SetAction(parse => SelectionConfigCheck(parse.GetValue(file)!, parse.GetValue(profiles)!, stdout, stderr, logger));
+        return new Command("selection-config", "The selection configuration (contracts/selection-config.md).") { check };
+    }
+
+    /// <summary>
+    /// Runs <c>vehicles selection-config check</c> and returns the exit code: it validates <paramref name="path"/>
+    /// (<see cref="SelectionConfigValidator.Check"/>) and prints its <c>&lt;path&gt;: &lt;message&gt;</c> lines on stdout
+    /// when it is invalid (exit 1; the window check does not run, having no window); else it runs
+    /// <see cref="WindowCheck.Run"/> over <paramref name="profilesDirectory"/> and prints its failure lines in pair order
+    /// (exit 1), or nothing when every pair is covered (exit 0). A file it cannot check exits 2 with nothing on stdout and
+    /// one <c>vehicles selection-config check: </c> line on stderr naming it: a configuration file that does not exist,
+    /// cannot be read or is longer than <see cref="SelectionConfigValidator.MaxFileLength"/>, a profiles folder that does
+    /// not exist or holds no <c>*.json</c>, or a profile that is not JSON or lacks a member the check reads.
+    /// </summary>
+    internal static int SelectionConfigCheck(string path, string profilesDirectory, TextWriter stdout, TextWriter stderr, ILogger logger)
+    {
+        if (!File.Exists(path))
+        {
+            stderr.Write($"{SelectionConfigCheckName}: {path}: the file does not exist\n");
+            return CliExitCodes.Usage;
+        }
+
+        byte[]? bytes;
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            bytes = BoundedRead.ReadAtMost(stream, SelectionConfigValidator.MaxFileLength);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            stderr.Write($"{SelectionConfigCheckName}: {path}: the file cannot be read ({ex.Message})\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (bytes is null)
+        {
+            stderr.Write(string.Create(
+                CultureInfo.InvariantCulture,
+                $"{SelectionConfigCheckName}: {path}: the file holds more than {SelectionConfigValidator.MaxFileLength} bytes, the limit for a selection configuration\n"));
+            return CliExitCodes.Usage;
+        }
+
+        string text;
+        using (var reader = new StreamReader(new MemoryStream(bytes, writable: false), Encoding.UTF8, detectEncodingFromByteOrderMarks: true))
+        {
+            text = reader.ReadToEnd();
+        }
+
+        var load = SelectionConfigValidator.Check(text);
+        if (load.Config is not { } selection)
+        {
+            var errors = new StringBuilder();
+            foreach (var error in load.Errors)
+            {
+                errors.Append(error.Path).Append(": ").Append(error.Message).Append('\n');
+            }
+
+            stdout.Write(errors.ToString());
+            logger.Information("Checked the selection configuration {Path}: {ErrorCount} errors, so no window check", path, load.Errors.Count);
+            return CliExitCodes.Failed;
+        }
+
+        WindowCheckResult result;
+        try
+        {
+            result = WindowCheck.Run(selection, profilesDirectory);
+        }
+        catch (InvalidDataException ex)
+        {
+            stderr.Write($"{SelectionConfigCheckName}: {ex.Message}\n");
+            return CliExitCodes.Usage;
+        }
+
+        var failures = new StringBuilder();
+        foreach (var failure in result.Failures)
+        {
+            failures.Append(failure).Append('\n');
+        }
+
+        stdout.Write(failures.ToString());
+        logger.Information(
+            "Checked the selection configuration {Path} over {Profiles}: {Pairs} pairs, {Failures} not covered",
+            path,
+            profilesDirectory,
+            result.Pairs.Count,
+            result.Failures.Count);
+        return result.Covered ? CliExitCodes.Success : CliExitCodes.Failed;
+    }
+
+    /// <summary><c>vehicles divergence</c>'s options: <see cref="Require"/> and <see cref="Summary"/> are null when not given.</summary>
+    internal sealed record DivergenceOptions(string Work, string? Require, string SelectionConfig, string? Summary);
 
     /// <summary><c>vehicles lockcount</c>'s options.</summary>
     internal sealed record LockcountOptions(string Engine, int Steps, int Warmup, int Vehicles, string? Fault);

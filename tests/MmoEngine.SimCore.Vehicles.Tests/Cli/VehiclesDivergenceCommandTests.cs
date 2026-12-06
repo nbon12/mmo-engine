@@ -61,9 +61,9 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// is reported and not bounded.
 /// </para>
 /// <para>
-/// The command computes the fixture's engine identity from the repository it runs in, as <c>agreement compare</c> does, so
-/// it runs in a fresh process whose working directory is <see cref="RepoPaths.Root"/>, which it only reads. Committed files
-/// are opened read-only; everything else is in unique <see cref="TempDirectories"/> directories.
+/// The command reads its default <c>--selection-config</c>, <c>simcore/vehicles/selection.json</c>, from the working
+/// directory, so it runs in a fresh process whose working directory is <see cref="RepoPaths.Root"/>, which it only reads.
+/// Committed files are opened read-only; everything else is in unique <see cref="TempDirectories"/> directories.
 /// </para>
 /// </remarks>
 public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) : IClassFixture<VehiclesDivergenceWork>
