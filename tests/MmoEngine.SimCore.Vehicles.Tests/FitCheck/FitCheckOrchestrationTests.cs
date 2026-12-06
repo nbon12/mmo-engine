@@ -203,8 +203,9 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     /// phase, a report path), Then the run exits 0 with a report that validates; Rapier's <c>FailedCriteria</c> is x and in
     /// every mode its status is NotTested, its first reason <c>FitCheckFailed</c> <c>{criterion: x}</c> (on its status line
     /// and in the report), its only other reason the <c>LicenseNotAllowed</c> of the one component criterion (c) blocks when
-    /// x is c; its report <c>fitCheck</c> and <c>license</c> are the input's; no child process or agreement runner call
-    /// names it and its plan is phase 1 alone; and the other candidates are decided as usual: each has a status in every
+    /// x is c; its report <c>fitCheck</c> and <c>license</c> are the input's; its <c>builds[]</c> is empty, since phase 2
+    /// does not run for it (contracts/selection-report.md, Fields: <c>builds[]</c>); no child process or agreement runner
+    /// call names it and its plan is phase 1 alone; and the other candidates are decided as usual: each has a status in every
     /// mode, none NotTested or with a <c>FitCheckFailed</c> reason, Bepu is Qualified in every mode after its server-side,
     /// agreement and divergence children, and each other candidate's report entry, plan and children are those it has in
     /// the <c>all-pass</c> run.
@@ -247,6 +248,8 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
         AssertReportStatuses(entry, nameof(CandidateStatus.NotTested), expected, name);
         AssertDeepEqual(FitCheckMember(input), entry["fitCheck"], $"rapier's report fitCheck with {name}.json");
         AssertDeepEqual(input["license"], entry["license"], $"rapier's report license with {name}.json");
+        Assert.Empty(rapier.Builds);
+        AssertDeepEqual(new JsonArray(), entry["builds"], $"rapier's report builds with {name}.json");
 
         Assert.DoesNotContain(run.Requests, request => request.Candidate == EngineCatalog.Rapier);
         Assert.DoesNotContain(run.RunnerRequests, request => request.Candidate == EngineCatalog.Rapier);

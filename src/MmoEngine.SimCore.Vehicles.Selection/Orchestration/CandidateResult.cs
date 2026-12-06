@@ -209,7 +209,10 @@ public sealed record CandidateResult
     /// </summary>
     public FitCheckResult? FitCheck { get; init; }
 
-    /// <summary>The build outcomes (the report's <c>builds[]</c>).</summary>
+    /// <summary>
+    /// Phase 2's build outcomes (the report's <c>builds[]</c>); empty when phase 2 did not run for the entry, as for a Rapier
+    /// whose fit check failed or did not run (contracts/selection-report.md, Fields: <c>builds[]</c>).
+    /// </summary>
     public IReadOnlyList<BuildOutcome> Builds { get; init; } = [];
 
     /// <summary>The modes the toolchain did not produce; each a <c>ModeNotProduced</c> reason in its mode.</summary>

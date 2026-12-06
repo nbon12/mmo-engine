@@ -25,20 +25,21 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// required builds exactly the mode's, each with one result and its <c>streams</c>; each status consistent with its
 /// reasons under FR-037's order; every reason's details for its code; Rapier's fit check with six criteria and every
 /// other entry's null, and Rapier's statuses agreeing with its fit check (FR-030: with a criterion failed, every mode's
-/// first reason <c>FitCheckFailed</c> naming the first failed criterion, and no <c>FitCheckFailed</c> reason naming a
-/// criterion that passed); one <c>checks[]</c> entry per US1 scenario 1 to 12 in order, a <c>NotRun</c> one with its reason;
-/// each <c>license</c> target's four members, or a null target beside the <c>BuildNotRun</c> reason of its license scan in
-/// every mode; each <c>builds[]</c> entry's <c>seconds</c>; <c>parallelEvidence</c> and
-/// <c>vectorPin</c>; the <c>fingerprint</c> against the top-level fingerprints and each candidate's identity, its streams
-/// in path order; the <c>tieBand</c> the decision applies, from 0 to 1 as the selection configuration allows it;
-/// <c>fixtureInputs[]</c> in name order; and every enumerated value. The measurements (tasks.md T106; US4 scenario 5,
-/// FR-023, FR-024): a <c>server</c>, null or <c>label: "measurement"</c> with one benchmark per vehicle count 1, 16, 64
-/// and 256 and Bepu's <c>vectorPin</c>; its <c>serverReason</c>, the reason beside a null <c>server</c> and null beside a
-/// measured one; and <c>browser[]</c>, required, one entry per mode in mode order, a produced mode with its
-/// <c>download</c>, its <c>startup</c> over exactly 10 cold starts and a <c>stepCost[]</c> entry per runtime and vehicle
-/// count, an unmeasured one with its <c>reason</c>; every step cost, step time, startup time and download size from 0 to
-/// <see cref="decimal.MaxValue"/>, since the decision rule reads them as <see cref="decimal"/>, and every download size a
-/// whole number. So every candidate and fixture either holds each measurement or names why it does not (Phase 6 review).
+/// first reason <c>FitCheckFailed</c> naming the first failed criterion, no <c>FitCheckFailed</c> reason naming a
+/// criterion that passed, and <c>builds[]</c> empty, since phase 2 does not run); one <c>checks[]</c> entry per US1
+/// scenario 1 to 12 in order, a <c>NotRun</c> one with its reason; each <c>license</c> target's four members, or a null
+/// target beside the <c>BuildNotRun</c> reason of its license scan in every mode; each <c>builds[]</c> entry's
+/// <c>seconds</c>; <c>parallelEvidence</c> and <c>vectorPin</c>; the <c>fingerprint</c> against the top-level fingerprints
+/// and each candidate's identity, its streams in path order; the <c>tieBand</c> the decision applies, from 0 to 1 as the
+/// selection configuration allows it; <c>fixtureInputs[]</c> in name order; and every enumerated value. The measurements
+/// (tasks.md T106; US4 scenario 5, FR-023, FR-024): a <c>server</c>, null or <c>label: "measurement"</c> with one
+/// benchmark per vehicle count 1, 16, 64 and 256 and Bepu's <c>vectorPin</c>; its <c>serverReason</c>, the reason
+/// beside a null <c>server</c> and null beside a measured one; and <c>browser[]</c>, required, one entry per mode in mode
+/// order, a produced mode with its <c>download</c>, its <c>startup</c> over exactly 10 cold starts and a
+/// <c>stepCost[]</c> entry per runtime and vehicle count, an unmeasured one with its <c>reason</c>; every step cost, step
+/// time, startup time and download size from 0 to <see cref="decimal.MaxValue"/>, since the decision rule reads them as
+/// <see cref="decimal"/>, and every download size a whole number. So every candidate and fixture either holds each
+/// measurement or names why it does not (Phase 6 review).
 /// The divergence results (tasks.md T113; US5): <c>divergence[]</c>, required, each result with a mode, a build required
 /// in it, a stream, a positive whole <c>windowSteps</c>, each quantity's <c>max</c> and <c>p99</c> finite and at least 0
 /// with <c>p99</c> at most <c>max</c> and its <c>step</c> and <c>vehicle</c> null exactly when <c>max</c> is 0, and a
@@ -408,6 +409,13 @@ public static partial class SelectionReportValidator
             }
 
             FitCheckStatuses(entry, path, failed);
+            if (failed.Count > 0
+                && entry.TryGetProperty("builds", out var builds)
+                && builds.ValueKind == JsonValueKind.Array
+                && builds.GetArrayLength() > 0)
+            {
+                Problems.Add($"{path}.builds: must be empty when fitCheck fails a criterion: phase 1 decides every mode, so phase 2 does not run (FR-030)");
+            }
         }
 
         /// <summary>

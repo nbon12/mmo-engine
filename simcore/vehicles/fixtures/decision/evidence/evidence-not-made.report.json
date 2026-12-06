@@ -1688,43 +1688,7 @@
           }
         }
       },
-      "builds": [
-        {
-          "target": "server",
-          "mode": null,
-          "outcome": "BuildNotRun",
-          "seconds": null,
-          "reason": "rapier is NotTested in every mode: its fit check failed"
-        },
-        {
-          "target": "browser-module",
-          "mode": null,
-          "outcome": "BuildNotRun",
-          "seconds": null,
-          "reason": "rapier is NotTested in every mode: its fit check failed"
-        },
-        {
-          "target": "browser-host",
-          "mode": "interp-prebuilt",
-          "outcome": "BuildNotRun",
-          "seconds": null,
-          "reason": "rapier is NotTested in every mode: its fit check failed"
-        },
-        {
-          "target": "browser-host",
-          "mode": "interp-relinked",
-          "outcome": "BuildNotRun",
-          "seconds": null,
-          "reason": "rapier is NotTested in every mode: its fit check failed"
-        },
-        {
-          "target": "browser-host",
-          "mode": "aot",
-          "outcome": "BuildNotRun",
-          "seconds": null,
-          "reason": "rapier is NotTested in every mode: its fit check failed"
-        }
-      ],
+      "builds": [],
       "license": {
         "server": {
           "verdict": "Pass",

@@ -147,21 +147,44 @@ public sealed class RapierEngineTests
     };
 
     /// <summary>
-    /// Rows <c>(name, the shim's ABI version, whether the adapter loads it)</c>; the test derives the shim's identity
-    /// string from the pin file's <c>nativeIdentity</c> by the row's name.
+    /// Rows <c>(name, the shim's ABI version, whether the adapter loads it, the refusal's detail)</c>; the test derives the
+    /// shim's identity string from the pin file's <c>nativeIdentity</c> by the row's name. The ABI version is checked
+    /// first, so a shim of another ABI version is refused for it whatever its identity.
     /// </summary>
-    public static TheoryData<string, int, bool> NativeIdentities => new()
+    public static TheoryData<string, int, bool, int> NativeIdentities => new()
     {
-        { "pinned", 1, true },
-        { "pinned-and-a-flag", 1, false },
-        { "pinned-less-its-last-byte", 1, false },
-        { "pinned-and-4-KiB", 1, false },
-        { "pinned-upper-case", 1, false },
-        { "other-release", 1, false },
-        { "other-engine", 1, false },
-        { "empty", 1, false },
-        { "abi-version-2", 2, false },
-        { "abi-version-0", 0, false },
+        { "pinned", 1, true, 0 },
+        { "pinned-and-a-flag", 1, false, RapierEngine.NativeIdentityDetail },
+        { "pinned-less-its-last-byte", 1, false, RapierEngine.NativeIdentityDetail },
+        { "pinned-and-4-KiB", 1, false, RapierEngine.NativeIdentityDetail },
+        { "pinned-upper-case", 1, false, RapierEngine.NativeIdentityDetail },
+        { "other-release", 1, false, RapierEngine.NativeIdentityDetail },
+        { "other-engine", 1, false, RapierEngine.NativeIdentityDetail },
+        { "empty", 1, false, RapierEngine.NativeIdentityDetail },
+        { "abi-version-2", 2, false, RapierEngine.AbiVersionDetail },
+        { "abi-version-0", 0, false, RapierEngine.AbiVersionDetail },
+    };
+
+    /// <summary>
+    /// Rows <c>(the adapter's own refusal, the expected detail)</c>: a step with no successful load before it
+    /// (<see cref="RapierEngine.NotLoadedDetail"/>), bodies the step buffers cannot carry
+    /// (<see cref="RapierEngine.BodiesDetail"/>), and a reply that is not one record per body sent with the same IDs
+    /// (<see cref="RapierEngine.ReplyDetail"/>).
+    /// </summary>
+    public static TheoryData<string, int> AdapterRefusals => new()
+    {
+        { "step-before-any-load", RapierEngine.NotLoadedDetail },
+        { "step-after-a-refused-reload", RapierEngine.NotLoadedDetail },
+        { "step-after-an-identity-refusal", RapierEngine.NotLoadedDetail },
+        { "more-bodies-than-max-vehicles", RapierEngine.BodiesDetail },
+        { "bodies-out-shorter", RapierEngine.BodiesDetail },
+        { "bodies-out-longer", RapierEngine.BodiesDetail },
+        { "reply-second-id-other", RapierEngine.ReplyDetail },
+        { "reply-ids-swapped", RapierEngine.ReplyDetail },
+        { "reply-count-one-less", RapierEngine.ReplyDetail },
+        { "reply-one-record-short", RapierEngine.ReplyDetail },
+        { "reply-one-byte-short", RapierEngine.ReplyDetail },
+        { "reply-empty", RapierEngine.ReplyDetail },
     };
 
     /// <summary>
@@ -410,11 +433,14 @@ public sealed class RapierEngineTests
     /// string and ABI version, When an engine of a factory with Rapier's identity loads, Then the shim reporting ABI
     /// version 1 and exactly the pinned identity loads (Ok, one payload sent), and any other shim (the pinned identity
     /// with a flag more, a byte less or 4 KiB more, in upper case, with another release, another engine's, an empty one,
-    /// or another ABI version) is LoadRefused with no load payload sent to it.
+    /// or another ABI version) is LoadRefused with no load payload sent to it, its detail
+    /// <see cref="RapierEngine.NativeIdentityDetail"/> for another identity and <see cref="RapierEngine.AbiVersionDetail"/>
+    /// for another ABI version (whose identity is not asked for). A shim that passed is not asked again: a second load of
+    /// the pinned one sends its payload with no second ABI version or identity call.
     /// </summary>
     [Theory]
     [MemberData(nameof(NativeIdentities))]
-    public void IdentityMismatchIsLoadRefused(string row, int abiVersion, bool loads)
+    public void IdentityMismatchIsLoadRefused(string row, int abiVersion, bool loads, int detail)
     {
         const string path = "simcore/vehicles/engines/rapier.json";
         using var document = JsonDocument.Parse(RepoPaths.ReadAllText("simcore", "vehicles", "engines", "rapier.json"));
@@ -453,11 +479,105 @@ public sealed class RapierEngineTests
         {
             Assert.True(result == Ok, $"{row}: the shim \"{shown}\" (ABI {abiVersion}) is the pinned one, but Load returned {result}");
             Assert.True(loadCalls == 1, $"{row}: {loadCalls} load payloads reached the shim, not 1");
+
+            Assert.Equal(Ok, engine.Load(Triangles(), Compile()));
+            Assert.Equal(2, fake.Calls.Count(c => c.Call == "load"));
+            Assert.Equal(1, fake.Calls.Count(c => c.Call == "abiVersion"));
+            Assert.Equal(1, fake.Calls.Count(c => c.Call == "identity"));
         }
         else
         {
-            Assert.True(result.Code == EngineResultCode.LoadRefused, $"{row}: the shim \"{shown}\" (ABI {abiVersion}) is not the pinned \"{pinned}\" (ABI 1), but Load returned {result}");
+            var expected = new EngineResult(EngineResultCode.LoadRefused, detail);
+            Assert.True(result == expected, $"{row}: the shim \"{shown}\" (ABI {abiVersion}) is not the pinned \"{pinned}\" (ABI 1), but Load returned {result}, not {expected}");
             Assert.True(loadCalls == 0, $"{row}: a load payload reached a shim of another identity");
+            if (detail == RapierEngine.AbiVersionDetail)
+            {
+                Assert.DoesNotContain(fake.Calls, c => c.Call == "identity");
+            }
+        }
+    }
+
+    /// <summary>
+    /// contracts/engine-adapter.md#native-abi and the adapter's own refusals (this class's remarks; plan.md, T118: "besides
+    /// the shim's negative codes, <c>RapierEngine</c> gives its own details"). Given an engine over a fake binding in the
+    /// row's state, When it steps, Then the result is exactly <c>Faulted</c> with the row's detail and
+    /// <paramref name="bodiesOut"/> keeps every word it held: a step before any load, after a successful load and begin
+    /// followed by a reload the shim refuses, or after a load refused for the shim's identity, is
+    /// <see cref="RapierEngine.NotLoadedDetail"/> with no <c>veh_step</c> call; 65 bodies with <c>default.json</c>'s
+    /// <c>maxVehicles</c> 64, or two bodies with a <c>bodiesOut</c> of one or three, is
+    /// <see cref="RapierEngine.BodiesDetail"/> with no <c>veh_step</c> call; and a reply whose second ID is another
+    /// vehicle's, whose IDs are swapped, whose <c>u32 count</c> is one less at the same length, that holds one record less,
+    /// that is one byte short, or that is empty, is <see cref="RapierEngine.ReplyDetail"/> after the one <c>veh_step</c>
+    /// call. The shim's own −2 for a step whose count or IDs differ from <c>Begin</c>'s is
+    /// <c>NegativeReturnsMapToEngineResults</c>'.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(AdapterRefusals))]
+    public void AdapterRefusalsHaveTheirOwnDetails(string row, int detail)
+    {
+        var fake = new FakeCalls { NativeIdentity = row == "step-after-an-identity-refusal" ? JoltNativeIdentity : RapierSettings.NativeIdentity };
+        using var engine = new RapierEngineFactory(fake, Identity).Create();
+        var substep = BitConverter.UInt32BitsToSingle(SubstepBits);
+        VehicleBody[] bodiesIn = [Body(BodiesIn[0]), Body(BodiesIn[1])];
+        var outputs = 2;
+        switch (row)
+        {
+            case "step-before-any-load":
+                break;
+            case "step-after-a-refused-reload":
+                Assert.Equal(Ok, engine.Load(Triangles(), Compile()));
+                Assert.Equal(Ok, engine.Begin([3u, 9u]));
+                fake.LoadResult = -1;
+                Assert.Equal(new EngineResult(EngineResultCode.LoadRefused, -1), engine.Load(Triangles(), Compile()));
+                break;
+            case "step-after-an-identity-refusal":
+                Assert.Equal(new EngineResult(EngineResultCode.LoadRefused, RapierEngine.NativeIdentityDetail), engine.Load(Triangles(), Compile()));
+                break;
+            case "more-bodies-than-max-vehicles":
+                var maxVehicles = Compile().MaxVehicles;
+                Assert.Equal(64, maxVehicles);
+                bodiesIn = [.. Enumerable.Range(1, maxVehicles + 1).Select(id => Body((uint)id))];
+                outputs = bodiesIn.Length;
+                Assert.Equal(Ok, engine.Load(Triangles(), Compile()));
+                Assert.Equal(Ok, engine.Begin([.. bodiesIn.Select(body => body.Id)]));
+                break;
+            case "bodies-out-shorter" or "bodies-out-longer":
+                outputs = row == "bodies-out-shorter" ? 1 : 3;
+                Assert.Equal(Ok, engine.Load(Triangles(), Compile()));
+                Assert.Equal(Ok, engine.Begin([3u, 9u]));
+                break;
+            default:
+                Assert.Equal(Ok, engine.Load(Triangles(), Compile()));
+                Assert.Equal(Ok, engine.Begin([3u, 9u]));
+                fake.StepReply = row switch
+                {
+                    "reply-second-id-other" => StepReply([BodiesOut[0], [10u, .. BodiesOut[1][1..]]]),
+                    "reply-ids-swapped" => StepReply([BodiesOut[1], BodiesOut[0]]),
+                    "reply-count-one-less" => WithCount(StepReply(BodiesOut), 1u),
+                    "reply-one-record-short" => StepReply([BodiesOut[0]]),
+                    "reply-one-byte-short" => StepReply(BodiesOut)[..^1],
+                    "reply-empty" => [],
+                    _ => throw new ArgumentOutOfRangeException(nameof(row), row, "Unknown row."),
+                };
+                break;
+        }
+
+        var sentinel = Body([0xFFFFFFFFu, 0x7FC0DEADu, 0x80000000u, 0x00000001u, 0x3F800000u, 0x7F800000u, 0xFF800000u, 0x12345678u, 0x7FFFFFFFu, 0xFFFFFFFFu, 0x00800000u, 0x80800000u, 0x7F7FFFFFu, 0xDEADBEEFu]);
+        var bodiesOut = Enumerable.Repeat(sentinel, outputs).ToArray();
+        var stepsBefore = fake.Calls.Count(c => c.Call == "step");
+
+        var result = engine.Step(bodiesIn, bodiesOut, substep);
+
+        var expected = new EngineResult(EngineResultCode.Faulted, detail);
+        Assert.True(result == expected, $"{row}: Step returned {result}, not {expected}");
+        var steps = fake.Calls.Count(c => c.Call == "step") - stepsBefore;
+        var expectedSteps = detail == RapierEngine.ReplyDetail ? 1 : 0;
+        Assert.True(steps == expectedSteps, $"{row}: the step made {steps} veh_step calls, not {expectedSteps}");
+        for (var body = 0; body < bodiesOut.Length; body++)
+        {
+            Assert.True(
+                Words(bodiesOut[body]).SequenceEqual(Words(sentinel)),
+                $"{row}: bodiesOut[{body}] was written although the step was refused");
         }
     }
 
@@ -609,6 +729,14 @@ public sealed class RapierEngineTests
         }
 
         return bytes;
+    }
+
+    /// <summary>A copy of a <c>veh_step</c> output with its <c>u32 count</c> set to <paramref name="count"/>.</summary>
+    private static byte[] WithCount(byte[] reply, uint count)
+    {
+        var copy = reply.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(copy, count);
+        return copy;
     }
 
     /// <summary>The settings entries of a load payload, read at the contract's offset.</summary>

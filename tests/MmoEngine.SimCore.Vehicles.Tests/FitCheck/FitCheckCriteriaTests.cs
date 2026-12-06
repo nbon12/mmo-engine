@@ -98,8 +98,9 @@ public sealed class FitCheckCriteriaTests
 
     /// <summary>
     /// Rows <c>(mutation, whether criterion (b) passes, a text its evidence must hold)</c> over Rapier's committed
-    /// <c>native/</c> folder and temporary copies of it, each mutation one break of contracts/selection-report.md's rule
-    /// for (b).
+    /// <c>native/</c> folder and temporary copies of it, each failing mutation one break of contracts/selection-report.md's
+    /// rule for (b), in one of the spellings TOML, Cargo or the shell allow, and each passing one a spelling of a manifest
+    /// or script that keeps the rule.
     /// </summary>
     public static TheoryData<string, bool, string> ManifestCases => new()
     {
@@ -111,11 +112,38 @@ public sealed class FitCheckCriteriaTests
         { "version-partial", false, "rapier3d" },
         { "enhanced-determinism-off", false, "enhanced-determinism" },
         { "simd8-on", false, "simd8" },
+        { "spaced-dependencies-header", true, string.Empty },
+        { "dotted-dependency-keys", true, string.Empty },
         { "patch-section", false, "[patch" },
+        { "spaced-patch-header", false, "has a [patch.crates-io] section" },
+        { "quoted-patch-header", false, "has a [patch.crates-io] section" },
+        { "escaped-patch-header", false, "has a [patch.crates-io] section" },
+        { "root-dotted-patch", false, "sets patch.crates-io.parry3d at its root" },
+        { "replace-section", false, "has a [replace] section" },
+        { "unreadable-header", false, "is not a table header" },
+        { "config-patch", false, ".cargo/config.toml has a [patch.crates-io] section" },
+        { "config-source-replaced", false, ".cargo/config.toml sets source.crates-io.replace-with" },
+        { "config-paths", false, ".cargo/config sets paths" },
         { "lock-checksum-missing", false, "checksum" },
+        { "lock-path-crate", false, "Cargo.lock has no checksum for parry3d 0.31.1, a path crate with no source" },
         { "lock-missing", false, "Cargo.lock" },
         { "build-command-unlocked", false, "--locked" },
-        { "build-commands-locked", true, string.Empty },
+        { "build-command-after-cd", false, "build.sh:3: cargo build runs without --locked" },
+        { "build-command-in-subshell", false, "build.sh:3: cargo build runs without --locked" },
+        { "build-command-global-option-first", false, "build.sh:3: cargo build runs without --locked" },
+        { "build-command-quoted-env", false, "build.sh:3: cargo build runs without --locked" },
+        { "build-command-timed", false, "build.sh:3: cargo build runs without --locked" },
+        { "build-command-env", false, "build.sh:3: cargo build runs without --locked" },
+        { "build-command-variable", false, "build.sh:3: cargo build runs without --locked" },
+        { "build-command-locked-in-comment", false, "build.sh:3: cargo build runs without --locked" },
+        { "build-command-second-unlocked", false, "build.sh:3: cargo build runs without --locked" },
+        { "build-command-alias", false, "build.sh:3: cargo b runs without --locked" },
+        { "build-command-no-subcommand", false, "build.sh:3: cargo with no subcommand runs without --locked" },
+        { "build-command-config-patch", false, "build.sh:3: cargo build passes --config patch.crates-io.parry3d.path=\"../parry\"" },
+        { "build-commands-locked", true, "3 cargo commands," },
+        { "build-command-continued-locked", true, "1 cargo command," },
+        { "build-command-global-locked", true, "1 cargo command," },
+        { "build-command-version-only", true, "1 cargo command," },
     };
 
     /// <summary>
@@ -247,14 +275,24 @@ public sealed class FitCheckCriteriaTests
 
     /// <summary>
     /// contracts/selection-report.md#fit-check, criterion (b): "the manifest: an exact <c>=</c> version,
-    /// <c>enhanced-determinism</c> on, <c>simd8</c> off, no <c>[patch]</c>, a <c>Cargo.lock</c> with a checksum per crate,
-    /// and every build command with <c>--locked</c>". Given Rapier's committed <c>native/</c> folder, read-only, or a
-    /// temporary copy of it changed by the row's mutation, When criterion (b) is evaluated, Then the committed folder, an
-    /// unchanged copy and a copy whose build script passes <c>--locked</c> to every cargo command pass; and a requirement
+    /// <c>enhanced-determinism</c> on, <c>simd8</c> off, no <c>[patch]</c> or <c>[replace]</c>, a <c>Cargo.lock</c> with a
+    /// checksum per crate, and every build command with <c>--locked</c>". Given Rapier's committed <c>native/</c> folder,
+    /// read-only, or a temporary copy of it changed by the row's mutation, When criterion (b) is evaluated, Then the
+    /// committed folder and an unchanged copy pass, and so does a copy with <c>[ dependencies ]</c> spaced or
+    /// <c>rapier3d</c>'s entry as dotted keys with a multi-line feature list, or whose build script passes
+    /// <c>--locked</c> to every cargo command (three commands; or one command continued over lines, one with
+    /// <c>--locked</c> before its subcommand, or one beside <c>cargo --version</c> and <c>cargo version</c>, which print
+    /// and are not counted: the evidence counts the commands). Each of these fails, the evidence naming it: a requirement
     /// that is not an exact <c>=</c> version of all three parts (caret, tilde, range, partial), the determinism feature
-    /// replaced, <c>simd8</c> added, a <c>[patch.crates-io]</c> section, <c>rapier3d</c>'s lock entry without its
-    /// checksum, no lock file, or a build script with a <c>cargo build</c> lacking <c>--locked</c> each fail, the
-    /// evidence naming what failed. Every result is criterion <c>"b"</c>, evaluated.
+    /// replaced, <c>simd8</c> added; a <c>[patch.crates-io]</c> section, also spaced, quoted, with an escaped key, or set
+    /// as a dotted key at the manifest's root; a <c>[replace]</c> section; a header it cannot read; a crate's
+    /// <c>.cargo/config.toml</c> with a <c>[patch]</c> section or a source's <c>replace-with</c>, or its
+    /// <c>.cargo/config</c> with <c>paths</c>; <c>rapier3d</c>'s lock entry without its checksum, or <c>parry3d</c>'s
+    /// without its source and checksum (a path crate); no lock file; and a build script's cargo command without
+    /// <c>--locked</c>, written plainly, after <c>cd … &amp;&amp;</c>, in a subshell, after a global option, after a quoted
+    /// environment assignment, <c>time</c> or <c>env</c>, as <c>"$CARGO"</c>, with <c>--locked</c> only in a comment, as
+    /// the second command of a line, as an alias, or with no subcommand; or one that is locked but passes a
+    /// <c>--config</c> that patches a crate. Every result is criterion <c>"b"</c>, evaluated.
     /// </summary>
     [Theory]
     [MemberData(nameof(ManifestCases))]
@@ -295,8 +333,47 @@ public sealed class FitCheckCriteriaTests
                 case "simd8-on":
                     ReplaceOnce(manifest, DeterminismFeature, DeterminismFeature + ", \"simd8\"");
                     break;
+                case "spaced-dependencies-header":
+                    ReplaceOnce(manifest, "[dependencies]", "[ dependencies ]");
+                    break;
+                case "dotted-dependency-keys":
+                    ReplaceLine(
+                        manifest,
+                        "rapier3d = ",
+                        "rapier3d.version = \"=0.36.1\"\nrapier3d.default-features = false\nrapier3d . \"features\" = [\n    \"dim3\",\n    \"f32\",\n    \"std\",\n    \"enhanced-determinism\", # determinism\n]");
+                    break;
                 case "patch-section":
                     File.AppendAllText(manifest, "\n[patch.crates-io]\nparry3d = { path = \"../parry\" }\n", Utf8);
+                    break;
+                case "spaced-patch-header":
+                    File.AppendAllText(manifest, "\n[ patch . crates-io ]\nparry3d = { path = \"../parry\" }\n", Utf8);
+                    break;
+                case "quoted-patch-header":
+                    File.AppendAllText(manifest, "\n[\"patch\".'crates-io']\nparry3d = { path = \"../parry\" }\n", Utf8);
+                    break;
+                case "escaped-patch-header":
+                    File.AppendAllText(manifest, "\n[\"\\u0070atch\".crates-io]\nparry3d = { path = \"../parry\" }\n", Utf8);
+                    break;
+                case "root-dotted-patch":
+                    File.WriteAllText(manifest, "patch.crates-io.parry3d = { path = \"../parry\" }\n" + File.ReadAllText(manifest, Utf8), Utf8);
+                    break;
+                case "replace-section":
+                    File.AppendAllText(manifest, "\n[replace]\n\"parry3d:0.31.1\" = { path = \"../parry\" }\n", Utf8);
+                    break;
+                case "unreadable-header":
+                    File.AppendAllText(manifest, "\n[patch.crates-io\nparry3d = { path = \"../parry\" }\n", Utf8);
+                    break;
+                case "config-patch":
+                    WriteConfig(native, ".cargo/config.toml", "[patch.crates-io]\nparry3d = { path = \"../parry\" }\n");
+                    break;
+                case "config-source-replaced":
+                    WriteConfig(native, ".cargo/config.toml", "[source.crates-io]\nreplace-with = \"vendored\"\n\n[source.vendored]\ndirectory = \"vendor\"\n");
+                    break;
+                case "config-paths":
+                    WriteConfig(native, ".cargo/config", "paths = [\"../parry\"]\n");
+                    break;
+                case "lock-path-crate":
+                    MakePathCrate(lockFile, "parry3d");
                     break;
                 case "lock-checksum-missing":
                     RemoveChecksum(lockFile, "rapier3d");
@@ -315,6 +392,51 @@ public sealed class FitCheckCriteriaTests
                         buildScript,
                         "#!/usr/bin/env bash\nset -euo pipefail\ncargo fetch --locked\ncargo build --release --locked --target x86_64-unknown-linux-gnu\ncargo build --release --locked --target wasm32-unknown-unknown\n",
                         Utf8);
+                    break;
+                case "build-command-after-cd":
+                    WriteScript(buildScript, "cd \"$(dirname \"$0\")\" && cargo build --release");
+                    break;
+                case "build-command-in-subshell":
+                    WriteScript(buildScript, "( cd . && cargo build --release )");
+                    break;
+                case "build-command-global-option-first":
+                    WriteScript(buildScript, "cargo --verbose --color never build --release");
+                    break;
+                case "build-command-quoted-env":
+                    WriteScript(buildScript, "RUSTFLAGS=\"-C opt-level=3\" cargo build --release");
+                    break;
+                case "build-command-timed":
+                    WriteScript(buildScript, "time cargo build --release");
+                    break;
+                case "build-command-env":
+                    WriteScript(buildScript, "env CARGO_TERM_COLOR=never ~/.cargo/bin/cargo build --release");
+                    break;
+                case "build-command-variable":
+                    WriteScript(buildScript, "\"$CARGO\" build --release");
+                    break;
+                case "build-command-locked-in-comment":
+                    WriteScript(buildScript, "cargo build --release # --locked");
+                    break;
+                case "build-command-second-unlocked":
+                    WriteScript(buildScript, "cargo fetch --locked && cargo build --release");
+                    break;
+                case "build-command-alias":
+                    WriteScript(buildScript, "cargo b --release");
+                    break;
+                case "build-command-no-subcommand":
+                    WriteScript(buildScript, "cargo -v");
+                    break;
+                case "build-command-config-patch":
+                    WriteScript(buildScript, "cargo build --locked --config 'patch.crates-io.parry3d.path=\"../parry\"'");
+                    break;
+                case "build-command-continued-locked":
+                    WriteScript(buildScript, "cargo build \\\n  --release \\\n  --locked");
+                    break;
+                case "build-command-global-locked":
+                    WriteScript(buildScript, "cargo +1.97.0 --locked build --release 2>&1");
+                    break;
+                case "build-command-version-only":
+                    WriteScript(buildScript, "cargo --version\ncargo version\ncargo fetch --locked");
                     break;
                 default:
                     throw new ArgumentOutOfRangeException(nameof(mutation), mutation, "Unknown mutation.");
@@ -436,6 +558,46 @@ public sealed class FitCheckCriteriaTests
         var checksums = lines.Count(line => line.StartsWith("checksum = ", StringComparison.Ordinal));
         Assert.True(checksums == 1, $"{lockFile}'s entry for {crate} holds {checksums} checksum lines, not 1");
         entries[matching[0]] = string.Join('\n', lines.Where(line => !line.StartsWith("checksum = ", StringComparison.Ordinal)));
+        File.WriteAllText(lockFile, string.Join("[[package]]", entries), Utf8);
+    }
+
+    /// <summary>Replaces the one line of the file at <paramref name="path"/> that starts with <paramref name="start"/>.</summary>
+    private static void ReplaceLine(string path, string start, string replacement)
+    {
+        var lines = File.ReadAllText(path, Utf8).Split('\n');
+        var matching = Enumerable.Range(0, lines.Length).Where(i => lines[i].StartsWith(start, StringComparison.Ordinal)).ToArray();
+        Assert.True(matching.Length == 1, $"{path} holds {matching.Length} lines starting \"{start}\", not 1");
+        lines[matching[0]] = replacement;
+        File.WriteAllText(path, string.Join('\n', lines), Utf8);
+    }
+
+    /// <summary>Writes a build script: the shebang, <c>set -euo pipefail</c>, then <paramref name="commands"/> from line 3.</summary>
+    private static void WriteScript(string path, string commands) =>
+        File.WriteAllText(path, "#!/usr/bin/env bash\nset -euo pipefail\n" + commands + "\n", Utf8);
+
+    /// <summary>Writes the crate's Cargo config file <paramref name="relative"/> (under <paramref name="native"/>).</summary>
+    private static void WriteConfig(string native, string relative, string text)
+    {
+        var path = Path.Combine([native, .. relative.Split('/')]);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllText(path, text, Utf8);
+    }
+
+    /// <summary>
+    /// Makes <paramref name="crate"/>'s one lock entry a path crate's, as a path <c>[patch]</c> leaves it: its
+    /// <c>source</c> and <c>checksum</c> lines removed.
+    /// </summary>
+    private static void MakePathCrate(string lockFile, string crate)
+    {
+        var entries = File.ReadAllText(lockFile, Utf8).Split("[[package]]");
+        var named = $"name = \"{crate}\"";
+        var matching = Enumerable.Range(0, entries.Length)
+            .Where(i => entries[i].Split('\n').Any(line => line.TrimEnd('\r') == named))
+            .ToArray();
+        Assert.True(matching.Length == 1, $"{lockFile} holds {matching.Length} entries for {crate}, not 1");
+        var lines = entries[matching[0]].Split('\n');
+        Assert.Equal(2, lines.Count(line => line.StartsWith("source = ", StringComparison.Ordinal) || line.StartsWith("checksum = ", StringComparison.Ordinal)));
+        entries[matching[0]] = string.Join('\n', lines.Where(line => !line.StartsWith("source = ", StringComparison.Ordinal) && !line.StartsWith("checksum = ", StringComparison.Ordinal)));
         File.WriteAllText(lockFile, string.Join("[[package]]", entries), Utf8);
     }
 

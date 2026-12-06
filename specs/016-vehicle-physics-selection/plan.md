@@ -2359,8 +2359,9 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   rather than compiling them; the build and `RapierIsolationTests.TheRapierAdapterCompilesAgainstIVehicleEngine` compile
   them. Criterion (b) reads the manifest as the TOML subset a dependency entry uses, fails any `simd`-prefixed feature,
   not only `simd8`, since the pin file's identity says `simd=off`, and takes a build command to be a `cargo` line of a
-  `.sh` script in `native/` that resolves the crate graph, `--frozen` counting as locked. Criteria (a) and (e) with (c)
-  passing and no evidence collected are a fail, not evaluated, never a pass.
+  `.sh` script in `native/` that resolves the crate graph, `--frozen` counting as locked (both readings amended by the
+  Phase 8 review below). Criteria (a) and (e) with (c) passing and no evidence collected are a fail, not evaluated,
+  never a pass.
 - T119 (Phase 8 review): `validate-report` now holds FR-030's gate as well, so `vehicles decide`, which validates
   first, never reads a Rapier that passed no fit check as a candidate: with a criterion failed, every mode's first
   reason must be `FitCheckFailed` naming the first failed criterion in the order, and no `FitCheckFailed` reason may
@@ -2381,3 +2382,33 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `FitCheckFile.Read` and once end to end through `SelectionRun`; there is no CLI row because `vehicles select run`
   takes no fit-check input until T175. The contract now also lists a member outside the input's shape among the
   refusals, which `FitCheckFile.Read` already refused.
+- T119 (Phase 8 review): a Rapier its fit check decides (failed, or not run) has an empty `builds[]`, though the
+  contract's row said one entry per target with `BuildNotRun` for a build that did not run, and the committed decision
+  fixtures gave it five such entries. Phase 1 decides every mode before phase 2, and `StatusTable` turns every
+  `BuildNotRun` entry into a reason, so writing them would add reasons beside the exact `FitCheckFailed` (and
+  `LicenseNotAllowed`) ones the contract and US6 scenario 2 require; synthesizing them only in the writer would make
+  the report disagree with its own statuses. The contract's row now says `builds[]` holds phase 2's outcomes and is
+  empty when phase 2 did not run for the entry, the decision fixtures and the validator's base report drop Rapier's
+  entries (`vehicles decide` never reads them, so no record changes), and `validate-report` holds it: a `builds[]`
+  entry beside a failed criterion is a problem.
+- T116, T119 (Phase 8 review): criterion (b) read only a header that starts with the literal `[patch`, and only a
+  line that starts with `cargo <lowercase subcommand>`, so a spaced, quoted or escaped `[patch]` header, a root-level
+  dotted `patch.…` key, `[replace]`, an override in the crate's `.cargo/config.toml`, and a cargo command after
+  `cd … &&`, in a subshell, after a global option, a quoted assignment, `time` or `env`, or run as `"$CARGO"` all
+  passed. It now reads headers and keys as TOML dotted keys (bare, quoted or escaped parts) and fails a `patch` or
+  `replace` table or root key; reads the crate folder's own `.cargo/config.toml` and `.cargo/config` (which Cargo honours
+  when it runs there) for those and for `paths` and a source's `replace-with`; fails a header it cannot read; and
+  requires a lock checksum for every crate but the crate itself, since a path crate (what a path override leaves in the
+  lock) has neither source nor checksum. Build scripts are read as shell: comments dropped, continued lines joined, any
+  word naming cargo (by basename, or `$CARGO`) is a command up to the next separator, its subcommand found past the
+  global options, and it fails closed: every cargo command but one that only prints cargo's version or help counts and
+  needs `--locked` or `--frozen`, an alias or a missing subcommand included, and a `--config` that patches a crate
+  fails. A Cargo config outside the crate folder (the repository's or `CARGO_HOME`'s) is out of reach of a static
+  check of the crate; the lock rule catches the path crate any of them would leave. No Rapier build script exists yet,
+  so the rule binds the one slice 2 adds.
+- T117, T118 (Phase 8 review): `RapierEngine`'s own refusal details had no test, and two `NegativeReturns` rows get
+  their −2 from the fake's `Begin` check, as the task asks. Those rows stay; Theory
+  `RapierEngineTests.AdapterRefusalsHaveTheirOwnDetails` drives the adapter's own checks (`NotLoadedDetail` 3 before
+  any successful load, `BodiesDetail` 4 with no `veh_step` call, `ReplyDetail` 5 for a reply of another count, length
+  or IDs, each leaving `bodiesOut` unwritten), and `IdentityMismatchIsLoadRefused` asserts the detail (1 or 2) and
+  that a shim that passed is not asked again.

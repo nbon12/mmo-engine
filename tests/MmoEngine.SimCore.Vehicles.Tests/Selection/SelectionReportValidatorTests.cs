@@ -598,6 +598,9 @@ public sealed partial class SelectionReportValidatorTests
         ["rapier-fit-check-reason-for-a-passing-criterion"] = new(
             r => Node(r, "candidates[2].statuses[2].reasons").AsArray().Insert(1, Reason("FitCheckFailed", new JsonObject { ["criterion"] = "b" })),
             "candidates[2].statuses[2].reasons[1].details.criterion: is \"b\"; must name a criterion fitCheck fails"),
+        ["rapier-build-outcome-with-a-failed-criterion"] = new(
+            r => Node(r, "candidates[2].builds").AsArray().Add(NotRunBuild("server", null, RapierNotTested)),
+            "candidates[2].builds: must be empty when fitCheck fails a criterion: phase 1 decides every mode, so phase 2 does not run (FR-030)"),
 
         // parallelEvidence for every candidate and fixture (FR-027).
         ["candidate-without-parallel-evidence"] = new(r => Remove(r, "candidates[0].parallelEvidence"), "candidates[0].parallelEvidence: is required"),
@@ -687,8 +690,12 @@ public sealed partial class SelectionReportValidatorTests
         ["ran-without-seconds"] = new(r => Remove(r, "candidates[1].builds[0].seconds"), "candidates[1].builds[0].seconds: is required for a build that ran"),
         ["failed-with-null-seconds"] = new(r => Set(r, "candidates[0].builds[2].seconds", null), "candidates[0].builds[2].seconds: is required for a build that ran"),
         ["not-run-with-seconds"] = new(
-            r => Set(r, "candidates[2].builds[0].seconds", 3.5),
-            "candidates[2].builds[0].seconds: is 3.5; must be null for a build that did not run"),
+            r =>
+            {
+                Set(r, "candidates[0].builds[2]", NotRunBuild("browser-host", "aot", BepuAotFailed));
+                Set(r, "candidates[0].builds[2].seconds", 3.5);
+            },
+            "candidates[0].builds[2].seconds: is 3.5; must be null for a build that did not run"),
 
         // fingerprint present, consistent with the top-level fingerprints and each candidate's identity, streams in path order.
         ["no-fingerprint"] = new(r => Remove(r, "fingerprint"), "fingerprint: is required"),
@@ -835,7 +842,7 @@ public sealed partial class SelectionReportValidatorTests
     /// reason; a status not matching its first reason's row; a reason missing a detail; Rapier without six fit-check
     /// criteria, or with statuses that disagree with them (a mode Qualified though a criterion failed, a first reason not
     /// <c>FitCheckFailed</c> naming the first failed criterion, a <c>FitCheckFailed</c> reason naming a criterion that
-    /// passed; FR-030); a candidate or fixture without <c>parallelEvidence</c>; <c>made</c> true without <c>threads</c> [1, 4] or
+    /// passed, a <c>builds[]</c> entry though a criterion failed; FR-030); a candidate or fixture without <c>parallelEvidence</c>; <c>made</c> true without <c>threads</c> [1, 4] or
     /// <c>sameHashes</c>, or false without a <c>reason</c>; <c>documented</c> true without a <c>citation</c>; Bepu without its
     /// <c>vectorPin</c>, or another candidate or a fixture with one; <c>checks[]</c> missing a scenario, holding one twice or
     /// out of order, or a <c>NotRun</c> check without a <c>reason</c>; a required build's result without <c>streams</c>; a
@@ -1304,7 +1311,8 @@ public sealed partial class SelectionReportValidatorTests
     /// <summary>
     /// Rapier: NotTested in every mode, <c>FitCheckFailed</c> <c>{criterion: "c"}</c> then <c>LicenseNotAllowed</c> for the
     /// component criterion (c)'s scan blocked on both targets; no build, check, agreement or measurement ran, so its
-    /// <c>server</c> is null and every mode's browser build is unmeasured with its reason.
+    /// <c>builds[]</c> is empty (phase 2 did not run for it), its <c>server</c> is null and every mode's browser build is
+    /// unmeasured with its reason.
     /// </summary>
     private static JsonObject Rapier() => Entry(
         "rapier",
@@ -1323,14 +1331,7 @@ public sealed partial class SelectionReportValidatorTests
                 ["f"] = Criterion("pass", notEvaluated: false, "412 non-blank lines"),
             },
         },
-        builds:
-        [
-            NotRunBuild("server", null),
-            NotRunBuild("browser-module", null),
-            NotRunBuild("browser-host", "interp-prebuilt"),
-            NotRunBuild("browser-host", "interp-relinked"),
-            NotRunBuild("browser-host", "aot"),
-        ],
+        builds: [],
         license: License(Target("Blocked", [Foldhash()], [], 49), Target("Blocked", [Foldhash()], [], 41)),
         checks: NotRunChecks(RapierNotTested),
         lockEvidence: null,
@@ -1644,14 +1645,14 @@ public sealed partial class SelectionReportValidatorTests
         ["seconds"] = seconds,
     };
 
-    /// <summary>A build that did not run: <c>BuildNotRun</c> with its reason and <c>seconds</c> null.</summary>
-    private static JsonObject NotRunBuild(string target, string? mode) => new()
+    /// <summary>A build that did not run: <c>BuildNotRun</c> with <paramref name="reason"/> and <c>seconds</c> null.</summary>
+    private static JsonObject NotRunBuild(string target, string? mode, string reason) => new()
     {
         ["target"] = target,
         ["mode"] = mode,
         ["outcome"] = "BuildNotRun",
         ["seconds"] = null,
-        ["reason"] = RapierNotTested,
+        ["reason"] = reason,
     };
 
     private static JsonObject License(JsonObject server, JsonObject browser) => new() { ["server"] = server, ["browser"] = browser };
