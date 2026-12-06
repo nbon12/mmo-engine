@@ -57,6 +57,12 @@ public sealed class FitCheckCriteriaTests
     /// </summary>
     private const string PassingManifestEvidence = "with a checksum for each of its";
 
+    /// <summary>
+    /// The end of criterion (f)'s evidence when no Rust file of the adapter holds a non-blank line (research.md R12: "the
+    /// evidence says the shim is not written").
+    /// </summary>
+    private const string ShimNotWritten = "; the shim is not written";
+
     /// <summary>The order of contracts/selection-report.md#fit-check.</summary>
     private static readonly string[] ExpectedOrder = ["c", "b", "d", "f", "a", "e"];
 
@@ -100,6 +106,18 @@ public sealed class FitCheckCriteriaTests
         { "server-only", true, false, "failing" },
         { "browser-only", false, true, "passing" },
         { "both-targets-no-a-or-e-evidence", true, true, "none" },
+    };
+
+    /// <summary>
+    /// Rows <c>(name, criterion (a)'s evidence, criterion (e)'s evidence)</c>, each <c>none</c> (not collected),
+    /// <c>empty</c>, <c>blank</c> (white space only, its verdict a pass), <c>passing</c> or <c>failing</c>, with (c) passing.
+    /// </summary>
+    public static TheoryData<string, string, string> UncollectedEvidenceCases => new()
+    {
+        { "both-not-collected", "none", "none" },
+        { "both-blank", "blank", "blank" },
+        { "a-not-collected-e-passing", "none", "passing" },
+        { "a-failing-e-empty", "failing", "empty" },
     };
 
     /// <summary>
@@ -155,8 +173,8 @@ public sealed class FitCheckCriteriaTests
 
     /// <summary>
     /// Rows <c>(layout, non-blank lines in the counted files, whether criterion (f) passes)</c>: the bound and one over
-    /// it, in files of every counted kind alone, and beside build outputs, packages and configuration that are not
-    /// counted.
+    /// it, in files of every counted kind alone, beside build outputs, packages and configuration that are not counted,
+    /// and in C#, script and glue files beside Rust files that hold only blank lines (the shim not written).
     /// </summary>
     public static TheoryData<string, int, bool> LineCountCases => new()
     {
@@ -164,6 +182,8 @@ public sealed class FitCheckCriteriaTests
         { "across-kinds", LineBound + 1, false },
         { "beside-outputs-and-config", LineBound, true },
         { "beside-outputs-and-config", LineBound + 1, false },
+        { "rust-files-blank", LineBound, true },
+        { "rust-files-blank", LineBound + 1, false },
     };
 
     /// <summary>
@@ -171,11 +191,13 @@ public sealed class FitCheckCriteriaTests
     /// <c>committed-all-pass</c>: Given the committed repository, license results that block nothing on either target,
     /// and (a) and (e) evidence that passes, When the fit check is evaluated, Then <c>FitCheck.Order</c> and the result's
     /// criteria are c, b, d, f, a, e, each once and evaluated with evidence, and every one passes: (b), (d) and (f) on
-    /// the committed manifest, shared files and adapter, (a) and (e) with exactly the input's evidence.
+    /// the committed manifest, shared files and adapter, (a) and (e) with exactly the input's evidence, and (f)'s evidence
+    /// ending <c>; the shim is not written</c>, since the committed crate's only Rust file is empty (research.md R12).
     /// <c>copy-all-but-c-fail</c>: Given a copy whose manifest's version is not exact, whose <c>IVehicleEngine</c>
     /// file names <c>RapierEngineFactory</c>, whose adapter holds 1,501 more non-blank Rust lines, and (a) and (e)
     /// evidence that fails, with (c) passing, Then the criteria are still c, b, d, f, a, e, each evaluated, and the failed
-    /// ones are exactly b, d, f, a, e in that order, (a) and (e) with the input's evidence.
+    /// ones are exactly b, d, f, a, e in that order, (a) and (e) with the input's evidence, and (f)'s evidence, counting
+    /// Rust lines, without that note.
     /// </summary>
     [Theory]
     [MemberData(nameof(OrderCases))]
@@ -216,6 +238,10 @@ public sealed class FitCheckCriteriaTests
             result.Criteria.Where(c => !c.Passed).Select(c => c.Criterion));
         Assert.Equal(publishedInterfaces.Evidence, Criterion(result, "a").Evidence);
         Assert.Equal(builds.Evidence, Criterion(result, "e").Evidence);
+        var lineCount = Criterion(result, "f").Evidence;
+        Assert.True(
+            lineCount.EndsWith(ShimNotWritten, StringComparison.Ordinal) == (row == "committed-all-pass"),
+            $"{row}: criterion (f)'s evidence \"{lineCount}\" {(row == "committed-all-pass" ? "does not end" : "ends")} with \"{ShimNotWritten}\"");
     }
 
     /// <summary>
@@ -277,6 +303,50 @@ public sealed class FitCheckCriteriaTests
             Assert.True(
                 given is null || !criterion.Evidence.Contains(given.Evidence, StringComparison.Ordinal),
                 $"{row}: criterion ({letter}) took the input's evidence \"{given?.Evidence}\" though it was not evaluated");
+        }
+    }
+
+    /// <summary>
+    /// contracts/selection-report.md#fit-check: "A criterion is not evaluated ... when its evidence was not collected ((a)
+    /// or (e) with (c) passing and no evidence in the input) ...; a criterion not evaluated is always a fail, never a
+    /// pass". Given the committed repository, license results that block nothing on either target, and the row's (a) and
+    /// (e) evidence, When the fit check is evaluated, Then the criteria are c, b, d, f, a, e with (c), (b), (d) and (f)
+    /// passing, evaluated; a criterion whose evidence was not collected, is empty or is only white space (even with a
+    /// passing verdict) fails with <c>notEvaluated</c> true and a reason saying no evidence was collected, which does not
+    /// name <c>(c)</c>, since (c) passed; and a criterion with evidence takes the input's verdict and evidence, evaluated.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UncollectedEvidenceCases))]
+    public void ACriterionWithNoCollectedEvidenceIsNotEvaluated(string row, string publishedInterfacesKind, string buildsKind)
+    {
+        var publishedInterfaces = Evidence(publishedInterfacesKind, PublishedInterfacesPass, PublishedInterfacesFail);
+        var builds = Evidence(buildsKind, BuildsPass, BuildsFail);
+
+        var result = FitCheckRunner.Evaluate(RepoPaths.Root, new FitCheckInput(Allowed, Allowed, publishedInterfaces, builds));
+
+        Assert.Equal(ExpectedOrder, result.Criteria.Select(c => c.Criterion));
+        foreach (var letter in new[] { "c", "b", "d", "f" })
+        {
+            var criterion = Criterion(result, letter);
+            Assert.True(criterion.Passed && !criterion.NotEvaluated, $"{row}: criterion ({letter}) did not pass evaluated on the committed repository: \"{criterion.Evidence}\"");
+        }
+
+        foreach (var (letter, kind, given) in new[] { ("a", publishedInterfacesKind, publishedInterfaces), ("e", buildsKind, builds) })
+        {
+            var criterion = Criterion(result, letter);
+            if (kind is "none" or "empty" or "blank")
+            {
+                Assert.False(criterion.Passed, $"{row}: criterion ({letter}) passed with {kind} evidence");
+                Assert.True(criterion.NotEvaluated, $"{row}: criterion ({letter}) with {kind} evidence is not marked notEvaluated");
+                Assert.True(criterion.Evidence.Contains("no evidence", StringComparison.Ordinal), $"{row}: criterion ({letter})'s reason does not say no evidence was collected: \"{criterion.Evidence}\"");
+                Assert.False(criterion.Evidence.Contains("(c)", StringComparison.Ordinal), $"{row}: criterion ({letter})'s reason names (c), which passed: \"{criterion.Evidence}\"");
+            }
+            else
+            {
+                Assert.False(criterion.NotEvaluated, $"{row}: criterion ({letter}) with {kind} evidence was not evaluated");
+                Assert.Equal(given!.Passed, criterion.Passed);
+                Assert.Equal(given.Evidence, criterion.Evidence);
+            }
         }
     }
 
@@ -469,9 +539,12 @@ public sealed class FitCheckCriteriaTests
     /// <c>src/MmoEngine.SimCore.Vehicles.Rapier/**</c> (C#, Rust, scripts, glue), at most 1,500". Given a temporary
     /// adapter folder whose C#, Rust, script and glue files hold the row's number of non-blank lines between blank and
     /// white-space-only ones (one file with CRLF endings, one without a final line feed), alone or beside build outputs,
-    /// packages, manifests, a lock file, a project file and a document of 2,000 non-blank lines each, When the lines are
-    /// counted and criterion (f) is evaluated, Then the count is exactly the row's, and the criterion, <c>"f"</c>,
-    /// evaluated, passes at 1,500 and fails at 1,501, its evidence naming the count.
+    /// packages, manifests, a lock file, a project file and a document of 2,000 non-blank lines each, or with its Rust
+    /// files holding only blank and white-space-only lines and the row's lines in its C#, script and glue files, When the
+    /// lines are counted and criterion (f) is evaluated, Then the count is exactly the row's, and the criterion,
+    /// <c>"f"</c>, evaluated, passes at 1,500 and fails at 1,501, its evidence naming the count, and ending
+    /// <c>; the shim is not written</c> exactly when no Rust file holds a non-blank line (research.md R12: "the evidence
+    /// says the shim is not written").
     /// </summary>
     [Theory]
     [MemberData(nameof(LineCountCases))]
@@ -487,17 +560,24 @@ public sealed class FitCheckCriteriaTests
             ("native/build.sh", "cargo build --locked", "\n", true),
             ("native/glue/rapier-glue.mjs", "export const x = 1;", "\n", true),
         };
+        var rustBlank = layout == "rust-files-blank";
+        var written = rustBlank ? counted.Where(file => !file.Path.EndsWith(".rs", StringComparison.Ordinal)).ToArray() : counted;
         var remaining = nonBlankLines;
-        for (var i = 0; i < counted.Length; i++)
+        for (var i = 0; i < written.Length; i++)
         {
-            var lines = i == counted.Length - 1 ? remaining : nonBlankLines / counted.Length;
+            var lines = i == written.Length - 1 ? remaining : nonBlankLines / written.Length;
             remaining -= lines;
-            WriteCode(adapter.Combine(counted[i].Path.Split('/')), counted[i].Prefix, lines, counted[i].NewLine, counted[i].FinalNewline);
+            WriteCode(adapter.Combine(written[i].Path.Split('/')), written[i].Prefix, lines, written[i].NewLine, written[i].FinalNewline);
         }
 
         switch (layout)
         {
             case "across-kinds":
+                break;
+            case "rust-files-blank":
+                Directory.CreateDirectory(adapter.Combine("native", "src"));
+                File.WriteAllText(adapter.Combine("native", "src", "lib.rs"), string.Empty, Utf8);
+                File.WriteAllText(adapter.Combine("native", "build.rs"), "\n \t \r\n\n", Utf8);
                 break;
             case "beside-outputs-and-config":
                 foreach (var notCounted in new[]
@@ -533,7 +613,21 @@ public sealed class FitCheckCriteriaTests
         Assert.True(
             result.Evidence.Contains(plain, StringComparison.Ordinal) || result.Evidence.Contains(grouped, StringComparison.Ordinal),
             $"{layout}: criterion (f)'s evidence does not name the count {plain}: \"{result.Evidence}\"");
+        Assert.True(
+            result.Evidence.EndsWith(ShimNotWritten, StringComparison.Ordinal) == rustBlank,
+            $"{layout}: criterion (f)'s evidence \"{result.Evidence}\" {(rustBlank ? "does not end" : "ends")} with \"{ShimNotWritten}\", though {(rustBlank ? "no" : "a")} Rust file holds a non-blank line");
     }
+
+    /// <summary>A row's evidence of <paramref name="kind"/>: none, empty, white space only (with a passing verdict), or the passing or failing one.</summary>
+    private static CriterionEvidence? Evidence(string kind, CriterionEvidence passing, CriterionEvidence failing) => kind switch
+    {
+        "none" => null,
+        "empty" => new CriterionEvidence(true, string.Empty),
+        "blank" => new CriterionEvidence(true, " \t "),
+        "passing" => passing,
+        "failing" => failing,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, "Unknown evidence."),
+    };
 
     /// <summary>The result's one criterion <paramref name="letter"/>.</summary>
     private static CriterionResult Criterion(FitCheckResult result, string letter)

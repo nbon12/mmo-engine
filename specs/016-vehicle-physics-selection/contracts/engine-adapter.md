@@ -140,6 +140,18 @@ message at the start of `out` when `outCap` allows.
 | `veh_begin(in, inLen, out, outCap)` | `u32 count`, then `count` × `u32 id` ascending | an error message | 0, or −1 not loaded, −2 malformed |
 | `veh_step(in, inLen, out, outCap)` | `u32 substepLengthBits`, `u32 count`, then `count` bodies | `u32 count`, then `count` bodies | the bytes written, or −1 not begun, −2 count or IDs differ from `Begin`, −3 `outCap` too small, −4 engine fault (then `out` holds `i32 engineCode`) |
 
+**Results**: Rapier's adapter (`RapierEngine`) maps a negative return of `veh_load` or `veh_begin` to
+`LoadRefused` and one of `veh_step` to `Faulted`, each with the returned code as `EngineDetail`, except
+`veh_step`'s −4, whose detail is the `i32 engineCode` the shim wrote at the start of `out`. Its own
+refusals and faults carry positive details, so they never collide with the shim's negative codes; they are
+`RapierEngine`'s constants: `LoadRefused` 1 (`AbiVersionDetail`: `veh_abi_version()` is not 1) and 2
+(`NativeIdentityDetail`: `veh_identity` is not `RapierSettings.NativeIdentity`), neither with a load payload
+sent; and `Faulted` 3 (`NotLoadedDetail`: a step before a load succeeded), 4 (`BodiesDetail`: more bodies
+than the load's `maxVehicles`, or a `bodiesOut` of another length), both with no `veh_step` call, and 5
+(`ReplyDetail`: a reply whose length, `u32 count` or IDs differ from the step's), each leaving `bodiesOut`
+unwritten (tasks.md T117, T118; `RapierEngineTests.IdentityMismatchIsLoadRefused` and
+`AdapterRefusalsHaveTheirOwnDetails`).
+
 **Body record (56 bytes)**: `u32 id`, then 13 `f32` as raw bits: position x, y, z; orientation x, y, z,
 w; linear velocity x, y, z; angular velocity x, y, z. Little-endian, no padding. The adapter writes and
 reads them with `BinaryPrimitives`; no float is converted.

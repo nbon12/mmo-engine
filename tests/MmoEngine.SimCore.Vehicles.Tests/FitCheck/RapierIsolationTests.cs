@@ -17,8 +17,9 @@ namespace MmoEngine.SimCore.Vehicles.Tests.FitCheck;
 /// <para>
 /// The shared files are <see cref="RapierRepositoryCopy.RequiredSharedPaths"/> (the core with its formats, runners and
 /// <c>IVehicleEngine</c>; the vehicle scenarios, checks and divergence runner of the server project, but not its project
-/// file or <c>EngineCatalog</c>, the host that names every engine; the agreement runners; 015's browser host; and the
-/// fixture and Bepu adapters) and, once slice 2 adds them, <see cref="RapierRepositoryCopy.OptionalSharedPaths"/>, with
+/// file, which references every adapter (tasks.md T006), or <c>EngineCatalog</c>, the hosts that name every engine; the
+/// agreement runners, the selection's own <c>AgreementRunner.cs</c> among them; 015's browser host; and the fixture and
+/// Bepu adapters) and, once slice 2 adds them, <see cref="RapierRepositoryCopy.OptionalSharedPaths"/>, with
 /// build outputs and installed packages left out. A reference to Rapier is the adapter's namespace
 /// (<c>MmoEngine.SimCore.Vehicles.Rapier</c>), one of its types (<c>RapierEngine…</c>, <c>RapierSettings</c>,
 /// <c>RapierNative…</c>, <c>RapierJs…</c>), its library (<c>mmo_vehicles_rapier</c>, the crate <c>rapier3d</c>) or its
@@ -51,6 +52,7 @@ public sealed class RapierIsolationTests
         { "crate-in-the-scenarios", "src/MmoEngine.SimCore.Vehicles.Server/VehicleScenarioCatalog.cs", "// tuned against rapier3d" },
         { "binding-in-the-fixture-adapter", "src/MmoEngine.SimCore.Vehicles.Fixture/FixtureEngine.cs", "// see RapierJsCalls" },
         { "native-in-the-agreement-runner", "src/MmoEngine.SimCore.Cli/Agreement/AgreementManifest.cs", "// see RapierNativeCalls" },
+        { "factory-in-the-selection-runner", "src/MmoEngine.SimCore.Vehicles.Selection/Orchestration/AgreementRunner.cs", "// see RapierEngineFactory" },
         { "library-in-a-browser-runner", "tools/agreement/lib/runtime.mjs", "// loads libmmo_vehicles_rapier.so" },
         { "glue-in-the-browser-host", "src/MmoEngine.SimCore.Wasm/Program.cs", "// see rapier-glue.mjs" },
     };
@@ -357,6 +359,7 @@ internal static partial class RapierRepositoryCopy
         "src/MmoEngine.SimCore.Vehicles.Server/DivergenceWindows.cs",
         "src/MmoEngine.SimCore.Vehicles.Server/DivergenceResultJson.cs",
         "src/MmoEngine.SimCore.Cli/Agreement",
+        "src/MmoEngine.SimCore.Vehicles.Selection/Orchestration/AgreementRunner.cs",
         "src/MmoEngine.SimCore.Wasm",
         "tools/agreement",
         "src/MmoEngine.SimCore.Vehicles.Fixture",

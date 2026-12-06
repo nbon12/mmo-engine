@@ -14,12 +14,16 @@ namespace MmoEngine.SimCore.Vehicles.Selection.FitCheck;
 /// <para>
 /// The shared files are those under <see cref="SharedPaths"/> and, once slice 2 adds them, <see cref="OptionalSharedPaths"/>:
 /// the core with its formats, runners and <c>IVehicleEngine</c>; the vehicle scenarios, checks and divergence runner of the
-/// server project, but not its project file or <c>EngineCatalog</c>, the host that names every engine; the agreement
-/// runners; 015's browser host; and the other adapters. Build outputs and installed packages are left out. A reference to
-/// Rapier is the adapter's namespace (<c>MmoEngine.SimCore.Vehicles.Rapier</c>), one of its types (<c>RapierEngine…</c>,
-/// <c>RapierSettings</c>, <c>RapierNative…</c>, <c>RapierJs…</c>), its library (<c>mmo_vehicles_rapier</c>, the crate
-/// <c>rapier3d</c>) or its browser files (<c>rapier-engine</c>, <c>rapier-glue</c>); the core's <c>EngineCode.Rapier</c>
-/// and the catalog's name <c>rapier</c> are not, since the core names every engine it can record.
+/// server project; the agreement runners, the selection's own (<c>AgreementRunner.cs</c>, in process and in a child
+/// process) among them; 015's browser host; and the other adapters. Build outputs and installed packages are left out.
+/// The hosts that name every engine are not shared files, since a host builds each adapter's factory
+/// (contracts/engine-adapter.md, Binding choice): the server project's project file, which references every adapter
+/// (tasks.md T006), and its <c>EngineCatalog</c>; nor is the rest of the selection project, whose fit check reads
+/// Rapier's adapter and crate. A reference to Rapier is the adapter's namespace (<c>MmoEngine.SimCore.Vehicles.Rapier</c>),
+/// one of its types (<c>RapierEngine…</c>, <c>RapierSettings</c>, <c>RapierNative…</c>, <c>RapierJs…</c>), its library
+/// (<c>mmo_vehicles_rapier</c>, the crate <c>rapier3d</c>) or its browser files (<c>rapier-engine</c>,
+/// <c>rapier-glue</c>); the core's <c>EngineCode.Rapier</c> and the catalog's name <c>rapier</c> are not, since the core
+/// names every engine it can record.
 /// <c>RapierIsolationTests</c> holds the same list and search.
 /// </para>
 /// <para>
@@ -44,6 +48,7 @@ public static partial class IsolationCriterion
         "src/MmoEngine.SimCore.Vehicles.Server/DivergenceWindows.cs",
         "src/MmoEngine.SimCore.Vehicles.Server/DivergenceResultJson.cs",
         "src/MmoEngine.SimCore.Cli/Agreement",
+        "src/MmoEngine.SimCore.Vehicles.Selection/Orchestration/AgreementRunner.cs",
         "src/MmoEngine.SimCore.Wasm",
         "tools/agreement",
         "src/MmoEngine.SimCore.Vehicles.Fixture",

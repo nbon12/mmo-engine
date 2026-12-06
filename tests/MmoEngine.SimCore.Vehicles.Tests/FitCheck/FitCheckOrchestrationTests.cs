@@ -168,6 +168,12 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     /// <summary>The malformed row of an input path with no file.</summary>
     private const string MissingFile = "missing-file";
 
+    /// <summary>The malformed row of an empty input path, which the file system cannot open.</summary>
+    private const string EmptyPath = "empty-path";
+
+    /// <summary>The malformed row of an input path holding a NUL character, which the file system cannot open.</summary>
+    private const string NulInPath = "nul-in-path";
+
     /// <summary>
     /// <c>all-pass.json</c> with one change each, and the problem <c>FitCheckFile.Read</c> names after
     /// <c>the fit-check input &lt;path&gt; cannot be read: </c>.
@@ -537,10 +543,10 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     public static TheoryData<string> NotRunRows => [NoInput, PhaseLeftOut];
 
     /// <summary>The malformed fit-check inputs, one per rule of contracts/selection-report.md#fit-check's input shape.</summary>
-    public static TheoryData<string> MalformedRows => [.. MalformedInputs.Keys, NotJson, MissingFile];
+    public static TheoryData<string> MalformedRows => [.. MalformedInputs.Keys, NotJson, MissingFile, EmptyPath, NulInPath];
 
     /// <summary>The malformed inputs <see cref="AMalformedFitCheckInputStopsTheRunBeforeItsFirstPhase"/> runs end to end.</summary>
-    public static TheoryData<string> MalformedRunRows => ["order-reversed", MissingFile];
+    public static TheoryData<string> MalformedRunRows => ["order-reversed", MissingFile, EmptyPath, NulInPath];
 
     /// <summary>
     /// FR-030 ("Rapier is a full candidate only if all six pass. Otherwise it is NotTested (<c>FitCheckFailed</c>).") when
@@ -641,10 +647,12 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     /// contracts/selection-report.md#fit-check: "An input that cannot be read, or is not that shape (the order not c, b, d,
     /// f, a, e, criteria other than a to f, a verdict other than <c>pass</c> or <c>fail</c>, a criterion not evaluated that
     /// passes, blank evidence, or a target that is not a license result), stops the run before its first phase (exit 2)."
-    /// Given a copy of <c>all-pass.json</c> with the row's one change (or a file that is not JSON, or no file), When
-    /// <c>FitCheckFile.Read</c> reads it, Then it is refused with an <c>InvalidDataException</c> whose message is exactly
-    /// <c>the fit-check input &lt;path&gt; cannot be read: &lt;problem&gt;</c>, the problem naming the member and its rule
-    /// (for the file that is not JSON and the missing file, the parser's and the system's own text after that prefix).
+    /// Given a copy of <c>all-pass.json</c> with the row's one change (or a file that is not JSON, no file, an empty path
+    /// or a path holding a NUL character, which the file system cannot open), When <c>FitCheckFile.Read</c> reads it, Then
+    /// it is refused with an <c>InvalidDataException</c>, never another exception, whose message is one line with no
+    /// control character, exactly <c>the fit-check input &lt;path&gt; cannot be read: &lt;problem&gt;</c> (the path's NUL
+    /// written <c>\u0000</c>), the problem naming the member and its rule (for the file that is not JSON, the missing file
+    /// and the paths that cannot be opened, the parser's and the system's own text after that prefix).
     /// </summary>
     [Theory]
     [MemberData(nameof(MalformedRows))]
@@ -655,7 +663,8 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
 
         var refused = Assert.Throws<InvalidDataException>(() => FitCheckFile.Read(path));
 
-        var prefix = $"the fit-check input {path} cannot be read: ";
+        Assert.False(refused.Message.Any(char.IsControl), $"{row}: the refusal holds a control character: {refused.Message.Replace("\0", "\\0", StringComparison.Ordinal)}");
+        var prefix = $"the fit-check input {ShownPath(path)} cannot be read: ";
         if (MalformedInputs.TryGetValue(row, out var malformed))
         {
             Assert.Equal(prefix + malformed.Problem, refused.Message);
@@ -669,11 +678,13 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
 
     /// <summary>
     /// The same refusal through the run: Given the default candidates with every phase, the class's fakes, a report path
-    /// and the row's malformed input, When <c>SelectionRun</c> runs, Then it exits 2 before its first phase: stdout is
-    /// empty, stderr is exactly one line, <c>vehicles select run: the fit-check input &lt;path&gt; cannot be read:
-    /// &lt;problem&gt;</c> (the problem the row's <see cref="AMalformedFitCheckInputIsRefusedWithItsProblem"/> row gives, or
-    /// for the missing file any text after that prefix); the result has no candidate, no plan and no report; no child
-    /// process or agreement runner call was made; and neither the work directory nor the report file was created.
+    /// and the row's malformed input, When <c>SelectionRun</c> runs, Then it exits 2 before its first phase, never with an
+    /// unhandled exception: stdout is empty, stderr is exactly one line, <c>vehicles select run: the fit-check input
+    /// &lt;path&gt; cannot be read: &lt;problem&gt;</c> (the problem the row's
+    /// <see cref="AMalformedFitCheckInputIsRefusedWithItsProblem"/> row gives, or for the missing file, the empty path and
+    /// the path holding a NUL, written <c>\u0000</c>, any text after that prefix); the result has no candidate, no plan
+    /// and no report; no child process or agreement runner call was made; and neither the work directory nor the report
+    /// file was created.
     /// </summary>
     [Theory]
     [MemberData(nameof(MalformedRunRows))]
@@ -702,7 +713,8 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
         Assert.True(result.ExitCode == 2, $"the run with {row} exited {result.ExitCode}, not 2; stdout: {stdout}; stderr: {stderr}");
         Assert.Equal(string.Empty, stdout.ToString());
         var refusal = Assert.Single(Lines(stderr.ToString()));
-        var prefix = $"vehicles select run: the fit-check input {path} cannot be read: ";
+        Assert.False(refusal.Any(char.IsControl), $"the run with {row} printed a control character: {refusal.Replace("\0", "\\0", StringComparison.Ordinal)}");
+        var prefix = $"vehicles select run: the fit-check input {ShownPath(path)} cannot be read: ";
         if (MalformedInputs.TryGetValue(row, out var malformed))
         {
             Assert.Equal(prefix + malformed.Problem, refusal);
@@ -748,14 +760,20 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
 
     /// <summary>
     /// The malformed input of <paramref name="row"/> in <paramref name="directory"/>: <c>all-pass.json</c>, read-only, with
-    /// the row's change; text that is not JSON; or, for the missing file, a path with no file. Returns its path.
+    /// the row's change; text that is not JSON; for the missing file, a path with no file; or an empty path, or one in
+    /// the directory holding a NUL character. Returns its path.
     /// </summary>
     private static string WriteMalformed(TempDirectory directory, string row)
     {
         var path = directory.Combine(row + ".json");
-        if (row == MissingFile)
+        switch (row)
         {
-            return path;
+            case MissingFile:
+                return path;
+            case EmptyPath:
+                return string.Empty;
+            case NulInPath:
+                return directory.Combine("nul\0in-path.json");
         }
 
         var text = "{ \"order\": ";
@@ -769,6 +787,12 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
         File.WriteAllText(path, text, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         return path;
     }
+
+    /// <summary>
+    /// <paramref name="path"/> as a refusal names it: its NUL written <c>\u0000</c>, as <c>FitCheckFile.Read</c> writes
+    /// every control character so the refusal stays one line.
+    /// </summary>
+    private static string ShownPath(string path) => path.Replace("\0", "\\u0000", StringComparison.Ordinal);
 
     /// <summary>The committed input <paramref name="name"/>, read-only.</summary>
     private static JsonObject ReadInput(string name) =>

@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text;
 using System.Text.Json;
 using MmoEngine.SimCore.Vehicles.Selection.License;
 
@@ -122,20 +124,48 @@ public sealed record FitCheckFile(FitCheckResult FitCheck, LicenseResult ServerL
     /// <c>fail</c>, a criterion not evaluated a fail, the evidence a non-blank string) and <c>license</c> (exactly
     /// <c>server</c> and <c>browser</c>, each <see cref="LicenseResult.FromJson"/>'s).
     /// </summary>
-    /// <exception cref="InvalidDataException">The file cannot be read or is not such a file; the message names the file and the problem.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="path"/> is null.</exception>
+    /// <exception cref="InvalidDataException">
+    /// The file cannot be opened (an empty or invalid path among the reasons), cannot be read or is not such a file; the
+    /// message, one line, names the file, any control character of its path written as <c>\uXXXX</c>, and the problem.
+    /// </exception>
     public static FitCheckFile Read(string path)
     {
-        ArgumentException.ThrowIfNullOrEmpty(path);
+        ArgumentNullException.ThrowIfNull(path);
         try
         {
             using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             using var document = JsonDocument.Parse(stream);
             return Parse(document.RootElement);
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or JsonException or InvalidDataException)
         {
-            throw new InvalidDataException($"the fit-check input {path} cannot be read: {ex.Message}", ex);
+            throw new InvalidDataException($"the fit-check input {OneLine(path)} cannot be read: {OneLine(ex.Message)}", ex);
         }
+    }
+
+    /// <summary><paramref name="text"/> with each control character written as <c>\uXXXX</c>, so it prints as one line.</summary>
+    private static string OneLine(string text)
+    {
+        if (!text.Any(char.IsControl))
+        {
+            return text;
+        }
+
+        var line = new StringBuilder(text.Length + 16);
+        foreach (var c in text)
+        {
+            if (char.IsControl(c))
+            {
+                line.Append(CultureInfo.InvariantCulture, $"\\u{(int)c:x4}");
+            }
+            else
+            {
+                line.Append(c);
+            }
+        }
+
+        return line.ToString();
     }
 
     private static FitCheckFile Parse(JsonElement root)

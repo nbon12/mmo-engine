@@ -391,8 +391,8 @@ when phase 1 did not run (below); a criterion not evaluated is always a fail, ne
 | --- | --- |
 | (c) | the license scan of the Rapier manifest's `cargo metadata` for both targets |
 | (b) | the manifest, read as the TOML subset a dependency entry uses: an exact `=MAJOR.MINOR.PATCH` version, `enhanced-determinism` on, `simd8` off (and no other `simd` feature, since the pin file's identity says `simd=off`), no `[patch]` or `[replace]` in any TOML spelling (spaced, quoted or escaped headers, or dotted keys at the root), nor in the crate folder's own Cargo config (`.cargo/config.toml` or `.cargo/config`, which may also not replace a source or set `paths`), nor through a build command's `--config`; a `Cargo.lock` with a checksum per crate, every crate but the crate itself (a path crate has none); and every build command with `--locked` (or `--frozen`, which implies it): any word of a `.sh` build script in the crate folder outside `target/` naming cargo, `$CARGO` included, wherever it stands in a command, its comments dropped and continued lines joined, counts unless it only prints cargo's version or help. With no build script holding such a command, as while the crate is manifest-only in slice 1 (research R12), the lock rule has nothing to check: (b) is decided by the rest, and its evidence says `no cargo command in a build script of the crate, so none to lock` (tasks.md T119) |
-| (d) | `IsolationCriterion`'s static check, the one `RapierIsolationTests` holds (no file of the scenarios, formats, runners, `IVehicleEngine` or the other adapters references Rapier's library, namespace or adapter types), and the adapter's committed project and declarations, read rather than compiled, since the selection has no compiler: its project references the core and, as an analyzer only, the determinism analyzer, with no package or other assembly, and `RapierEngine` and `RapierEngineFactory` declare `IVehicleEngine` and `IVehicleEngineFactory`. The build and `RapierIsolationTests.TheRapierAdapterCompilesAgainstIVehicleEngine` compile it (tasks.md T119) |
-| (f) | the non-blank lines of `src/MmoEngine.SimCore.Vehicles.Rapier/**` (C#, Rust, scripts, glue), at most 1,500 |
+| (d) | `IsolationCriterion`'s static check, the one `RapierIsolationTests` holds (no file of the scenarios, formats, runners, `IVehicleEngine` or the other adapters references Rapier's library, namespace or adapter types; the runners include the selection's own `src/MmoEngine.SimCore.Vehicles.Selection/Orchestration/AgreementRunner.cs`, while the hosts that name every engine are not shared files: the server project's project file, which references every adapter (tasks.md T006), its `EngineCatalog`, and the rest of the selection project, whose fit check reads Rapier's adapter and crate), and the adapter's committed project and declarations, read rather than compiled, since the selection has no compiler: its project references the core and, as an analyzer only, the determinism analyzer, with no package or other assembly, and `RapierEngine` and `RapierEngineFactory` declare `IVehicleEngine` and `IVehicleEngineFactory`. The build and `RapierIsolationTests.TheRapierAdapterCompilesAgainstIVehicleEngine` compile it (tasks.md T119) |
+| (f) | the non-blank lines of `src/MmoEngine.SimCore.Vehicles.Rapier/**` (C#, Rust, scripts, glue), at most 1,500; when no Rust file holds a non-blank line, as for the manifest-only crate of slice 1, the evidence ends `; the shim is not written` (research R12) |
 | (a) | the shim building against the crates.io API with no patch, with every `IVehicleEngine` operation exported |
 | (e) | each build within 15 minutes, and `flat-accel-30hz` run to completion on the server build and the `interp-prebuilt` browser build |
 
@@ -413,10 +413,12 @@ verdicts as given. An input that cannot be read, or is not that shape (the order
 criteria other than a to f, a verdict other than `pass` or `fail`, a criterion not evaluated that
 passes, blank evidence, a member outside that shape, or a target that is not a license result), stops the
 run before its first phase (exit 2), with the line `vehicles select run: the fit-check input <path> cannot
-be read: <problem>` on stderr. With no input, or with phase 1 left out of the run's phases, phase 1 does not
-run: Rapier's `fitCheck` holds each criterion as `fail`, `notEvaluated` true, with why. That fit check
-passed none of the six, so Rapier is NotTested in every mode with the six `FitCheckFailed` reasons in the
-order, criterion c the status's (FR-030). No criterion (c) scan stands in for phase 3, so its `license` is
+be read: <problem>` on stderr; a path the file system cannot open (empty, or holding a NUL) is such an input,
+and each control character of the path and problem is written `\uXXXX`, so the refusal stays one line.
+With no input, or with phase 1 left out of the run's phases, phase 1 does not run: Rapier's `fitCheck`
+holds each criterion as `fail`, `notEvaluated` true, with why. That fit check passed none of the six, so
+Rapier is NotTested in every mode with the six `FitCheckFailed` reasons in the order, criterion c the
+status's (FR-030). No criterion (c) scan stands in for phase 3, so its `license` is
 phase 3's scan of its build outputs when the run has phase 3; nothing else runs for it (tasks.md T119).
 `fail-<x>.json` fails exactly criterion x and passes the other five, so `fail-c.json`'s
 (a) and (e) pass, and only `fail-c.json`'s `license` blocks a component (`foldhash` `0.2.0` `Zlib` on both

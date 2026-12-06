@@ -2421,3 +2421,22 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   project and declarations, and `notEvaluated` also for (a) or (e) with no evidence and for a fit check that did not
   run. The `license` row, license-scan.md and the data model now say that Rapier's `license` is criterion (c)'s scan
   only when phase 1 ran, and phase 3's otherwise.
+- T118 (Phase 8 review): `RapierEngine`'s own result details (`LoadRefused` 1 and 2, `Faulted` 3, 4 and 5) were named
+  only by the T118 bullet above; contracts/engine-adapter.md#native-abi now states how the adapter maps the shim's
+  returns and its own positive details, which never collide with the shim's negative codes, and the tests that hold
+  them.
+- T119 (Phase 8 review): criterion (f)'s evidence ends `; the shim is not written` (`LineCountCriterion.ShimNotWritten`)
+  when no counted Rust file holds a non-blank line, as research R12's expected verdicts state: a count without the shim
+  says little about the fit. The six passing fit-check fixtures carry the note; `fail-f.json` describes an adapter with
+  Rust lines and does not.
+- T119 (Phase 8 review): criterion (d)'s shared set now includes the selection's own agreement runner
+  (`src/MmoEngine.SimCore.Vehicles.Selection/Orchestration/AgreementRunner.cs`), which FR-030's "runners" covers. The
+  server project's project file keeps its Rapier reference, which T006 asks for and which the hosts that build every
+  adapter's factory need once Rapier is built (contracts/engine-adapter.md, Binding choice); it, `EngineCatalog` and
+  the rest of the selection project, whose fit check reads Rapier's adapter and crate, are hosts that name every engine
+  and are not shared files. The (d) row of contracts/selection-report.md#fit-check now says so.
+- T119 (Phase 8 review): `FitCheckFile.Read` let an empty path, or one the file system rejects (a NUL in it), escape as
+  an `ArgumentException`, so the run ended with an unhandled exception instead of exit 2. Every path that cannot be
+  opened is now the input's refusal, and the refusal writes each control character of the path and problem as `\uXXXX`
+  so it stays the contract's one stderr line. A null path is still an `ArgumentNullException`, a caller's error, since
+  `SelectionRun` passes the input only when it is set.

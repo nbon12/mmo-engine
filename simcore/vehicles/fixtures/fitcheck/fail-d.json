@@ -36,7 +36,7 @@
     "f": {
       "verdict": "pass",
       "notEvaluated": false,
-      "evidence": "537 non-blank lines of C#, Rust, scripts and glue in the adapter, within the bound of 1500"
+      "evidence": "537 non-blank lines of C#, Rust, scripts and glue in the adapter, within the bound of 1500; the shim is not written"
     }
   },
   "license": {
