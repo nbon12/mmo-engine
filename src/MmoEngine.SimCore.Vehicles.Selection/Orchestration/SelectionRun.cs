@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.RegularExpressions;
 using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Vehicles.Fixture;
+using MmoEngine.SimCore.Vehicles.Selection.Allocation;
 using MmoEngine.SimCore.Vehicles.Selection.Config;
 using MmoEngine.SimCore.Vehicles.Selection.Locks;
 using MmoEngine.SimCore.Vehicles.Selection.Report;
@@ -37,7 +38,7 @@ public enum SelectionPhases
     /// <summary>Phase 5, the lock test: US1 scenario 12, <c>simcore vehicles lockcount</c> in a child process.</summary>
     LockTest = 1 << 4,
 
-    /// <summary>Phase 6, the zero-allocation evidence (a placeholder until tasks.md T105).</summary>
+    /// <summary>Phase 6, the zero-allocation evidence: <c>simcore vehicles allocation</c> in a child process (tasks.md T105).</summary>
     AllocationEvidence = 1 << 5,
 
     /// <summary>Phase 7, agreement per mode (tasks.md T095).</summary>
@@ -161,15 +162,21 @@ public sealed class SelectionRunOptions
 /// into US1 scenario 12's check (stream <c>steady-8</c>, measured <c>lockCalls</c>, bound <c>maxLockCalls</c> 0): a pass
 /// with no lock call, <c>TakesLock</c> naming the first counted site with one, or <c>StepFaulted</c> when a step of the
 /// source faulted.</item>
-/// <item><b>Allocation evidence</b> (phase 6): not measured yet, with that reason, until tasks.md T105 adds the run.</item>
+/// <item><b>Allocation evidence</b> (phase 6): <c>simcore vehicles allocation --engine &lt;engine&gt;</c> with its
+/// <c>--fault</c>, the managed bytes of one window of 1,000 steps of <c>steady-8</c> at 30 Hz after 300 warm-up steps on
+/// the engine's server build, read into <c>allocation.bytesPer1000Steps</c>. It is evidence, not a status (FR-025, FR-037
+/// has no allocation row; the gate is the vehicles test project's zero-allocation test), so a step fault, or a child
+/// that exits otherwise than 0 or 1, cannot be read or runs past <see cref="AllocationEvidenceTimeout"/>, is the
+/// evidence's null with its reason, <c>allocation evidence: &lt;what happened&gt;</c>, and never a
+/// <see cref="PhaseFailure"/> (tasks.md T105).</item>
 /// </list>
 /// <para>
 /// Every child runs in the repository with the candidate's environment: the run's own, with
 /// <c>DOTNET_PreferredVectorBitWidth=128</c> added for Bepu (its vector pin, FR-001, research R8) and removed for every
 /// other candidate, so no other candidate's process carries the variable. The run's own environment is never changed.
-/// A child that exits otherwise than its command's verdict codes, whose output cannot be read, or that runs past its
-/// phase's timeout is that phase's <see cref="PhaseFailure"/>, and its checks are <c>NotRun</c> with that reason; the run
-/// goes on with the next phase and candidate (FR-021). Output names no absolute path and no clock time: every string the
+/// A child of the server checks or the lock test that exits otherwise than its command's verdict codes, whose output
+/// cannot be read, or that runs past its phase's timeout is that phase's <see cref="PhaseFailure"/>, and its checks are
+/// <c>NotRun</c> with that reason; the run goes on with the next phase and candidate (FR-021). Output names no absolute path and no clock time: every string the
 /// run copies from an outcome file, a child or an exception is written as <see cref="ReportText.Scrub"/> writes it, the
 /// work directory, <c>--engines</c>, <c>--publish</c>, <c>--status-inputs</c>, NuGet's packages folder and the
 /// repository by name (<c>&lt;work&gt;</c>, …, <c>&lt;repository&gt;</c>) and any other path or time masked, and the
@@ -212,11 +219,20 @@ public static partial class SelectionRun
     /// <summary>How long a candidate's lock test may take.</summary>
     public static readonly TimeSpan LockTestTimeout = TimeSpan.FromMinutes(15);
 
-    /// <summary>The allocation evidence's reason until tasks.md T105 adds the run.</summary>
-    public const string AllocationNotMeasured = "the allocation evidence run is not built yet";
+    /// <summary>The allocation evidence phase's name.</summary>
+    public const string AllocationEvidencePhase = "allocation evidence";
+
+    /// <summary>How long a candidate's allocation evidence run may take.</summary>
+    public static readonly TimeSpan AllocationEvidenceTimeout = TimeSpan.FromMinutes(15);
 
     /// <summary>The parallel-phase evidence's reason until tasks.md T183a adds the run (FR-027).</summary>
     public const string ParallelEvidenceNotBuilt = "the parallel-phase evidence run is not built yet";
+
+    /// <summary>
+    /// Every mode's <c>browser[]</c> reason until tasks.md T170 adds the measurement phase (phase 9, FR-024), beside a null
+    /// <c>server</c>; a candidate whose earlier phases decide every mode has the skip as its reason instead.
+    /// </summary>
+    public const string MeasurementsNotBuilt = "the measurement phase is not built yet";
 
     /// <summary>The agreement phase's name, on its children.</summary>
     public const string AgreementPhaseName = "agreement";
@@ -504,6 +520,7 @@ public static partial class SelectionRun
             Fault = candidate.Fault,
             Identity = IdentityOf(candidate.Engine, context),
             Checks = [.. Scenarios.Select(scenario => NotRun(scenario, scenario == LockScenario ? "the lock test phase was not run" : "the server checks phase was not run"))],
+            Browser = Unmeasured(MeasurementsNotBuilt),
             ParallelEvidence = ParallelEvidenceOf(candidate.Engine),
             VectorPin = VectorPinOf(candidate.Engine, context.Root),
         };
@@ -531,7 +548,11 @@ public static partial class SelectionRun
 
         if (DecidesEveryMode(result))
         {
-            return result with { SkippedPhases = result.SkippedPhases | SelectionPhases.Agreement | SelectionPhases.Windowed | SelectionPhases.Measurements };
+            return result with
+            {
+                Browser = Unmeasured(SkippedReason(result)),
+                SkippedPhases = result.SkippedPhases | SelectionPhases.Agreement | SelectionPhases.Windowed | SelectionPhases.Measurements,
+            };
         }
 
         return (context.Phases & SelectionPhases.Agreement) != 0 ? AgreementPhase(unit, context, result) : result;
@@ -579,7 +600,7 @@ public static partial class SelectionRun
         }
 
         AllocationEvidence? allocation = (context.Phases & SelectionPhases.AllocationEvidence) != 0
-            ? new AllocationEvidence(null, AllocationNotMeasured)
+            ? Allocation(candidate, context, environment)
             : null;
 
         var checks = new List<CheckResult>(Scenarios.Length);
@@ -606,6 +627,10 @@ public static partial class SelectionRun
         var decided = result with { SkippedPhases = result.SkippedPhases | SelectionPhases.Agreement };
         return StatusTable.Modes.All(mode => StatusTable.Decide(decided, mode).Status != CandidateStatus.Qualified);
     }
+
+    /// <summary>Every mode's browser build unmeasured with <paramref name="reason"/>, in mode order.</summary>
+    private static BrowserMeasurement[] Unmeasured(string reason) =>
+        [.. StatusTable.Modes.Select(mode => BrowserMeasurement.Unmeasured(mode, reason))];
 
     /// <summary><c>skipped: &lt;status&gt; decides every mode</c>, with every status the modes have, in mode order.</summary>
     private static string SkippedReason(CandidateResult result)
@@ -872,6 +897,57 @@ public static partial class SelectionRun
         return (lockCheck, count, null);
     }
 
+    /// <summary>
+    /// Phase 6: the allocation evidence in a child process, read into the candidate's <c>allocation</c>: the counted
+    /// window's bytes per 1,000 steps, or null with why there is none. Evidence only: whatever the child does is never a
+    /// <see cref="PhaseFailure"/>.
+    /// </summary>
+    private static AllocationEvidence Allocation(
+        SelectionCandidate candidate,
+        RunContext context,
+        IReadOnlyDictionary<string, string> environment)
+    {
+        List<string> args = ["vehicles", "allocation", "--engine", candidate.Engine];
+        if (candidate.Fault is { } fault)
+        {
+            args.AddRange(["--fault", fault]);
+        }
+
+        var result = Launch(context, candidate, AllocationEvidencePhase, args, environment, AllocationEvidenceTimeout);
+        if (result.TimedOut || result.ExitCode is not (0 or 1))
+        {
+            return NotMeasured(Failure(context, AllocationEvidencePhase, args, result, AllocationEvidenceTimeout));
+        }
+
+        var lines = Lines(result.Stdout);
+        if (result.ExitCode == 1 && lines.Length == 1 && FaultedLine().Match(lines[0]) is { Success: true } faulted
+            && string.Equals(faulted.Groups["engine"].Value, candidate.Engine, StringComparison.Ordinal))
+        {
+            return new AllocationEvidence(null, Sanitize(context, string.Create(
+                CultureInfo.InvariantCulture,
+                $"{AllocationEvidencePhase}: {faulted.Groups["source"].Value} step {faulted.Groups["step"].Value} faulted: {faulted.Groups["fault"].Value}")));
+        }
+
+        if (lines.Length != 1 || AllocationLine().Match(lines[0]) is not { Success: true } count
+            || !string.Equals(count.Groups["engine"].Value, candidate.Engine, StringComparison.Ordinal)
+            || !long.TryParse(count.Groups["bytes"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var bytes)
+            || !int.TryParse(count.Groups["steps"].Value, NumberStyles.None, CultureInfo.InvariantCulture, out var steps)
+            || steps < 1 || bytes > long.MaxValue / 1000L)
+        {
+            return NotMeasured(Failure(context, AllocationEvidencePhase, args, result, AllocationEvidenceTimeout, "its output is not the allocation count's"));
+        }
+
+        if (count.Groups["rejections"].Value != "0" || (result.ExitCode == 0) != (bytes == 0))
+        {
+            return NotMeasured(Failure(context, AllocationEvidencePhase, args, result, AllocationEvidenceTimeout, "its exit code, byte count and rejections disagree"));
+        }
+
+        return new AllocationEvidence(AllocationCountResult.PerThousandSteps(bytes, steps), null);
+    }
+
+    /// <summary>The allocation evidence that a child's <paramref name="failure"/> left unmeasured: <c>&lt;phase&gt;: &lt;reason&gt;</c>.</summary>
+    private static AllocationEvidence NotMeasured(PhaseFailure failure) => new(null, $"{failure.Phase}: {failure.Reason}");
+
     /// <summary>Runs one child through the launcher, in the repository, with the candidate's environment.</summary>
     private static ChildProcessResult Launch(
         RunContext context,
@@ -960,6 +1036,9 @@ public static partial class SelectionRun
 
     [GeneratedRegex(@"^(?<engine>\S+): (?<source>steady-[0-9]+) step (?<step>[0-9]+) faulted: (?<fault>.+)$", RegexOptions.CultureInvariant)]
     private static partial Regex FaultedLine();
+
+    [GeneratedRegex(@"^(?<engine>\S+): (?<bytes>[0-9]+) bytes over (?<steps>[0-9]+) steps of (?<source>steady-[0-9]+) after (?<warmup>[0-9]+) warm-up steps, (?<rejections>[0-9]+) rejections$", RegexOptions.CultureInvariant)]
+    private static partial Regex AllocationLine();
 
     [GeneratedRegex(@"^streams record: (?<stream>[a-z0-9-]+): step (?<step>[0-9]+) faulted: (?<fault>.+)$", RegexOptions.CultureInvariant)]
     private static partial Regex RecordFaultedLine();

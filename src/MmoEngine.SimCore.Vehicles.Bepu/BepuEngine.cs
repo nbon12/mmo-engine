@@ -51,6 +51,18 @@ namespace MmoEngine.SimCore.Vehicles.Bepu;
 /// frees, and may be called more than once.
 /// </para>
 /// <para>
+/// <b>Allocation</b> (FR-025, research R17, tasks.md T105): every buffer is sized at <see cref="Load"/>, from the
+/// configuration's <c>maxVehicles</c> and the static triangles: the simulation's capacities (one body and one island per
+/// vehicle, <see cref="ConstraintsPerVehicle"/> constraints per vehicle, one static and one shape per type), the mesh's
+/// triangles, the chassis compound's child, the vehicle IDs and body handles, and the pool itself, which
+/// <see cref="Load"/>'s sizing step fills: one <c>Timestep</c> of <c>maxVehicles</c> chassis packed so every neighbour
+/// overlaps, then cleared. Bepu's pool grows its own managed block and free-slot tables whenever a step takes more of
+/// a buffer size than any step before it, which a new pairing of solver batch and contact type does; after the sizing
+/// step, the pool's free slots hold what a world of the configured vehicles takes. <see cref="Load"/> and
+/// <see cref="Begin"/> may allocate; <see cref="Step"/> clears and rebuilds into those capacities and, once warmed up,
+/// allocates no managed memory, which <c>VehicleStepAllocationTests</c> measures.
+/// </para>
+/// <para>
 /// Refusals and faults carry the adapter's own detail codes: <see cref="EngineResultCode.LoadRefused"/> with
 /// <see cref="NonFiniteTriangleDetail"/> from <see cref="Load"/>, and with <see cref="NotLoadedDetail"/>,
 /// <see cref="TooManyVehiclesDetail"/> or <see cref="VehicleIdsDetail"/> from <see cref="Begin"/>; and
@@ -96,7 +108,25 @@ public sealed class BepuEngine : IVehicleEngine
     /// <summary>The constraints the simulation is first sized for per vehicle, the core's contact capacity per vehicle.</summary>
     private const int ConstraintsPerVehicle = 8;
 
+    /// <summary>
+    /// The sizing step's lattice spacing, in chassis half-extents per axis: 1.5, so neighbouring boxes 2 half-extents wide
+    /// overlap by a quarter of their width on every axis.
+    /// </summary>
+    private const float SizingSpacing = 1.5f;
+
     private static readonly EngineResult Ok = new(EngineResultCode.Ok, 0);
+
+    /// <summary>
+    /// The sizing step's chassis orientations, in turn: the identity and 45 degrees about X, Y and Z, so packed boxes
+    /// meet face to face, edge to face and corner to face and their manifolds take every contact count.
+    /// </summary>
+    private static readonly Quaternion[] SizingOrientations =
+    [
+        Quaternion.Identity,
+        new(0.38268343f, 0f, 0f, 0.9238795f),
+        new(0f, 0.38268343f, 0f, 0.9238795f),
+        new(0f, 0f, 0.38268343f, 0.9238795f),
+    ];
 
     private BufferPool? _pool;
     private Simulation? _simulation;
@@ -130,8 +160,10 @@ public sealed class BepuEngine : IVehicleEngine
     /// <summary>
     /// Releases any earlier simulation and pool, then builds this world's: a <see cref="BufferPool"/>, a
     /// <see cref="Simulation"/> sized for the configuration's <c>maxVehicles</c>, the static <see cref="Mesh"/> of
-    /// <paramref name="triangles"/> (the core's kept triangles, in triangle-ID order) and the chassis shape. Discards any
-    /// bodies, so a later <see cref="Step"/> needs a new <see cref="Begin"/>.
+    /// <paramref name="triangles"/> (the core's kept triangles, in triangle-ID order), the chassis shape, and the vehicle
+    /// IDs and body handles for <c>maxVehicles</c>; then sizes the pool with one step of <c>maxVehicles</c> packed chassis
+    /// (the sizing step, tasks.md T105). Discards any bodies, so a later <see cref="Step"/> needs a new
+    /// <see cref="Begin"/>.
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="config"/> is null.</exception>
     public EngineResult Load(ReadOnlySpan<StaticTriangle> triangles, CompiledVehicleConfig config)
@@ -222,9 +254,16 @@ public sealed class BepuEngine : IVehicleEngine
             },
         };
 
+        if (_ids.Length < maxVehicles)
+        {
+            _ids = new uint[maxVehicles];
+            _handles = new BodyHandle[maxVehicles];
+        }
+
         _maxVehicles = maxVehicles;
         _pool = pool;
         _simulation = simulation;
+        SizePool(simulation, config);
         return Ok;
     }
 
@@ -254,12 +293,7 @@ public sealed class BepuEngine : IVehicleEngine
             previous = id;
         }
 
-        if (_ids.Length < vehicleIds.Length)
-        {
-            _ids = new uint[vehicleIds.Length];
-            _handles = new BodyHandle[vehicleIds.Length];
-        }
-
+        // Load sized the IDs and handles for maxVehicles, which the count was checked against.
         vehicleIds.CopyTo(_ids);
         _count = vehicleIds.Length;
         _begun = true;
@@ -335,19 +369,7 @@ public sealed class BepuEngine : IVehicleEngine
     /// </summary>
     private void Rebuild(Simulation simulation, ReadOnlySpan<VehicleBody> bodies)
     {
-        simulation.Clear();
-        simulation.NarrowPhase.PairCache.Mapping.Clear();
-
-        var shapes = simulation.Shapes;
-        if (_hasMesh)
-        {
-            var meshIndex = shapes.Add(_mesh);
-            simulation.Statics.Add(new StaticDescription(new Vector3(0f, 0f, 0f), Quaternion.Identity, meshIndex));
-        }
-
-        _compound.Children[0].ShapeIndex = shapes.Add(_chassis);
-        var chassisIndex = shapes.Add(_compound);
-        var collidable = new CollidableDescription(chassisIndex, ContinuousDetection.Continuous());
+        var collidable = ClearAndAddShapes(simulation);
         var activity = new BodyActivityDescription(SleepThreshold);
         for (var i = 0; i < _count; i++)
         {
@@ -360,6 +382,66 @@ public sealed class BepuEngine : IVehicleEngine
                 activity);
             _handles[i] = simulation.Bodies.Add(description);
         }
+    }
+
+    /// <summary>
+    /// The first half of every rebuild: clear the simulation and the pair cache's mapping, then re-add the mesh and its
+    /// static, the chassis box and the chassis compound, and return the chassis's collidable.
+    /// </summary>
+    private CollidableDescription ClearAndAddShapes(Simulation simulation)
+    {
+        simulation.Clear();
+        simulation.NarrowPhase.PairCache.Mapping.Clear();
+
+        var shapes = simulation.Shapes;
+        if (_hasMesh)
+        {
+            var meshIndex = shapes.Add(_mesh);
+            simulation.Statics.Add(new StaticDescription(new Vector3(0f, 0f, 0f), Quaternion.Identity, meshIndex));
+        }
+
+        _compound.Children[0].ShapeIndex = shapes.Add(_chassis);
+        var chassisIndex = shapes.Add(_compound);
+        return new CollidableDescription(chassisIndex, ContinuousDetection.Continuous());
+    }
+
+    /// <summary>
+    /// The sizing step (FR-025, research R17, tasks.md T105): one <c>Timestep</c> of <c>maxVehicles</c> chassis packed in
+    /// a lattice of <see cref="SizingSpacing"/> times their half-extents, so each overlaps every neighbour (face, edge and
+    /// corner), in <see cref="SizingOrientations"/>, from the mesh's origin up; then everything is cleared. The pool keeps
+    /// what that step took, the type batches of every contact count in as many solver batches as a packed vehicle has
+    /// neighbours, so a step of the world's vehicles takes its buffers from the pool's free slots and never grows it.
+    /// Nothing else survives: every <see cref="Step"/> clears and rebuilds first.
+    /// </summary>
+    private void SizePool(Simulation simulation, CompiledVehicleConfig config)
+    {
+        var collidable = ClearAndAddShapes(simulation);
+        var activity = new BodyActivityDescription(SleepThreshold);
+        var maxVehicles = config.MaxVehicles;
+        var side = 1;
+        while (side * side * side < maxVehicles)
+        {
+            side++;
+        }
+
+        var half = config.ChassisHalfExtents;
+        var spacing = new Vector3(half.X * SizingSpacing, half.Y * SizingSpacing, half.Z * SizingSpacing);
+        var orientations = SizingOrientations;
+        for (var k = 0; k < maxVehicles; k++)
+        {
+            var position = new Vector3(k % side * spacing.X, k / side % side * spacing.Y, k / (side * side) * spacing.Z);
+            var description = BodyDescription.CreateDynamic(
+                new RigidPose(position, orientations[k % orientations.Length]),
+                default(BodyVelocity),
+                _inertia,
+                collidable,
+                activity);
+            simulation.Bodies.Add(description);
+        }
+
+        simulation.Timestep(config.SubstepLength);
+        simulation.Clear();
+        simulation.NarrowPhase.PairCache.Mapping.Clear();
     }
 
     /// <summary>Disposes any simulation, clears any pool and forgets the shapes and bodies built from them.</summary>

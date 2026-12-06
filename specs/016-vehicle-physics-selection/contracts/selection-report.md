@@ -17,7 +17,8 @@ next candidate (FR-021); a phase is skipped only when an earlier phase's status 
 mode, and the skipped phases are listed. A server-side phase whose child crashes, cannot be read or runs
 past its timeout is that phase's reason, never the run's: its checks are `NotRun` with that reason, and the
 candidate gets `BuildNotRun` `{build: "server", reason: "<phase>: <what happened>"}` in every mode, so it is
-NotBuilt rather than judged on checks that did not run (tasks.md T078).
+NotBuilt rather than judged on checks that did not run (tasks.md T078). The zero-allocation evidence (phase 6)
+is the exception: it decides no status, so its child's failure is only the evidence's reason (tasks.md T105).
 
 1. **Fit check** (Rapier only, FR-030; [Fit check](#fit-check)). Criterion (c)'s scan is written to
    Rapier's `license` entry, so its blocked components are LicenseNotAllowed reasons too.
@@ -36,7 +37,14 @@ NotBuilt rather than judged on checks that did not run (tasks.md T078).
 5. **Lock test** (scenario 12): `simcore vehicles lockcount` in a child process, under `LD_PRELOAD` for a
    native engine, on the instrumented copy for Bepu (research R16).
 6. **Zero-allocation evidence**: the managed bytes per 1,000 warmed steps, per candidate (FR-025; the
-   gating test is the vehicles test project's).
+   gating test is the vehicles test project's): `simcore vehicles allocation --engine <engine>`, with the
+   candidate's `--fault`, in a child process with the candidate's environment, one window of 1,000 steps of
+   `steady-8` at 30 Hz after 300 warm-up steps on the engine's server build
+   ([vehicles-cli.md](vehicles-cli.md#vehicles-commands)), read into `allocation.bytesPer1000Steps` (the count
+   scaled to 1,000 steps, rounded up). FR-037 has no allocation row, so this phase never decides a status: a
+   step fault (`allocation evidence: steady-8 step <s> faulted: <code> at <path>`), or a child that exits
+   otherwise than 0 or 1, cannot be read or runs past 15 minutes (`allocation evidence: <what happened>`),
+   makes `allocation` `{bytesPer1000Steps: null, reason}` and nothing else (tasks.md T105).
 7. **Agreement per mode**: `simcore agreement prepare --engine`, the required builds' runners, and
    `simcore agreement compare` with that mode's `--require` set.
 8. **Windowed runs and divergence** per required build and mode (US5, research R23).
@@ -289,7 +297,7 @@ tasks.md T183a's run (`made`, `threads` and `sameHashes`); its `documented` is r
 | `statuses[]` | one per mode: the status (FR-037), every reason `{code, details}`, one result per required build of the mode (`Match`, `Diverged` or `NotRun`, a `NotRun` with its `reason`) with the streams compared on that build (`streams: {named, generated}`, both 0 for `NotRun`; SC-001), and the browser reset result per required build |
 | `divergence[]` | per mode, required build and stream: maxima, p99s, their step and vehicle, the window in steps, and the verdict; one result for each stream the build compared (its `streams.named` plus `streams.generated`), since the decision rule's NonExact branch requires a result for every stream compared on every required build |
 | `server` | the benchmarks at 1, 16, 64 and 256 vehicles, `label: "measurement"`; Bepu's carries `vectorPin`; null for a candidate or fixture whose benchmarks did not run (Rapier NotTested, or every mode decided before the measurement phase) |
-| `browser[]` | per mode: `produced` and its `reason`; download added (raw, Brotli, gzip); startup over 10 cold starts; step cost in `node` and `chromium-worker` at 1, 16 and 64 vehicles, `meanMicros` and `p99Micros` with three decimals; an unmeasured mode is `produced` false with its `reason`, `download` and `startup` null and `stepCost` empty (or null) |
+| `browser[]` | per mode: `produced` and its `reason`; download added (raw, Brotli, gzip); startup over 10 cold starts; step cost in `node` and `chromium-worker` at 1, 16 and 64 vehicles, `meanMicros` and `p99Micros` with three decimals; an unmeasured mode is `produced` false with its `reason`, `download` and `startup` null and `stepCost` empty (or null); a mode the run has no measurement of is unmeasured with `the measurement phase gave no result for this mode`. Until tasks.md T170 adds the measurement phase, `select run` writes `server` null and every mode unmeasured with `the measurement phase is not built yet`, or with `skipped: <status> decides every mode` when the earlier phases decide every mode |
 | `parallelEvidence` | FR-027's evidence, for every candidate and fixture: `documented` (with its `citation`), `made`, and when made `threads` [1, 4] and `sameHashes`, else the `reason` it was not made; the record copies it into `evidence.parallelPhases` |
 | `vectorPin` | Bepu only: the setting from its pin file and its server-wide effect (research R8); null for every other candidate and the fixtures; the record copies it into `evidence.bepuVectorPin` |
 | `fixtureInputs[]` | one per status input the run evaluated, in name order: `{input, statuses}`, `statuses` shaped as a candidate's; empty when the run was given none. `vehicles select check-fixtures` compares each with its input's `expected.json`; the decision never reads it |
@@ -390,16 +398,22 @@ report with every divergence result is larger than a measurement report. It chec
 - each status consistent with its reasons under the table's order (a Qualified status has no reason; a
   status matches the first reason's row);
 - every measurement labelled with the runner class, the build mode and the engine identity; a missing
-  measurement has a reason (US4 scenario 5; tasks.md T104 settles the lines, T106 adds the rules): a `server` that
-  is not null has a benchmark at each of 1, 16, 64 and 256 vehicles
-  (`candidates[i].server.vehicleCounts: has no benchmark at 1 vehicle`, `… at 16 vehicles`); `browser[]` has an
-  entry for every mode (`candidates[i].browser: has no aot entry`, one line per mode missing), each with its `mode`;
+  measurement has a reason (US4 scenario 5; tasks.md T104 settles the lines, T106 adds the rules): `server` is
+  present, null or an object; one that is not null has `label: "measurement"`, a benchmark at each of 1, 16, 64 and
+  256 vehicles and no other count, each once
+  (`candidates[i].server.vehicleCounts: has no benchmark at 1 vehicle`, `… at 16 vehicles`), each benchmark's
+  `worldStep` and `vehicleStep` `meanNs` and `p99Ns` at least 0, and Bepu's its `vectorPin`
+  (`candidates[0].server.vectorPin: is required for bepu`; absent or null for every other entry); `browser[]`, when
+  present, has an entry for every mode, once each and in mode order
+  (`candidates[i].browser: has no aot entry`, one line per mode missing), each with its `mode` and `produced`;
   a produced mode has its `download` and `startup` (`candidates[i].browser[j].download: is required when produced is
   true`), the download's `rawBytes`, `brotliBytes` and `gzipBytes` (`… .download.gzipBytes: is required`), startup's
   `coldStarts` exactly 10 (`… .startup.coldStarts: is required`, `… .startup.coldStarts: is 9; must be 10`), and a
   `stepCost[]` entry for each runtime and vehicle count (`candidates[i].browser[j].stepCost: has no node cost at
-  16 vehicles`, one line per runtime and count missing); an unmeasured mode
-  (`produced` false) has its `reason` (`candidates[i].browser[j].reason: is required when produced is false`);
+  16 vehicles`, one line per runtime and count missing; no other runtime or count, each once); an unmeasured mode
+  (`produced` false) has its `reason` (`candidates[i].browser[j].reason: is required when produced is false`), a
+  null `download` and `startup`, and a `stepCost` empty or null. An entry without `browser` has no browser rule
+  (tasks.md T106): the decision rule finds no browser measurement of it in any mode;
 - every reason's details present for its code;
 - every `license` target with `verdict`, `blocked[]`, `boundary[]` and `componentCount`
   (`candidates[i].license.server: missing boundary`), or null when every mode's status has a `BuildNotRun` reason
@@ -411,7 +425,7 @@ report with every divergence result is larger than a measurement report. It chec
 - `streams` on every required build's result;
 - a non-negative `seconds` on every `builds[]` entry that ran, and null on one that did not;
 - every `browser[]` measurement a produced mode gives at least 0: each `stepCost[]` entry's `meanMicros` and
-  `p99Micros`, and `download.rawBytes`, `brotliBytes` and `gzipBytes`
+  `p99Micros`, `download.rawBytes`, `brotliBytes` and `gzipBytes`, and `startup.totalMs.median` and `p90`
   (`candidates[i].browser[j].download.brotliBytes: is -1; must be at least 0`; tasks.md T106 adds it with the
   `browser[]` members, and the decision rule also refuses a value below 0 it reads, decision-record.md);
 - `fingerprint` present, consistent with the top-level fingerprints and each candidate's identity, its

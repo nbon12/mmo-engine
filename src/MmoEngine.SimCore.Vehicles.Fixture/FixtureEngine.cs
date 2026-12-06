@@ -13,9 +13,10 @@ namespace MmoEngine.SimCore.Vehicles.Fixture;
 /// </summary>
 /// <remarks>
 /// <para>
-/// <see cref="Load"/> indexes the core's static triangles and derives <see cref="InternalSubsteps"/> from the
-/// configured top speed and contact tolerance; <see cref="Begin"/> takes the world's vehicle IDs and sizes the
-/// contact buffers; <see cref="Step"/> runs <see cref="FixtureModel"/> over the bodies it is given. Nothing a
+/// <see cref="Load"/> indexes the core's static triangles, derives <see cref="InternalSubsteps"/> from the
+/// configured top speed and contact tolerance, and sizes every per-vehicle and contact buffer from the
+/// configuration's <c>maxVehicles</c> (tasks.md T105); <see cref="Begin"/> takes the world's vehicle IDs into those
+/// buffers; <see cref="Step"/> runs <see cref="FixtureModel"/> over the bodies it is given. Nothing a
 /// <see cref="Step"/> computes survives it: the bodies cross in and out whole and every buffer is rewritten
 /// before it is read, so the fixture is stateless by construction (its history-free mode, research R5) and two
 /// instances given the same inputs give the same bits. Only the three faults below keep state, which is what each
@@ -161,9 +162,9 @@ public sealed class FixtureEngine : IVehicleEngine
     public int LastStepThreadId { get; private set; }
 
     /// <summary>
-    /// Indexes <paramref name="triangles"/> (the core's kept triangles, in triangle-ID order) and derives the
-    /// internal substep count from <paramref name="config"/>. Discards any bodies, so a later <see cref="Step"/>
-    /// needs a new <see cref="Begin"/>.
+    /// Indexes <paramref name="triangles"/> (the core's kept triangles, in triangle-ID order), derives the
+    /// internal substep count from <paramref name="config"/> and sizes the per-vehicle buffers for its
+    /// <c>maxVehicles</c>. Discards any bodies, so a later <see cref="Step"/> needs a new <see cref="Begin"/>.
     /// </summary>
     /// <exception cref="ArgumentNullException"><paramref name="config"/> is null.</exception>
     public EngineResult Load(ReadOnlySpan<StaticTriangle> triangles, CompiledVehicleConfig config)
@@ -185,6 +186,14 @@ public sealed class FixtureEngine : IVehicleEngine
         }
 
         _model = new FixtureModel(triangles, config, Fault);
+        var maxVehicles = config.MaxVehicles;
+        if (_ids.Length < maxVehicles)
+        {
+            _ids = new uint[maxVehicles];
+            _lastVelocity = new Vec3[maxVehicles];
+            _lastDrive = new float[maxVehicles];
+        }
+
         _driveAcceleration = config.DriveForce / config.MassKg;
         _brakeDeceleration = config.BrakeDeceleration;
         return Ok;
@@ -217,13 +226,7 @@ public sealed class FixtureEngine : IVehicleEngine
             previous = id;
         }
 
-        if (_ids.Length < vehicleIds.Length)
-        {
-            _ids = new uint[vehicleIds.Length];
-            _lastVelocity = new Vec3[vehicleIds.Length];
-            _lastDrive = new float[vehicleIds.Length];
-        }
-
+        // Load sized the buffers for maxVehicles, which the count was checked against, so Begin allocates nothing.
         vehicleIds.CopyTo(_ids);
         _count = vehicleIds.Length;
         model.Begin(_count);

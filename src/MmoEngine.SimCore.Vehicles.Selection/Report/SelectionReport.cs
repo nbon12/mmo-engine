@@ -59,3 +59,66 @@ public sealed class SelectionReport
 
     private static bool IsFixture(CandidateResult result) => string.Equals(result.Engine, EngineCatalog.Fixture, StringComparison.Ordinal);
 }
+
+/// <summary>
+/// A candidate's or fixture's server benchmarks, the report's <c>server</c> (contracts/selection-report.md, Fields and
+/// Measurements; FR-023; tasks.md T106): <c>label: "measurement"</c> and one benchmark per vehicle count of
+/// <see cref="Counts"/>; Bepu's carries its <see cref="VectorPin"/>, every other's none. A candidate whose benchmarks did
+/// not run has a null <c>server</c>, never one of these.
+/// </summary>
+/// <param name="VehicleCounts">One benchmark per vehicle count, in count order.</param>
+/// <param name="VectorPin">Bepu's vector pin (research R8); null for every other candidate and the fixtures.</param>
+public sealed record ServerMeasurement(IReadOnlyList<ServerBenchmark> VehicleCounts, string? VectorPin)
+{
+    /// <summary>The <c>label</c> every server measurement carries.</summary>
+    public const string Label = "measurement";
+
+    /// <summary>The vehicle counts the server benchmarks run (FR-023): 1, 16, 64 and 256.</summary>
+    public static IReadOnlyList<int> Counts { get; } = [1, 16, 64, 256];
+}
+
+/// <summary>One server benchmark (a <c>server.vehicleCounts[]</c> item): its vehicle count, a world step's and a vehicle step's time.</summary>
+public sealed record ServerBenchmark(int Vehicles, StepTime WorldStep, StepTime VehicleStep);
+
+/// <summary>A step's mean and p99 in nanoseconds (<c>worldStep</c>, <c>vehicleStep</c>: <c>{meanNs, p99Ns}</c>).</summary>
+public readonly record struct StepTime(double MeanNs, double P99Ns);
+
+/// <summary>
+/// One mode's browser measurement, a <c>browser[]</c> entry (contracts/selection-report.md, Fields and Measurements;
+/// FR-024; tasks.md T106): a produced mode's <see cref="Download"/>, <see cref="Startup"/> over
+/// <see cref="ColdStarts"/> cold starts and <see cref="StepCosts"/>, one per runtime of <see cref="Runtimes"/> and vehicle
+/// count of <see cref="Counts"/>; or an unmeasured mode (<see cref="Unmeasured"/>), <c>produced</c> false with its
+/// <see cref="Reason"/>, no download, no startup and no step cost.
+/// </summary>
+/// <param name="Mode">The build mode.</param>
+/// <param name="Produced">Whether the mode was measured.</param>
+/// <param name="Reason">Why an unmeasured mode was not measured; null for a produced one.</param>
+/// <param name="Download">A produced mode's download added; null for an unmeasured one.</param>
+/// <param name="Startup">A produced mode's startup; null for an unmeasured one.</param>
+/// <param name="StepCosts">A produced mode's <c>stepCost[]</c>, in runtime and then vehicle-count order; empty for an unmeasured one.</param>
+public sealed record BrowserMeasurement(string Mode, bool Produced, string? Reason, DownloadSize? Download, StartupTime? Startup, IReadOnlyList<StepCost> StepCosts)
+{
+    /// <summary>The cold starts a produced mode's startup is measured over.</summary>
+    public const int ColdStarts = 10;
+
+    /// <summary>The runtimes a produced mode's step cost is measured in, in the report's order.</summary>
+    public static IReadOnlyList<string> Runtimes { get; } = ["chromium-worker", "node"];
+
+    /// <summary>The vehicle counts a produced mode's step cost is measured at (FR-024): 1, 16 and 64.</summary>
+    public static IReadOnlyList<int> Counts { get; } = [1, 16, 64];
+
+    /// <summary><paramref name="mode"/> unmeasured with <paramref name="reason"/> (FR-024: named with its reason).</summary>
+    public static BrowserMeasurement Unmeasured(string mode, string reason) => new(mode, false, reason, null, null, []);
+}
+
+/// <summary>A produced mode's download added, in bytes: raw, Brotli and gzip (<c>download</c>).</summary>
+public sealed record DownloadSize(long RawBytes, long BrotliBytes, long GzipBytes);
+
+/// <summary>A produced mode's startup (<c>startup</c>): its cold starts and the median and p90 of their total, in milliseconds.</summary>
+public sealed record StartupTime(int ColdStarts, decimal MedianMs, decimal P90Ms);
+
+/// <summary>
+/// One step cost of a produced mode (a <c>stepCost[]</c> item): its runtime, its vehicle count, and the mean and p99 of a
+/// step in microseconds, which the report writes with three decimals.
+/// </summary>
+public sealed record StepCost(string Runtime, int Vehicles, decimal MeanMicros, decimal P99Micros);

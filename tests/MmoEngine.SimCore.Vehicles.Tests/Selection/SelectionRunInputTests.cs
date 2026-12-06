@@ -78,8 +78,9 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// agreement runner (this process carries Bepu's vector pin), the production child-process launcher, and outcome files
 /// that this class writes with
 /// the fingerprint <c>EngineIdentityFingerprint.Compute</c> gives at test time for <c>fixture</c>'s pin file, never a
-/// committed value. Its launcher starts no server-checks or lock-test child for <c>bepu</c>, <c>jolt</c> or <c>rapier</c>
-/// (each answers exit 2, so those phases are their <c>BuildNotRun</c>): real engines' verdicts are evidence, never a test
+/// committed value. Its launcher starts no server-checks, lock-test or allocation-evidence child for <c>bepu</c>,
+/// <c>jolt</c> or <c>rapier</c> (each answers exit 2, so the first two phases are their <c>BuildNotRun</c> and the
+/// allocation evidence is null with its reason): real engines' verdicts are evidence, never a test
 /// assertion (tasks.md, test conventions), and Bepu's checks take minutes. The fixture's builds add no component beyond
 /// the core's own, so its license phase gives no reason when <c>--publish</c> holds only the outcome files; only the
 /// <c>license-gpl-transitive</c> input, whose files replace the scan's, is LicenseBlocked.
@@ -1783,8 +1784,8 @@ public sealed record SelectionRunInputOutcome(
 /// <see cref="SelectionRunInputTests"/>' shared run, made once, on first use: the selection run of the default candidates
 /// (<c>bepu</c>, <c>jolt</c>, <c>rapier</c>, <c>fixture</c>, <c>fixture-perturbed</c>) with every phase,
 /// <c>--status-inputs</c> the committed <c>simcore/vehicles/fixtures/statuses/</c>, the in-process agreement runner, the
-/// production child-process launcher behind a recorder that starts no server-checks or lock-test child for <c>bepu</c>,
-/// <c>jolt</c> or <c>rapier</c>, and outcome files <c>Built</c> with the fixture's fingerprint computed at test time. Its
+/// production child-process launcher behind a recorder that starts no server-checks, lock-test or allocation-evidence
+/// child for <c>bepu</c>, <c>jolt</c> or <c>rapier</c>, and outcome files <c>Built</c> with the fixture's fingerprint computed at test time. Its
 /// report path (<c>--out</c>) is a file of its directory, so the run writes and validates its report and exits as
 /// <c>vehicles select run</c> does; the tests read the report it made (<c>SelectionRunResult.Report</c>) and check the
 /// written one. Its work directory is a <see cref="TempDirectories"/> directory, deleted with the fixture.
@@ -1810,7 +1811,7 @@ public sealed class SelectionRunInputRun : IDisposable
         var publish = _directory.Combine("publish");
         SelectionRunInputTests.WriteBuiltOutcomes(engines, publish, fingerprint);
         string[] realCandidates = [EngineCatalog.Bepu, EngineCatalog.Jolt, EngineCatalog.Rapier];
-        string[] serverSidePhases = [SelectionRun.ServerChecksPhase, SelectionRun.LockTestPhase];
+        string[] serverSidePhases = [SelectionRun.ServerChecksPhase, SelectionRun.LockTestPhase, SelectionRun.AllocationEvidencePhase];
         var launcher = new SelectionRunInputTests.Launcher(
             new ChildProcessLauncher(),
             request => Array.IndexOf(realCandidates, request.Candidate) >= 0 && Array.IndexOf(serverSidePhases, request.Phase) >= 0);

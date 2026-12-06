@@ -45,9 +45,10 @@ namespace MmoEngine.SimCore.Vehicles.Fixture;
 /// then q normalised.</description></item>
 /// </list>
 /// <para>
-/// Its static index and every scratch buffer are allocated by the constructor (at <c>Load</c>) and by
-/// <see cref="Begin"/>; a step allocates nothing, and every buffer is written before it is read, so nothing
-/// survives from one step to the next.
+/// Its static index and every scratch buffer are world-owned and allocated by the constructor, at <c>Load</c>, from
+/// the static triangles and the configuration's <c>maxVehicles</c> (tasks.md T105): the per-body axes, eight corner
+/// contacts per body and one contact per pair of bodies. <see cref="Begin"/> and a step allocate nothing, and every
+/// buffer is written before it is read, so nothing survives from one step to the next.
 /// </para>
 /// <para>
 /// The model faults of the fault table that need no history act here (data-model.md, Fixture engine and fault
@@ -188,11 +189,11 @@ internal sealed class FixtureModel
     private readonly int[] _candidates = new int[QueryCandidates];
     private readonly Vec3[] _corners = new Vec3[CornerCount];
     private readonly Vec3[] _ends = new Vec3[CornerCount];
-    private Vec3[] _right = [];
-    private Vec3[] _up = [];
-    private Vec3[] _forward = [];
-    private StaticContact[] _staticContacts = [];
-    private PairContact[] _pairContacts = [];
+    private readonly Vec3[] _right;
+    private readonly Vec3[] _up;
+    private readonly Vec3[] _forward;
+    private readonly StaticContact[] _staticContacts;
+    private readonly PairContact[] _pairContacts;
     private int _staticCount;
     private int _pairCount;
     private int _bodyCount;
@@ -223,6 +224,15 @@ internal sealed class FixtureModel
         _boundingRadius = SimMath.Sqrt(((half.X * half.X) + (reachY * reachY)) + (half.Z * half.Z));
         MaxVehicles = config.MaxVehicles;
         InternalSubsteps = InternalSubstepsFor(config);
+
+        // The per-body buffers, for the most bodies a world holds: three axes and eight corner contacts per body, and
+        // one contact per pair (256 vehicles, the configuration's ceiling, give 32,640 pairs).
+        var maxVehicles = config.MaxVehicles;
+        _right = new Vec3[maxVehicles];
+        _up = new Vec3[maxVehicles];
+        _forward = new Vec3[maxVehicles];
+        _staticContacts = new StaticContact[checked(maxVehicles * CornerCount)];
+        _pairContacts = new PairContact[checked((maxVehicles * (maxVehicles - 1)) / 2)];
 
         _faces = new Face[triangles.Length];
         var minX = float.PositiveInfinity;
@@ -341,23 +351,16 @@ internal sealed class FixtureModel
         return count < 1 ? 1 : count;
     }
 
-    /// <summary>Sizes the per-body and contact buffers for <paramref name="count"/> bodies.</summary>
+    /// <summary>
+    /// Takes the world's body count, at most <see cref="MaxVehicles"/>, which the constructor's buffers already hold, so it
+    /// allocates nothing.
+    /// </summary>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="count"/> is negative or above <see cref="MaxVehicles"/>.</exception>
     public void Begin(int count)
     {
+        ArgumentOutOfRangeException.ThrowIfNegative(count);
+        ArgumentOutOfRangeException.ThrowIfGreaterThan(count, MaxVehicles);
         _bodyCount = count;
-        if (_right.Length < count)
-        {
-            _right = new Vec3[count];
-            _up = new Vec3[count];
-            _forward = new Vec3[count];
-            _staticContacts = new StaticContact[checked(count * CornerCount)];
-        }
-
-        var pairs = checked((count * (count - 1)) / 2);
-        if (_pairContacts.Length < pairs)
-        {
-            _pairContacts = new PairContact[pairs];
-        }
     }
 
     /// <summary>

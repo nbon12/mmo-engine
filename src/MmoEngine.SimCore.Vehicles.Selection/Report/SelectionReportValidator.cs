@@ -29,9 +29,14 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// every mode; each <c>builds[]</c> entry's <c>seconds</c>; <c>parallelEvidence</c> and
 /// <c>vectorPin</c>; the <c>fingerprint</c> against the top-level fingerprints and each candidate's identity, its streams
 /// in path order; the <c>tieBand</c> the decision applies, from 0 to 1 as the selection configuration allows it;
-/// <c>fixtureInputs[]</c> in name order; and every enumerated value. No number is judged against a
-/// threshold (Principle VI). The members tasks.md T106 and T113 add (<c>server</c>, <c>browser</c>, <c>divergence</c>)
-/// are not read until those tasks add their rules.
+/// <c>fixtureInputs[]</c> in name order; and every enumerated value. The measurements (tasks.md T106; US4 scenario 5,
+/// FR-023, FR-024): a <c>server</c>, null or <c>label: "measurement"</c> with one benchmark per vehicle count 1, 16, 64
+/// and 256 and Bepu's <c>vectorPin</c>; and <c>browser[]</c>, one entry per mode in mode order, a produced mode with its
+/// <c>download</c>, its <c>startup</c> over exactly 10 cold starts and a <c>stepCost[]</c> entry per runtime and vehicle
+/// count, an unmeasured one with its <c>reason</c>; every step cost and download size at least 0. An entry without
+/// <c>browser</c> has no browser rule (tasks.md T104, T106): the decision rule finds no browser measurement of it in any
+/// mode, as the fixture pair's <c>vehicles decide</c> case without browser numbers has it. No number is judged against a
+/// threshold (Principle VI). The member tasks.md T113 adds (<c>divergence</c>) is not read until that task adds its rules.
 /// </para>
 /// <para>
 /// A candidate's <c>identity.release</c> and <c>identity.fingerprint</c> are null when its pin file is not committed
@@ -77,6 +82,15 @@ public static partial class SelectionReportValidator
     private const string LicenseScanReason = SelectionRun.LicensePhaseName + ": ";
 
     private static readonly string[] FitCheckOrder = ["c", "b", "d", "f", "a", "e"];
+
+    /// <summary>A server benchmark's step times.</summary>
+    private static readonly string[] StepTimes = ["worldStep", "vehicleStep"];
+
+    /// <summary>A produced mode's download sizes.</summary>
+    private static readonly string[] DownloadSizes = ["rawBytes", "brotliBytes", "gzipBytes"];
+
+    /// <summary>The <c>browser[]</c> members an unmeasured mode has null.</summary>
+    private static readonly string[] UnmeasuredNull = ["download", "startup"];
 
     private static readonly string[] FitCheckVerdicts = ["pass", "fail"];
 
@@ -261,6 +275,12 @@ public static partial class SelectionReportValidator
             if (ArrayOf(entry, "statuses", path + ".statuses") is { } statuses)
             {
                 ModeStatuses(statuses, path + ".statuses");
+            }
+
+            Nullable(entry, "server", path + ".server", value => Server(value, path + ".server", name));
+            if (entry.TryGetProperty("browser", out var browser))
+            {
+                Browser(browser, path + ".browser");
             }
 
             ParallelEvidence(entry, path);
@@ -822,6 +842,267 @@ public static partial class SelectionReportValidator
                 }
             }
         }
+
+        /// <summary>
+        /// A <c>server</c> that is not null: <c>label: "measurement"</c>, one benchmark per vehicle count of FR-023 (1, 16, 64
+        /// and 256), each a world step's and a vehicle step's mean and p99 of at least 0, and Bepu's <c>vectorPin</c>.
+        /// </summary>
+        private void Server(JsonElement server, string path, string name)
+        {
+            Text(server, "label", path + ".label", v => v == ServerMeasurement.Label, $"must be {Quoted(ServerMeasurement.Label)}");
+            if (ArrayOf(server, "vehicleCounts", path + ".vehicleCounts") is { } benchmarks)
+            {
+                var counts = new List<int>();
+                Items(benchmarks, path + ".vehicleCounts", ["vehicles", "worldStep", "vehicleStep"], (item, at) =>
+                {
+                    if (VehicleCount(item, at, ServerMeasurement.Counts) is { } count)
+                    {
+                        counts.Add(count);
+                    }
+
+                    foreach (var step in StepTimes)
+                    {
+                        if (item.TryGetProperty(step, out _) && Object(item, step, $"{at}.{step}") is { } time)
+                        {
+                            AtLeastZero(time, "meanNs", $"{at}.{step}.meanNs");
+                            AtLeastZero(time, "p99Ns", $"{at}.{step}.p99Ns");
+                        }
+                    }
+                });
+                Each(counts, ServerMeasurement.Counts, path + ".vehicleCounts", count => $"benchmark at {Vehicles(count)}");
+            }
+
+            var hasPin = server.TryGetProperty("vectorPin", out var pin) && pin.ValueKind != JsonValueKind.Null;
+            if (name == EngineCatalog.Bepu)
+            {
+                if (!hasPin)
+                {
+                    Problems.Add($"{path}.vectorPin: is required for {EngineCatalog.Bepu}");
+                }
+                else if (pin.ValueKind != JsonValueKind.String || pin.GetString()!.Trim().Length == 0)
+                {
+                    Problems.Add($"{path}.vectorPin: is {Shown(pin)}; must be the pin the benchmarks ran with");
+                }
+            }
+            else if (hasPin)
+            {
+                Problems.Add($"{path}.vectorPin: is {Shown(pin)}; must be absent or null for {name}");
+            }
+        }
+
+        /// <summary>
+        /// <c>browser[]</c>: one entry per mode, in mode order, each with its <c>mode</c> and <c>produced</c>. A produced mode
+        /// has its <c>download</c> (raw, Brotli and gzip bytes, each at least 0), its <c>startup</c> over exactly 10 cold
+        /// starts, and one <c>stepCost[]</c> entry per runtime and vehicle count, each <c>meanMicros</c> and <c>p99Micros</c>
+        /// at least 0; an unmeasured one has its <c>reason</c>, a null <c>download</c> and <c>startup</c>, and no step cost.
+        /// </summary>
+        private void Browser(JsonElement browser, string path)
+        {
+            if (browser.ValueKind != JsonValueKind.Array)
+            {
+                Problems.Add($"{path}: must be an array");
+                return;
+            }
+
+            var modes = new List<string>();
+            var index = 0;
+            foreach (var entry in browser.EnumerateArray())
+            {
+                var at = Index(path, index++);
+                if (entry.ValueKind != JsonValueKind.Object)
+                {
+                    Problems.Add($"{at}: must be an object");
+                    continue;
+                }
+
+                if (Enum(entry, "mode", at + ".mode", StatusTable.Modes) is { } mode)
+                {
+                    modes.Add(mode);
+                }
+
+                switch (Boolean(entry, "produced", at + ".produced"))
+                {
+                    case true:
+                        Produced(entry, at);
+                        break;
+                    case false:
+                        Unmeasured(entry, at);
+                        break;
+                    default:
+                        break;
+                }
+            }
+
+            foreach (var mode in StatusTable.Modes)
+            {
+                var count = modes.Count(m => m == mode);
+                if (count == 0)
+                {
+                    Problems.Add($"{path}: has no {mode} entry");
+                }
+                else if (count > 1)
+                {
+                    Problems.Add($"{path}: holds {mode} twice");
+                }
+            }
+
+            for (var i = 1; i < modes.Count; i++)
+            {
+                if (StatusTable.Modes.IndexOf(modes[i - 1]) > StatusTable.Modes.IndexOf(modes[i]))
+                {
+                    Problems.Add($"{path}: {modes[i - 1]} comes before {modes[i]}");
+                    break;
+                }
+            }
+        }
+
+        /// <summary>A produced mode's <c>download</c>, <c>startup</c> and <c>stepCost[]</c>.</summary>
+        private void Produced(JsonElement entry, string path)
+        {
+            if (RequiredWhenProduced(entry, "download", path) is { } download)
+            {
+                foreach (var size in DownloadSizes)
+                {
+                    AtLeastZero(download, size, $"{path}.download.{size}");
+                }
+            }
+
+            if (RequiredWhenProduced(entry, "startup", path) is { } startup)
+            {
+                Number(startup, "coldStarts", path + ".startup.coldStarts", v => v == BrowserMeasurement.ColdStarts, "must be 10");
+                if (Object(startup, "totalMs", path + ".startup.totalMs") is { } total)
+                {
+                    AtLeastZero(total, "median", path + ".startup.totalMs.median");
+                    AtLeastZero(total, "p90", path + ".startup.totalMs.p90");
+                }
+            }
+
+            if (!entry.TryGetProperty("stepCost", out var costs) || costs.ValueKind == JsonValueKind.Null)
+            {
+                Problems.Add($"{path}.stepCost: is required when produced is true");
+                return;
+            }
+
+            var found = new List<(string Runtime, int Vehicles)>();
+            Items(costs, path + ".stepCost", ["runtime", "vehicles", "meanMicros", "p99Micros"], (item, at) =>
+            {
+                var runtime = item.TryGetProperty("runtime", out _) ? Enum(item, "runtime", at + ".runtime", BrowserMeasurement.Runtimes) : null;
+                var vehicles = VehicleCount(item, at, BrowserMeasurement.Counts);
+                if (runtime is not null && vehicles is { } count)
+                {
+                    found.Add((runtime, count));
+                }
+
+                if (item.TryGetProperty("meanMicros", out _))
+                {
+                    AtLeastZero(item, "meanMicros", at + ".meanMicros");
+                }
+
+                if (item.TryGetProperty("p99Micros", out _))
+                {
+                    AtLeastZero(item, "p99Micros", at + ".p99Micros");
+                }
+            });
+            if (costs.ValueKind != JsonValueKind.Array)
+            {
+                return;
+            }
+
+            foreach (var runtime in BrowserMeasurement.Runtimes)
+            {
+                Each(
+                    [.. found.Where(cost => cost.Runtime == runtime).Select(cost => cost.Vehicles)],
+                    BrowserMeasurement.Counts,
+                    path + ".stepCost",
+                    count => $"{runtime} cost at {Vehicles(count)}");
+            }
+        }
+
+        /// <summary>An unmeasured mode's <c>reason</c>, and no measurement beside it.</summary>
+        private void Unmeasured(JsonElement entry, string path)
+        {
+            if (!entry.TryGetProperty("reason", out var reason) || reason.ValueKind != JsonValueKind.String || reason.GetString()!.Trim().Length == 0)
+            {
+                Problems.Add($"{path}.reason: is required when produced is false");
+            }
+
+            foreach (var member in UnmeasuredNull)
+            {
+                if (entry.TryGetProperty(member, out var value) && value.ValueKind != JsonValueKind.Null)
+                {
+                    Problems.Add($"{path}.{member}: must be null when produced is false");
+                }
+            }
+
+            if (entry.TryGetProperty("stepCost", out var costs) && costs.ValueKind != JsonValueKind.Null
+                && (costs.ValueKind != JsonValueKind.Array || costs.GetArrayLength() > 0))
+            {
+                Problems.Add($"{path}.stepCost: must be empty or null when produced is false");
+            }
+        }
+
+        /// <summary>A produced mode's <paramref name="member"/> object, or null with <c>is required when produced is true</c>.</summary>
+        private JsonElement? RequiredWhenProduced(JsonElement entry, string member, string path)
+        {
+            if (!entry.TryGetProperty(member, out var value) || value.ValueKind == JsonValueKind.Null)
+            {
+                Problems.Add($"{path}.{member}: is required when produced is true");
+                return null;
+            }
+
+            if (value.ValueKind != JsonValueKind.Object)
+            {
+                Problems.Add($"{path}.{member}: must be an object");
+                return null;
+            }
+
+            return value;
+        }
+
+        /// <summary>An item's <c>vehicles</c>: one of <paramref name="counts"/>; returns it, or null.</summary>
+        private int? VehicleCount(JsonElement item, string path, IReadOnlyList<int> counts)
+        {
+            if (!item.TryGetProperty("vehicles", out var vehicles))
+            {
+                return null;
+            }
+
+            if (vehicles.ValueKind == JsonValueKind.Number && vehicles.TryGetInt32(out var count) && counts.Contains(count))
+            {
+                return count;
+            }
+
+            Problems.Add($"{path}.vehicles: is {Shown(vehicles)}; must be {OneOf([.. counts.Select(c => c.ToString(CultureInfo.InvariantCulture))])}");
+            return null;
+        }
+
+        /// <summary>
+        /// Every value of <paramref name="expected"/> once in <paramref name="found"/>: <c>has no &lt;what&gt;</c> for one
+        /// missing and <c>holds &lt;what&gt; twice</c> for one repeated, at <paramref name="path"/>, in expected order.
+        /// </summary>
+        private void Each(IReadOnlyList<int> found, IReadOnlyList<int> expected, string path, Func<int, string> what)
+        {
+            foreach (var value in expected)
+            {
+                var count = found.Count(f => f == value);
+                if (count == 0)
+                {
+                    Problems.Add($"{path}: has no {what(value)}");
+                }
+                else if (count > 1)
+                {
+                    Problems.Add($"{path}: holds {what(value)} twice");
+                }
+            }
+        }
+
+        /// <summary>A number member of at least 0: <c>is required</c> when absent, else <c>is &lt;value&gt;; must be at least 0</c>.</summary>
+        private void AtLeastZero(JsonElement parent, string name, string path) =>
+            Number(parent, name, path, v => v >= 0, "must be at least 0");
+
+        /// <summary><paramref name="count"/> vehicles as a problem names them: <c>1 vehicle</c>, <c>16 vehicles</c>.</summary>
+        private static string Vehicles(int count) =>
+            count == 1 ? "1 vehicle" : string.Create(CultureInfo.InvariantCulture, $"{count} vehicles");
 
         private void ParallelEvidence(JsonElement entry, string path)
         {

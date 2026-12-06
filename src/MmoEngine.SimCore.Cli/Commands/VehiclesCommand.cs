@@ -85,6 +85,17 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// configuration, world or assembly it cannot read.
 /// </para>
 /// <para>
+/// <c>vehicles allocation --engine &lt;engine&gt; [--steps 1000] [--warmup 300] [--vehicles 8] [--fault &lt;code&gt;]</c>
+/// (the selection's zero-allocation evidence, FR-025, tasks.md T105; <see cref="Allocation"/>) steps the same source on
+/// the engine's server build from the catalog, never an instrumented copy: <c>--warmup</c> steps, then exactly
+/// <c>--steps</c> counted steps, across which it counts the managed bytes this thread allocates
+/// (<c>GC.GetAllocatedBytesForCurrentThread</c>), and prints <c>&lt;engine&gt;: &lt;b&gt; bytes over &lt;steps&gt; steps of
+/// steady-&lt;n&gt; after &lt;warmup&gt; warm-up steps, &lt;r&gt; rejections</c>. It exits 0 when no byte was counted and 1
+/// when one was; a faulting step, a counted window with a rejection and a refusal are handled as <c>vehicles
+/// lockcount</c>'s are, its refusals printing a <c>vehicles allocation: </c> line (a native engine is refused only as
+/// the catalog refuses it, since its managed side is counted the same way).
+/// </para>
+/// <para>
 /// <c>vehicles license scan --engine &lt;engine&gt; --target server|browser --inputs &lt;dir&gt; --out &lt;inventory&gt;</c>
 /// (FR-031; contracts/license-scan.md) runs the NuGet and runtime-pack collectors of this slice on a build's outputs
 /// (<see cref="LicenseScan"/>) and writes the inventory atomically, printing <c>&lt;out&gt;: &lt;n&gt; components
@@ -102,7 +113,7 @@ namespace MmoEngine.SimCore.Cli.Commands;
 /// the vehicle agreement job's plan (FR-029, <see cref="GatePlanCommand"/>).
 /// </para>
 /// </remarks>
-internal static class VehiclesCommand
+internal static partial class VehiclesCommand
 {
     /// <summary>The <c>vehicles</c> command with its subcommands.</summary>
     public static Command Create(TextWriter stdout, TextWriter stderr, ILogger logger)
@@ -116,6 +127,7 @@ internal static class VehiclesCommand
             CreateIdentity(stdout, stderr, logger),
             CreateChecks(stdout, stderr, logger),
             CreateLockcount(stdout, stderr, logger),
+            CreateAllocation(stdout, stderr, logger),
             CreateLicense(stdout, stderr, logger),
             CreateSelect(stdout, stderr, logger),
             CreateDecide(stdout, stderr, logger),
@@ -492,29 +504,8 @@ internal static class VehiclesCommand
             return CliExitCodes.Usage;
         }
 
-        var load = SimConfigJson.Load(StreamsCommand.DefaultVehicleConfig);
-        var configErrors = load.Config is null ? load.Errors : SimConfigValidator.Errors(load.Config, load.VehicleConfig);
-        if (configErrors.Count > 0 || load.VehicleConfig is null)
+        if (!TryLoadSteadyStateInputs(LockcountName, options.Vehicles, stderr, out var config, out var vehicleConfig, out var world))
         {
-            stderr.Write($"{LockcountName}: the configuration {StreamsCommand.DefaultVehicleConfig} is invalid or has no vehicles section\n");
-            return CliExitCodes.Usage;
-        }
-
-        if (options.Vehicles > load.VehicleConfig.MaxVehicles)
-        {
-            stderr.Write(string.Create(CultureInfo.InvariantCulture, $"{LockcountName}: --vehicles {options.Vehicles}: more than vehicles.maxVehicles ({load.VehicleConfig.MaxVehicles})\n"));
-            return CliExitCodes.Usage;
-        }
-
-        if (!ContentFiles.TryLoadAll(StreamsCommand.DefaultVehicleContent, LockcountName, stderr, out var names, out var worlds))
-        {
-            return CliExitCodes.Usage;
-        }
-
-        var world = names.Select((name, index) => (name, index)).FirstOrDefault(n => string.Equals(Path.GetFileName(n.name), VehicleWorldFile, StringComparison.Ordinal));
-        if (world.name is null)
-        {
-            stderr.Write($"{LockcountName}: the collision file {Path.Combine(StreamsCommand.DefaultVehicleContent, VehicleWorldFile)} does not exist\n");
             return CliExitCodes.Usage;
         }
 
@@ -528,9 +519,9 @@ internal static class VehiclesCommand
                 options.Vehicles,
                 options.Warmup,
                 options.Steps,
-                load.Config!,
-                load.VehicleConfig,
-                worlds[world.index]);
+                config,
+                vehicleConfig,
+                world);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or BadImageFormatException or ArgumentException)
         {

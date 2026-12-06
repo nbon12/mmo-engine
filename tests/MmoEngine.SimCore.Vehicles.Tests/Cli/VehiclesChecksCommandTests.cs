@@ -130,7 +130,7 @@ public sealed partial class VehiclesChecksCommandTests
         get
         {
             var data = new TheoryData<string, string, string, string>();
-            foreach (var command in new[] { "streams record", "streams verify", "vehicles checks", "vehicles lockcount" })
+            foreach (var command in new[] { "streams record", "streams verify", "vehicles checks", "vehicles lockcount", "vehicles allocation" })
             {
                 data.Add(command, Bepu, WeakBrake, "--fault");
                 data.Add(command, Fixture, UnknownFault, UnknownFault);
@@ -260,6 +260,7 @@ public sealed partial class VehiclesChecksCommandTests
             "streams verify" => ["streams", "verify", "--engine", engine, "--fault", fault],
             "vehicles checks" => ["vehicles", "checks", "--engine", engine, "--fault", fault, "--out", output.Combine("checks.txt")],
             "vehicles lockcount" => ["vehicles", "lockcount", "--engine", engine, "--fault", fault],
+            "vehicles allocation" => ["vehicles", "allocation", "--engine", engine, "--fault", fault],
             _ => throw new ArgumentOutOfRangeException(nameof(command), command, "Not a command that takes --fault."),
         };
         var layoutBefore = Snapshot(layout.Path);

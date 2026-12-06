@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
@@ -12,16 +13,20 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// Writes a <see cref="SelectionReport"/> in the shape of specs/016-vehicle-physics-selection/contracts/selection-report.md
 /// (Example and Fields): the top-level members in the example's order, each candidate's and fixture's entry
 /// (<c>candidate</c>, <c>identity</c>, <c>fitCheck</c>, <c>builds</c>, <c>license</c>, <c>checks</c>, <c>lock</c>,
-/// <c>allocation</c>, <c>coverage</c>, <c>statuses</c>, <c>parallelEvidence</c>, <c>vectorPin</c>), and each status input as
-/// <c>{input, statuses}</c>. Each status is <see cref="StatusTable.Decide"/>'s for the mode. UTF-8, two-space indentation,
-/// LF, a final line feed, strings with only the escapes JSON requires.
+/// <c>allocation</c>, <c>coverage</c>, <c>statuses</c>, <c>server</c>, <c>browser</c>, <c>parallelEvidence</c>,
+/// <c>vectorPin</c>), and each status input as <c>{input, statuses}</c>. Each status is <see cref="StatusTable.Decide"/>'s
+/// for the mode. UTF-8, two-space indentation, LF, a final line feed, strings with only the escapes JSON requires.
 /// </summary>
 /// <remarks>
-/// The members tasks.md T106 (<c>server</c>, <c>browser</c>) and T113 (<c>divergence</c>) add are not written yet; neither
-/// is Rapier's <c>fitCheck</c>, which tasks.md T119 fills, so a report with a Rapier entry validates from T119 on.
+/// The member tasks.md T113 adds (<c>divergence</c>) is not written yet; neither is Rapier's <c>fitCheck</c>, which
+/// tasks.md T119 fills, so a report with a Rapier entry validates from T119 on. <c>browser[]</c> holds one entry per
+/// mode, in mode order: the result's measurement of the mode, or the mode unmeasured with <see cref="NoBrowserResult"/>.
 /// </remarks>
 public static class SelectionReportWriter
 {
+    /// <summary>The <c>reason</c> of a mode the result has no browser measurement of.</summary>
+    public const string NoBrowserResult = "the measurement phase gave no result for this mode";
+
     /// <summary>The coverage check's scenario name among a candidate's additional checks.</summary>
     private const string CoverageScenario = "coverage";
 
@@ -107,6 +112,8 @@ public static class SelectionReportWriter
         WriteAllocation(writer, result);
         WriteCoverage(writer, result);
         WriteStatuses(writer, result);
+        WriteServer(writer, result.Server);
+        WriteBrowser(writer, result);
         WriteParallelEvidence(writer, result.ParallelEvidence);
         writer.WriteString("vectorPin", result.VectorPin);
         writer.WriteEndObject();
@@ -347,6 +354,117 @@ public static class SelectionReportWriter
         }
 
         writer.WriteEndArray();
+    }
+
+    /// <summary>
+    /// <c>server</c>: <c>label: "measurement"</c> and the benchmarks in count order, with Bepu's <c>vectorPin</c>; null when
+    /// the benchmarks did not run.
+    /// </summary>
+    private static void WriteServer(Utf8JsonWriter writer, ServerMeasurement? server)
+    {
+        if (server is null)
+        {
+            writer.WriteNull("server");
+            return;
+        }
+
+        writer.WriteStartObject("server");
+        writer.WriteString("label", ServerMeasurement.Label);
+        writer.WriteStartArray("vehicleCounts");
+        foreach (var benchmark in server.VehicleCounts)
+        {
+            writer.WriteStartObject();
+            writer.WriteNumber("vehicles", benchmark.Vehicles);
+            WriteStepTime(writer, "worldStep", benchmark.WorldStep);
+            WriteStepTime(writer, "vehicleStep", benchmark.VehicleStep);
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+        if (server.VectorPin is { } pin)
+        {
+            writer.WriteString("vectorPin", pin);
+        }
+
+        writer.WriteEndObject();
+    }
+
+    private static void WriteStepTime(Utf8JsonWriter writer, string name, StepTime time)
+    {
+        writer.WriteStartObject(name);
+        writer.WriteNumber("meanNs", time.MeanNs);
+        writer.WriteNumber("p99Ns", time.P99Ns);
+        writer.WriteEndObject();
+    }
+
+    /// <summary>
+    /// <c>browser[]</c>: one entry per mode, in mode order, as the result holds it, so that <c>validate-report</c> finds a
+    /// produced mode without its numbers or an unmeasured one without its reason: <c>produced</c>, <c>reason</c>,
+    /// <c>download</c> and <c>startup</c> (null when absent), and <c>stepCost[]</c>, each cost in microseconds with three
+    /// decimals. A mode the result has no measurement of is unmeasured with <see cref="NoBrowserResult"/>.
+    /// </summary>
+    private static void WriteBrowser(Utf8JsonWriter writer, CandidateResult result)
+    {
+        writer.WriteStartArray("browser");
+        foreach (var mode in StatusTable.Modes)
+        {
+            var measurement = result.Browser.FirstOrDefault(entry => string.Equals(entry.Mode, mode, StringComparison.Ordinal))
+                ?? BrowserMeasurement.Unmeasured(mode, NoBrowserResult);
+            writer.WriteStartObject();
+            writer.WriteString("mode", mode);
+            writer.WriteBoolean("produced", measurement.Produced);
+            writer.WriteString("reason", measurement.Reason);
+            if (measurement.Download is { } download)
+            {
+                writer.WriteStartObject("download");
+                writer.WriteNumber("rawBytes", download.RawBytes);
+                writer.WriteNumber("brotliBytes", download.BrotliBytes);
+                writer.WriteNumber("gzipBytes", download.GzipBytes);
+                writer.WriteEndObject();
+            }
+            else
+            {
+                writer.WriteNull("download");
+            }
+
+            if (measurement.Startup is { } startup)
+            {
+                writer.WriteStartObject("startup");
+                writer.WriteNumber("coldStarts", startup.ColdStarts);
+                writer.WriteStartObject("totalMs");
+                writer.WriteNumber("median", startup.MedianMs);
+                writer.WriteNumber("p90", startup.P90Ms);
+                writer.WriteEndObject();
+                writer.WriteEndObject();
+            }
+            else
+            {
+                writer.WriteNull("startup");
+            }
+
+            writer.WriteStartArray("stepCost");
+            foreach (var cost in measurement.StepCosts)
+            {
+                writer.WriteStartObject();
+                writer.WriteString("runtime", cost.Runtime);
+                writer.WriteNumber("vehicles", cost.Vehicles);
+                WriteMicros(writer, "meanMicros", cost.MeanMicros);
+                WriteMicros(writer, "p99Micros", cost.P99Micros);
+                writer.WriteEndObject();
+            }
+
+            writer.WriteEndArray();
+            writer.WriteEndObject();
+        }
+
+        writer.WriteEndArray();
+    }
+
+    /// <summary>A step cost in microseconds with exactly three decimals, rounded half away from zero (<c>41.250</c>).</summary>
+    private static void WriteMicros(Utf8JsonWriter writer, string name, decimal micros)
+    {
+        writer.WritePropertyName(name);
+        writer.WriteRawValue(decimal.Round(micros, 3, MidpointRounding.AwayFromZero).ToString("0.000", CultureInfo.InvariantCulture));
     }
 
     /// <summary><c>parallelEvidence</c>: FR-027's evidence, or null when the run recorded none.</summary>

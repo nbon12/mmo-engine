@@ -272,7 +272,8 @@ contact. `CoverageCheck` reports each miss as `{seed, condition}`, in the order 
 ## Steady-state stepping source
 
 `SteadyStateSource` (`src/MmoEngine.SimCore.Vehicles.Server/`) drives the lock test (US1 scenario 12,
-FR-034, `simcore vehicles lockcount`) and the zero-allocation tests (US4 scenario 4, FR-025, SC-005).
+FR-034, `simcore vehicles lockcount`), the zero-allocation tests (US4 scenario 4, FR-025, SC-005) and the
+selection's allocation evidence (`simcore vehicles allocation`, tasks.md T105).
 Those need more warmed steps than any committed stream holds: `flat-accel-30hz` is 300 steps, and
 holding `Forward` for 1,300 would run it into the thin wall at x = 430; a generated stream is at most
 1,200 steps. Replaying a stream's commands would repeat their sequence numbers, so every repeated
@@ -284,8 +285,8 @@ generated in process while it steps, and is never committed or recorded.
 | World | `steady-<n>`: n vehicles (4 and 8 in the tests, at most `vehicles.maxVehicles`) in the arena of the vehicle test world, spawned at rest, upright at `SpawnCompression`, evenly spaced on a 20 m ring around the arena centre (100, 280): vehicle i (ID i + 1) at θ = 2π i / n from +X toward +Z, facing the centre (a rotation about +Y by −θ − π/2, with the core's `SimMath.Sin` and `SimMath.Cos`); no character; seed `0x5354454144590000 + n`, match salt `SplitMix64.At(seed, 0)` |
 | Commands | per vehicle and step, buttons drawn from `SplitMix64.At(seed, counter)` among `Forward`, `Back`, `Left` and `Right` only, with a fixed seed per n: step k (0-based) gives vehicle index i the draw d at counter 1 + n·k + i, its drive `Forward` for d % 8 in 0 to 5, `Back` for 6 and neither for 7, its steer `Left` for (d / 8) % 3 = 0, `Right` for 1 and neither for 2; sequence numbers strictly increase from 1, the step number is the client step, and yaw, pitch and slot are 0, so every command is valid and none is rejected |
 | Governors | in float, from the committed state before the step: the speed governor drops `Forward` while the forward speed v · f is at least 5 m/s, so the vehicles turn well inside the tipping limit; then the arena governor, with (dx, dz) = (100, 280) − the centre of mass's (x, z) and f its forward axis (`Quat.Forward`), replaces the steer by `Right` when f.z × dx − f.x × dz > 0, else `Left`, whenever dx² + dz² > 40², so the vehicles stay on the arena's flat ground, with no wall in reach. They write into a command buffer allocated with the source, and the source allocates nothing per step (*changed in implementation*, plan.md, the T077 decision: the speed governor, the facing and the draw rule were left open) |
-| Steps | `--warmup` steps (300) first; then the counted window: exactly 1,000 steps for the lock test, and ten windows of exactly 1,000 for the zero-allocation tests |
-| Rate | 30 Hz for `vehicles lockcount`; 20, 30 and 60 Hz in the zero-allocation tests |
+| Steps | `--warmup` steps (300) first; then the counted window: exactly 1,000 steps for the lock test and the allocation evidence, and ten windows of exactly 1,000 for the zero-allocation tests |
+| Rate | 30 Hz for `vehicles lockcount` and `vehicles allocation`; 20, 30 and 60 Hz in the zero-allocation tests |
 
 `SteadyStateSourceTests` checks on the fixture engine, at each rate, that every command is accepted,
 sequences strictly increase, every vehicle stays inside the arena's extent at every step, at least one

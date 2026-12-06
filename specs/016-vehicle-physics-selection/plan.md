@@ -332,7 +332,8 @@ src/MmoEngine.SimCore.Vehicles.Server/         # server-only: EngineCatalog, Vec
 │                                              #   (the record, which the checks read; T071 decision),
 │                                              #   Checks/ (oracles, US1.1-11), DivergenceMeasurement, Coverage
 src/MmoEngine.SimCore.Vehicles.Selection/      # Config/ (validator, fingerprint, WindowCheck), License/, FitCheck/,
-│                                              #   Locks/ (BepuLockSites via Mono.Cecil), Orchestration/ (SelectionRun,
+│                                              #   Locks/ (BepuLockSites via Mono.Cecil), Allocation/ (AllocationCount,
+│                                              #   the allocation evidence's window; T105), Orchestration/ (SelectionRun,
 │                                              #   StatusTable, StreamMutation), Report/ (model, validator, InputFingerprint), Decision/ (rule, record,
 │                                              #   staleness, gate plan)
 src/MmoEngine.SimCore.Cli/Commands/            # + VehiclesCommand and sub-commands; --engine on streams and agreement
@@ -2032,3 +2033,47 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   as the 28 decision fixture reports do, and no row makes an absent `browser` a problem, so
   `VehiclesDecideCommandTests`' `no fixture browser` row stays valid unless T106 requires the member; T106's text says
   what follows if it does.
+- T105: Bepu's step did allocate after warm-up, so the T103 bullet's "0 bytes in every window" held for Bepu only
+  through 015's one rerun. Over 10,000 steps after the 300 warm-up steps, `steady-8` at 30 Hz allocated 280 B in three
+  steps (326, 622 and 1000), and five of the six rows allocated in one or two steps: Bepu's `BufferPool` grew its own
+  managed bookkeeping, a power's `byte*[]` block table doubling when a new 128 KB block was needed and its free-slot
+  `int[]` doubling, when a step's solver first held a new combination of solver batch and contact type, each type
+  batch taking 32 to 64 KB buffers for its 512-constraint capacity. Research R17 sizes the pool "at world creation for
+  the configured maximum vehicles and contacts", so `BepuEngine.Load` now ends with a sizing step: one `Timestep` of
+  `maxVehicles` chassis packed in a lattice at 1.5 half-extents per axis, so every neighbour overlaps, in four fixed
+  orientations (the identity and 45 degrees about X, Y and Z, no trigonometry), then `Clear`. The pool keeps what that
+  step took (32.5 MB rather than 26.5 MB at the committed 64 vehicles), and all six rows then allocate 0 bytes over
+  10,000 steps. The history-free rebuild leaves nothing but capacities, so Bepu's 14 committed streams still match and
+  the 015 streams still verify. Rejected: reserving fixed bytes per power (the powers Bepu's type batches use follow
+  `ConstraintsPerTypeBatch` and Bepu's internals), and a smaller type-batch capacity (it changes the simulation's
+  sizes). The sizing bounds a packed world of `maxVehicles`, not every reachable world; a step that needs more still
+  grows the pool, which `VehicleStepAllocationTests` would catch. The fixture's direction and contact arrays
+  (`FixtureModel`) and its ID, velocity and drive arrays (`FixtureEngine`), which `Begin` allocated, are now sized for
+  `maxVehicles` at `Load`, as are Bepu's IDs and body handles.
+- T105: the allocation evidence is a child process, as the lock test is, so it measures the engine's server build in a
+  process the run's own JIT and threads do not touch: a new command, `simcore vehicles allocation` (contracts/vehicles-cli.md),
+  counts one window of 1,000 steps of `steady-8` at 30 Hz after 300 warm-up steps with
+  `GC.GetAllocatedBytesForCurrentThread`, the lock test's window on the catalog's engine rather than an instrumented
+  copy, and `bytesPer1000Steps` is that count scaled to 1,000 steps and rounded up, so a window that allocated is never
+  0. The task did not say what a failed evidence run makes; FR-037 has no allocation row, so phase 6 decides no status:
+  a step fault, a crash, unreadable output or a timeout makes `allocation` null with an `allocation evidence: ...`
+  reason and is never a phase failure, unlike phases 4 and 5, whose failures are `BuildNotRun`
+  (contracts/selection-report.md now says so). `vehicles lockcount` and `vehicles allocation` share the loading of
+  the steady-state inputs, with each command's name in its messages, so `vehicles lockcount`'s output is unchanged.
+- T106: the measurement members are records beside `SelectionReport` (`ServerMeasurement`, `ServerBenchmark`,
+  `StepTime`, `BrowserMeasurement`, `DownloadSize`, `StartupTime`, `StepCost`), and `CandidateResult` carries them as
+  `Server` (null when the benchmarks did not run) and `Browser`. The writer writes `browser[]` with one entry per mode
+  in mode order, as the result holds it, so `validate-report` catches a produced mode without its numbers rather than
+  the writer hiding it; a mode the result has no entry for is unmeasured with `the measurement phase gave no result for
+  this mode`, and the costs are written with exactly three decimals. Until T170 adds phase 9, `select run` writes
+  `server` null and every mode unmeasured with `the measurement phase is not built yet`, or with the run's
+  `skipped: <status> decides every mode` reason when the earlier phases decide every mode, as the valid report's fixture
+  whose license scan could not run has it. The rules follow T104's lines and keep what T104 settled: `server` is
+  required (present, null or an object), `browser` has no rule when absent, so `FixturesFlagDecidesOverTheFixturePair`'s
+  `no fixture browser` row is unchanged, and an unmeasured mode's `stepCost` may be empty or null. Beyond the task's
+  list, the rules also check what the contract's "every field above present with its type" implies: `label:
+  "measurement"`; only the listed vehicle counts and runtimes, each once; the modes once each and in mode order;
+  server step times and startup's `totalMs` at least 0; Bepu's `server.vectorPin` present and every other entry's absent
+  or null; and an unmeasured mode's `download` and `startup` null and no step cost (contracts/selection-report.md now
+  lists them). All 28 committed decision fixture reports already had every member these rules require, so none changed
+  and no `<case>.expected.json` was rewritten.
