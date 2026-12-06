@@ -353,9 +353,77 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     }
 
     /// <summary>
+    /// contracts/selection-report.md#fit-check ("Otherwise it is NotTested (<c>FitCheckFailed</c>) in every mode, with
+    /// every failed criterion listed and the first one in the order as the status's criterion"), through an input, as
+    /// tasks.md T119 states it. Given a copy of <c>all-pass.json</c> whose criteria (b), (f) and (a) fail, each evaluated
+    /// with the evidence its <c>fail-&lt;x&gt;.json</c> gives it, so the failures in the order c, b, d, f, a, e are b, f, a
+    /// (in the letters' order a, b, f), and whose criterion (c) scan blocks nothing, When <c>SelectionRun</c> runs with it
+    /// (the default candidates, every phase, a report path, the class's outcome files and fakes), Then the run exits 0
+    /// with a report that validates; Rapier's <c>FailedCriteria</c> is exactly b, f, a; in every mode its status is
+    /// NotTested with exactly the reasons <c>FitCheckFailed</c> <c>{criterion: "b"}</c>, <c>{criterion: "f"}</c>,
+    /// <c>{criterion: "a"}</c>, in that order, in the run's result and in the report, and its one status line names
+    /// criterion b; its report <c>fitCheck</c> and <c>license</c> are the input's; its <c>builds[]</c> is empty; its plan
+    /// is phase 1 alone; and no child process or agreement runner call names it.
+    /// </summary>
+    [Fact]
+    public void SeveralFailedCriteriaAreListedInOrderWithTheFirstAsTheStatus()
+    {
+        string[] failing = ["b", "f", "a"];
+        var input = ReadInput(AllPass);
+        foreach (var criterion in failing)
+        {
+            input["criteria"]![criterion] = ReadInput("fail-" + criterion)["criteria"]![criterion]!.DeepClone();
+        }
+
+        Assert.Equal(failing, CriterionOrder.Where(criterion => input["criteria"]![criterion]!["verdict"]!.GetValue<string>() == "fail"));
+        using var directory = TempDirectories.Create("fitcheck-several-failed");
+        var inputPath = directory.Combine("fail-b-f-a.json");
+        File.WriteAllText(inputPath, input.ToJsonString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+
+        var run = FitCheckOrchestrationRuns.Run(directory, "fail-b-f-a", inputPath, SelectionPhases.All);
+
+        AssertRunEnded(run);
+        var rapier = ResultOf(run, EngineCatalog.Rapier);
+        Assert.Equal(failing, rapier.FailedCriteria);
+        var expected = new JsonArray([.. failing.Select(criterion => (JsonNode)new JsonObject
+        {
+            ["code"] = StatusTable.FitCheckFailed,
+            ["details"] = CriterionDetails(criterion),
+        })]);
+        var lines = Lines(run.Stdout);
+        foreach (var mode in Modes)
+        {
+            var status = StatusTable.Decide(rapier, mode);
+            Assert.Equal(CandidateStatus.NotTested, status.Status);
+            Assert.True(
+                JsonNode.DeepEquals(expected, Reasons(status.Reasons)),
+                $"rapier {mode} with b, f and a failed: reasons {Reasons(status.Reasons).ToJsonString()}, not {expected.ToJsonString()}");
+            var prefix = $"{EngineCatalog.Rapier} {mode}: ";
+            Assert.Equal(
+                $"{prefix}{nameof(CandidateStatus.NotTested)} {StatusTable.FitCheckFailed} {CriterionDetails("b").ToJsonString()}",
+                Assert.Single(lines, line => line.StartsWith(prefix, StringComparison.Ordinal)));
+        }
+
+        var entry = EntryOf(run.Report, EngineCatalog.Rapier);
+        AssertReportStatuses(entry, nameof(CandidateStatus.NotTested), expected, "the run with b, f and a failed");
+        AssertDeepEqual(FitCheckMember(input), entry["fitCheck"], "rapier's report fitCheck with b, f and a failed");
+        AssertDeepEqual(input["license"], entry["license"], "rapier's report license with b, f and a failed");
+        AssertDeepEqual(new JsonArray(), entry["builds"], "rapier's report builds with b, f and a failed");
+        var plan = PlanOf(run, EngineCatalog.Rapier);
+        Assert.Equal(SelectionPhases.FitCheck, plan.Phases);
+        Assert.Empty(plan.Scenarios);
+        Assert.Empty(plan.Agreement);
+        Assert.Empty(plan.Measurements);
+        Assert.DoesNotContain(run.Requests, request => request.Candidate == EngineCatalog.Rapier);
+        Assert.DoesNotContain(run.RunnerRequests, request => request.Candidate == EngineCatalog.Rapier);
+    }
+
+    /// <summary>
     /// US6 scenario 3: Given <c>all-pass.json</c>, whose six criteria pass in the order c, b, d, f, a, e with no component
     /// blocked, When <c>SelectionRun</c> runs with it (the default candidates, every phase), Then the run exits 0, Rapier is
-    /// a full candidate (no <c>FitCheckFailed</c>, not NotTested, its report <c>fitCheck</c> the input's) and the plan lists
+    /// a full candidate (no <c>FitCheckFailed</c>, not NotTested, its report <c>fitCheck</c> the input's and its report
+    /// <c>license</c> the input's criterion (c) scan of both targets, 60 components each, not a second scan of the run's
+    /// build outputs, which hold none) and the plan lists
     /// for Rapier exactly the phases, scenarios (US1.1 to US1.12), agreement checks (every mode's required builds) and
     /// measurements (the server at 1, 16, 64 and 256 vehicles; per mode download, startup and step cost in node and
     /// chromium-worker at 1, 16 and 64) it lists for Bepu and Jolt, phase 1 being Rapier's alone (no measurement runs in
@@ -364,8 +432,8 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
     /// same again; Rapier's children and agreement runner calls are Bepu's and Jolt's (each with its own engine and work
     /// folder: server checks, lock test, allocation evidence, agreement prepare and compare, and divergence per mode); all
     /// three are Qualified in every mode; Rapier's report entry has Bepu's and Jolt's members, in their order, at every
-    /// level both have an object; and its checks, lock, allocation, coverage, statuses, divergence, server, server reason
-    /// and browser members equal theirs.
+    /// level both have an object; its <c>fitCheck</c> and <c>license</c> are the input's, as in the first run; and its
+    /// checks, lock, allocation, coverage, statuses, divergence, server, server reason and browser members equal theirs.
     /// </summary>
     [Fact]
     public void AllPassingSchedulesRapierForEveryPhaseBepuAndJoltGet()
@@ -386,6 +454,7 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
         }
 
         AssertDeepEqual(FitCheckMember(input), EntryOf(run.Report, EngineCatalog.Rapier)["fitCheck"], "rapier's report fitCheck with all-pass.json");
+        AssertDeepEqual(input["license"], EntryOf(run.Report, EngineCatalog.Rapier)["license"], "rapier's report license with all-pass.json (criterion (c)'s scan, not a second one)");
         Assert.Equal(SelectionRunOptions.DefaultCandidates.Select(candidate => candidate.Name), run.Result.Plan.Select(plan => plan.Candidate));
         AssertSameSchedule(run.Result.Plan, SelectionPhases.All);
 
@@ -446,6 +515,7 @@ public sealed class FitCheckOrchestrationTests : IClassFixture<FitCheckOrchestra
         var jolt = EntryOf(report, EngineCatalog.Jolt);
         var rapier = EntryOf(report, EngineCatalog.Rapier);
         AssertDeepEqual(FitCheckMember(input), rapier["fitCheck"], "rapier's report fitCheck in the fakes run");
+        AssertDeepEqual(input["license"], rapier["license"], "rapier's report license in the fakes run (criterion (c)'s scan, not a second one)");
         AssertSameMembers(bepu, rapier, EngineCatalog.Rapier + " against bepu");
         AssertSameMembers(jolt, rapier, EngineCatalog.Rapier + " against jolt");
         foreach (var member in FakedMembers)

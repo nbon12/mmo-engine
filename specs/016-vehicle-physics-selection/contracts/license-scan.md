@@ -124,7 +124,8 @@ The report's `license` member per candidate and target:
 
 A `Blocked` verdict on any target makes the candidate LicenseBlocked (`LicenseNotAllowed`) in every
 mode, and for Rapier fails criterion (c). Rapier's `license` member is criterion (c)'s scan, which the
-fit check writes, so each component it blocks is a `LicenseNotAllowed` reason beside `FitCheckFailed`
+fit check writes when it runs (when it does not, phase 3 scans Rapier's build outputs like any candidate's;
+[selection-report.md](selection-report.md#fit-check)), so each component it blocks is a `LicenseNotAllowed` reason beside `FitCheckFailed`
 and the status stays NotTested, the first in FR-037's order. Every blocked component goes to the
 decision record's `amendmentCandidates`.
 

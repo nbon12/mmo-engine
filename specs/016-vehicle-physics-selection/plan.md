@@ -2412,3 +2412,12 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   any successful load, `BodiesDetail` 4 with no `veh_step` call, `ReplyDetail` 5 for a reply of another count, length
   or IDs, each leaving `bodiesOut` unwritten), and `IdentityMismatchIsLoadRefused` asserts the detail (1 or 2) and
   that a shim that passed is not asked again.
+- T116, T119 (Phase 8 review): with no cargo command in a build script, as for the manifest-only crate of slice 1,
+  criterion (b) still passes on the rest of its rule rather than failing or being not evaluated: research R12 expects
+  (b) to pass for that crate, and the lock rule binds the build script slice 2 adds. Its evidence now ends
+  `ManifestCriterion.NoBuildCommand` instead of counting "0 cargo commands, each --locked", which read as if
+  something had been checked. The criteria table of contracts/selection-report.md#fit-check now states the readings
+  the T119 bullet above records: (b)'s build commands and `--frozen`, (d)'s adapter half read from the committed
+  project and declarations, and `notEvaluated` also for (a) or (e) with no evidence and for a fit check that did not
+  run. The `license` row, license-scan.md and the data model now say that Rapier's `license` is criterion (c)'s scan
+  only when phase 1 ran, and phase 3's otherwise.

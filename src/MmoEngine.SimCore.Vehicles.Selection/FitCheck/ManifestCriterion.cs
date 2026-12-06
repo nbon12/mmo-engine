@@ -12,7 +12,8 @@ namespace MmoEngine.SimCore.Vehicles.Selection.FitCheck;
 /// <c>.cargo/config</c>, which may also not replace a source or override paths) or through a cargo command's
 /// <c>--config</c>; its <c>Cargo.lock</c> pins <c>rapier3d</c> at that version and has a checksum for every crate but the
 /// crate itself (a path crate has none); and every cargo command of its build scripts passes <c>--locked</c> (or
-/// <c>--frozen</c>, which implies it).
+/// <c>--frozen</c>, which implies it). With no such command, as while the crate is manifest-only (research R12), the lock
+/// rule has nothing to check and the evidence ends with <see cref="NoBuildCommand"/>.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -44,6 +45,12 @@ public static partial class ManifestCriterion
 
     /// <summary>The determinism feature the crate needs (research R12).</summary>
     private const string DeterminismFeature = "enhanced-determinism";
+
+    /// <summary>
+    /// The end of a passing evidence when no build script of the crate holds a cargo command that counts, so the lock rule
+    /// had nothing to check (contracts/selection-report.md#fit-check, criterion (b)).
+    /// </summary>
+    public const string NoBuildCommand = "no cargo command in a build script of the crate, so none to lock";
 
     /// <summary>The cargo subcommands that only print cargo's version or help, the only ones that need not run locked.</summary>
     private static readonly string[] PrintingCommands = ["version", "help"];
@@ -107,11 +114,16 @@ public static partial class ManifestCriterion
             return new CriterionResult("b", false, false, string.Join("; ", problems));
         }
 
+        // With no cargo command in a build script (the manifest-only crate of slice 1, research R12), the lock rule holds
+        // with nothing to check, and the evidence says so rather than counting zero commands.
+        var locked = commands == 0
+            ? NoBuildCommand
+            : $"{commands} cargo command{(commands == 1 ? string.Empty : "s")}, each --locked";
         return new CriterionResult(
             "b",
             true,
             false,
-            $"{Crate} ={version} with {DeterminismFeature}, no SIMD feature (simd8 off), no [patch] or [replace] in Cargo.toml or .cargo/config, Cargo.lock pinning {Crate} {version} with a checksum for each of its {crates} crates, and {commands} cargo command{(commands == 1 ? string.Empty : "s")}, each --locked");
+            $"{Crate} ={version} with {DeterminismFeature}, no SIMD feature (simd8 off), no [patch] or [replace] in Cargo.toml or .cargo/config, Cargo.lock pinning {Crate} {version} with a checksum for each of its {crates} crates, and {locked}");
     }
 
     /// <summary>

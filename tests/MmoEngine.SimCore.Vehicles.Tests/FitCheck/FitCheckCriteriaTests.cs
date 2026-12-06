@@ -51,6 +51,12 @@ public sealed class FitCheckCriteriaTests
     /// <summary>The determinism feature in Rapier's manifest, which T118 writes once, in <c>rapier3d</c>'s features.</summary>
     private const string DeterminismFeature = "\"enhanced-determinism\"";
 
+    /// <summary>
+    /// A part of criterion (b)'s passing evidence that no failure names, so a failing row's evidence is told from the pass
+    /// sentence even where a failure names the same crate, feature or file.
+    /// </summary>
+    private const string PassingManifestEvidence = "with a checksum for each of its";
+
     /// <summary>The order of contracts/selection-report.md#fit-check.</summary>
     private static readonly string[] ExpectedOrder = ["c", "b", "d", "f", "a", "e"];
 
@@ -99,22 +105,23 @@ public sealed class FitCheckCriteriaTests
     /// <summary>
     /// Rows <c>(mutation, whether criterion (b) passes, a text its evidence must hold)</c> over Rapier's committed
     /// <c>native/</c> folder and temporary copies of it, each failing mutation one break of contracts/selection-report.md's
-    /// rule for (b), in one of the spellings TOML, Cargo or the shell allow, and each passing one a spelling of a manifest
-    /// or script that keeps the rule.
+    /// rule for (b), in one of the spellings TOML, Cargo or the shell allow, its text that break's own message, and each
+    /// passing one a spelling of a manifest or script that keeps the rule, its text the pass sentence's count of cargo
+    /// commands or, with no build script, <see cref="ManifestCriterion.NoBuildCommand"/>.
     /// </summary>
     public static TheoryData<string, bool, string> ManifestCases => new()
     {
-        { "committed", true, string.Empty },
-        { "unchanged-copy", true, string.Empty },
-        { "version-caret", false, "rapier3d" },
-        { "version-tilde", false, "rapier3d" },
-        { "version-range", false, "rapier3d" },
-        { "version-partial", false, "rapier3d" },
-        { "enhanced-determinism-off", false, "enhanced-determinism" },
-        { "simd8-on", false, "simd8" },
-        { "spaced-dependencies-header", true, string.Empty },
-        { "dotted-dependency-keys", true, string.Empty },
-        { "patch-section", false, "[patch" },
+        { "committed", true, ManifestCriterion.NoBuildCommand },
+        { "unchanged-copy", true, ManifestCriterion.NoBuildCommand },
+        { "version-caret", false, "rapier3d is required as \"0.36.1\", not an exact =MAJOR.MINOR.PATCH version" },
+        { "version-tilde", false, "rapier3d is required as \"~0.36.1\", not an exact =MAJOR.MINOR.PATCH version" },
+        { "version-range", false, "rapier3d is required as \">=0.36.1\", not an exact =MAJOR.MINOR.PATCH version" },
+        { "version-partial", false, "rapier3d is required as \"=0.36\", not an exact =MAJOR.MINOR.PATCH version" },
+        { "enhanced-determinism-off", false, "rapier3d does not enable enhanced-determinism" },
+        { "simd8-on", false, "rapier3d enables simd8: SIMD must be off (simd8 off)" },
+        { "spaced-dependencies-header", true, ManifestCriterion.NoBuildCommand },
+        { "dotted-dependency-keys", true, ManifestCriterion.NoBuildCommand },
+        { "patch-section", false, "Cargo.toml has a [patch.crates-io] section: no [patch] or [replace] may replace a crate" },
         { "spaced-patch-header", false, "has a [patch.crates-io] section" },
         { "quoted-patch-header", false, "has a [patch.crates-io] section" },
         { "escaped-patch-header", false, "has a [patch.crates-io] section" },
@@ -124,10 +131,10 @@ public sealed class FitCheckCriteriaTests
         { "config-patch", false, ".cargo/config.toml has a [patch.crates-io] section" },
         { "config-source-replaced", false, ".cargo/config.toml sets source.crates-io.replace-with" },
         { "config-paths", false, ".cargo/config sets paths" },
-        { "lock-checksum-missing", false, "checksum" },
+        { "lock-checksum-missing", false, "Cargo.lock has no checksum for rapier3d 0.36.1" },
         { "lock-path-crate", false, "Cargo.lock has no checksum for parry3d 0.31.1, a path crate with no source" },
-        { "lock-missing", false, "Cargo.lock" },
-        { "build-command-unlocked", false, "--locked" },
+        { "lock-missing", false, "Cargo.lock is missing: the crate graph is not locked" },
+        { "build-command-unlocked", false, "build.sh:4: cargo build runs without --locked" },
         { "build-command-after-cd", false, "build.sh:3: cargo build runs without --locked" },
         { "build-command-in-subshell", false, "build.sh:3: cargo build runs without --locked" },
         { "build-command-global-option-first", false, "build.sh:3: cargo build runs without --locked" },
@@ -292,7 +299,9 @@ public sealed class FitCheckCriteriaTests
     /// <c>--locked</c>, written plainly, after <c>cd … &amp;&amp;</c>, in a subshell, after a global option, after a quoted
     /// environment assignment, <c>time</c> or <c>env</c>, as <c>"$CARGO"</c>, with <c>--locked</c> only in a comment, as
     /// the second command of a line, as an alias, or with no subcommand; or one that is locked but passes a
-    /// <c>--config</c> that patches a crate. Every result is criterion <c>"b"</c>, evaluated.
+    /// <c>--config</c> that patches a crate. Every result is criterion <c>"b"</c>, evaluated; a failing row's evidence
+    /// holds the message of the rule it breaks and none of the pass sentence, and a passing row's is the pass sentence,
+    /// ending, with no build script (the committed manifest-only crate), in <see cref="ManifestCriterion.NoBuildCommand"/>.
     /// </summary>
     [Theory]
     [MemberData(nameof(ManifestCases))]
@@ -450,6 +459,9 @@ public sealed class FitCheckCriteriaTests
         Assert.False(string.IsNullOrWhiteSpace(result.Evidence), $"{mutation}: criterion (b) has no evidence");
         Assert.True(result.Passed == passes, $"{mutation}: criterion (b) {(result.Passed ? "passed" : "failed")}, expected to {(passes ? "pass" : "fail")}: \"{result.Evidence}\"");
         Assert.True(result.Evidence.Contains(evidenceNames, StringComparison.Ordinal), $"{mutation}: criterion (b)'s evidence does not name {evidenceNames}: \"{result.Evidence}\"");
+        Assert.True(
+            result.Evidence.Contains(PassingManifestEvidence, StringComparison.Ordinal) == passes,
+            $"{mutation}: criterion (b)'s evidence {(passes ? "is not" : "holds")} the pass sentence: \"{result.Evidence}\"");
     }
 
     /// <summary>

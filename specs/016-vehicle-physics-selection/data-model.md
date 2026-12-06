@@ -405,7 +405,7 @@ mode, one result: Match, Diverged or NotRun.
 | `aot` | `node-aot`, `chromium-worker-aot` |
 
 **Candidate result** (one per candidate in the selection report): identity; fit check (Rapier); build
-outcomes per target and mode; license per target (for Rapier, criterion (c)'s scan); behavior checks
+outcomes per target and mode; license per target (for Rapier, criterion (c)'s scan when the fit check ran, otherwise phase 3's); behavior checks
 (exactly one entry per US1 scenario 1 to 12: a verdict with the measured value and bound, or `NotRun`
 with its reason); reproducibility; server reset; coverage; per mode the status, reasons, per-build
 results with the named and generated streams compared on each build, and reset results; divergence results; server costs; browser costs, startup
