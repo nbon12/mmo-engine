@@ -3,9 +3,15 @@
 Every check on this page is also an automated test or a CI job; the page lists the commands they run,
 for use during development. Run each command from the repository root unless its block changes
 directory. Every expected outcome is what the command prints or its exit code.
-`tests/MmoEngine.SimCore.Vehicles.Tests/Cli/QuickstartTests.cs` parses every `simcore` command below
-against the CLI's command tree, checks that every path and project exists, every build name and mode is
-known and every script is executable, as 015's quickstart test does.
+`tests/MmoEngine.SimCore.Vehicles.Tests/Cli/QuickstartTests.cs` checks this page as 015's quickstart
+test checks 015's. `EverySliceOneQuickstartCommandParses` reads the eight slice-1 sections (Check the
+configurations, Reproduce the vehicle test world, Rewrite the golden fixtures, Verify the committed
+streams, Run the behavior checks, Decide from the decision fixtures, Classify a license input and
+Regenerate an engine's streams): it parses every `simcore` command in them against the CLI's command
+tree, checks that every path they name exists and runs the documented refusal. Slice 2's
+`EverySliceTwoQuickstartCommandAndPathIsReal` (tasks.md T193) reads the eight slice-2 sections, from
+Build Jolt to Workflow tests: every `simcore` command in them parses, every path and project exists,
+every build name and mode is known and every script is executable.
 
 ## Prerequisites
 
@@ -45,8 +51,8 @@ dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles selection-config chec
 echo $?   # 0 valid and every profile covered, 1 invalid or a profile not covered, 2 cannot check
 ```
 
-Expected: no output and exit 0 for both. The second also checks the divergence window against every
-network profile at 20, 30 and 60 Hz ([contracts/selection-config.md](contracts/selection-config.md#window-check-us5-scenario-6-fr-022)).
+Expected: nothing on stdout and exit 0 for both (each logs one event on stderr). The second also checks
+the divergence window against every network profile at 20, 30 and 60 Hz ([contracts/selection-config.md](contracts/selection-config.md#window-check-us5-scenario-6-fr-022)).
 
 ## Reproduce the vehicle test world
 

@@ -2533,3 +2533,15 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   literal text than the pairs themselves. vehicle-formats.md's version 1 baseline section and T123 say so. 015's
   `golden write` step 1 in `simcore-cli.md` now also quotes the `formatVersion` refusal's message, which
   vehicles-cli.md already named.
+- T130: `QuickstartTests.EverySliceOneQuickstartCommandParses` passed at its first run rather than failing
+  as the task predicted, because Phases 1-9 had already registered every command its thirteen lines parse,
+  and every slice-1 quickstart line already matched contracts/vehicles-cli.md. Its red was shown by taking
+  the `vehicles selection-config` registration out of `VehiclesCommand.Create`, which fails the filter with
+  `Unrecognized command or argument 'selection-config'`, and then restoring it. So T131 changed no command
+  line or definition. It corrected two quickstart statements: "Check the configurations" said "no output",
+  but each command logs one Serilog event on stderr, as 015's settings say, so it now says nothing on
+  stdout, as the contract does; and the opening paragraph said the test checks every command, path,
+  build name and script of the page, which only holds once T193 adds the slice-2 sections, so it now
+  names the sections each test reads. The test also pins the 17 distinct paths the sections name (bash
+  words, backticked prose paths and relative links), so the path check cannot pass by finding none, and
+  requires the vector pin on the Bepu line and on no other.
