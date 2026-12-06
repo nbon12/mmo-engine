@@ -2317,3 +2317,11 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   rather than making a mode of the shared 64-stream run beyond bounds, so the shared run's tests keep the committed
   bounds and the new case costs seconds. Its test launcher appends `--selection-config` with a 1e-12 m position bound to
   the `interp-relinked` child only, so the same windows are `WithinBounds` in the other modes. The phase is unchanged.
+- T114 (Phase 8 red check): each `fail-<x>.json` fit-check fixture fails exactly criterion x and passes the other five,
+  so `fail-c.json`'s (a) and (e) pass, unlike research R12's expected real verdicts (not evaluated after (c) fails).
+  That is US6 scenario 2's Given ("one criterion fails"), and the orchestration takes the input's verdicts as given.
+  `FitCheck.Evaluate`'s own rule, (a) and (e) not evaluated when (c) fails, is tested by T116.
+- T117 (Phase 8 red check): Rapier's adapter checks the shim's ABI version and identity before its first load payload
+  crosses, not in `Create`, so a mismatch is `LoadRefused` with no payload sent. It compares against
+  `RapierSettings.NativeIdentity`, a constant held equal to `rapier.json`'s `nativeIdentity`, for the reason the
+  settings are constants: the browser host has no pin file. The engine-adapter contract states this.

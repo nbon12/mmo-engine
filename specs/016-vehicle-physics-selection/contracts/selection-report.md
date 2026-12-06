@@ -399,6 +399,16 @@ committed fit-check fixtures in `simcore/vehicles/fixtures/fitcheck/` (one faili
 passing) drive the orchestration in tests (US6 scenarios 2 and 3); with all passing, the orchestrator's
 plan schedules Rapier for every phase Bepu and Jolt get, and its report entry has their shape.
 
+Phase 1 reads the fit-check input that `SelectionRunOptions.FitCheckInput` names (a fixture in tests,
+`vehicles fitcheck`'s output from tasks.md T175): `{"order", "criteria", "license"}`, where `order` and
+`criteria` are this report's `fitCheck` member and `license` is criterion (c)'s scan as `server` and
+`browser`, each in [license-scan.md](license-scan.md#output)'s output shape. The orchestration takes the
+verdicts as given. `fail-<x>.json` fails exactly criterion x and passes the other five, so `fail-c.json`'s
+(a) and (e) pass, and only `fail-c.json`'s `license` blocks a component (`foldhash` `0.2.0` `Zlib` on both
+targets). `SelectionRunResult.Plan` is the schedule, one entry per candidate, made after phase 1 and before
+phase 2; a Rapier whose fit check failed plans phase 1 alone. `FitCheckOrchestrationTests`' remarks give
+the plan's members and rules (tasks.md T114, T115, T119).
+
 ## What `validate-report` checks
 
 `simcore vehicles select validate-report <file>` prints one `path: problem` line per problem and exits

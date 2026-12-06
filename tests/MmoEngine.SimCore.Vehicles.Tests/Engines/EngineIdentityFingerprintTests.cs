@@ -122,14 +122,15 @@ public sealed class EngineIdentityFingerprintTests
     };
 
     /// <summary>
-    /// Rows <c>(engine, the release its pin file pins)</c>: the pin files Phase 2 commits (T044). Rapier's row,
-    /// <c>("rapier", "0.36.1")</c>, is added by T117, because <c>simcore/vehicles/engines/rapier.json</c> and its
-    /// identity inputs land with the Rapier adapter (T118).
+    /// Rows <c>(engine, the release its pin file pins)</c>: the pin files Phase 2 commits (T044), and Rapier's (T117),
+    /// whose <c>simcore/vehicles/engines/rapier.json</c> and identity inputs land with the Rapier adapter and its
+    /// manifest-only crate (T118, research.md R12). Jolt's row is added with its pin file (slice 2).
     /// </summary>
     public static TheoryData<string, string> CommittedPinFiles => new()
     {
         { "fixture", "fixture-1" },
         { "bepu", "2.5.0-beta.33" },
+        { "rapier", "0.36.1" },
     };
 
     /// <summary>

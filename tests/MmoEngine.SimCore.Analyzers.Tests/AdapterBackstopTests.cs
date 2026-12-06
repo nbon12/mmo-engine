@@ -24,10 +24,14 @@ namespace MmoEngine.SimCore.Analyzers.Tests;
 /// </para>
 /// <para>
 /// The rows are the contract's table: <c>MmoEngine.SimCore.Vehicles.Fixture</c> (no exemption; the core reference
-/// only) and <c>MmoEngine.SimCore.Vehicles.Bepu</c> (<c>MMO1001:system-numerics</c>; the core and the BepuPhysics
+/// only), <c>MmoEngine.SimCore.Vehicles.Bepu</c> (<c>MMO1001:system-numerics</c>; the core and the BepuPhysics
 /// and BepuUtilities assemblies of T002's pinned packages, which the analyzer test project references, by
-/// location). Rapier's row lands in Phase 8 (tasks.md T117) and Jolt's in Phase 12 (T147), both with
-/// <c>MMO1008:interop</c>, <c>AllowUnsafeBlocks</c> and the interop generators run.
+/// location) and <c>MmoEngine.SimCore.Vehicles.Rapier</c> (tasks.md T117: <c>MMO1008:interop</c>, the core reference
+/// only, <c>AllowUnsafeBlocks</c> on (T005), and T012a's interop generators run, so <c>RapierNative</c>'s
+/// <c>[LibraryImport]</c> and <c>RapierJs</c>' <c>[JSImport]</c> bodiless partials compile, CS8795 otherwise, and the
+/// generated <c>LibraryImports.g.cs</c> and <c>JSImports.g.cs</c> are analyzed with the adapter's sources). Jolt's
+/// row lands in Phase 12 (T147), as Rapier's. Each row also states the <c>AllowUnsafeBlocks</c> its project file
+/// must declare, so a project that turns unsafe code on or off is a failure here, not a silently different compile.
 /// </para>
 /// </remarks>
 public sealed class AdapterBackstopTests
@@ -45,10 +49,16 @@ public sealed class AdapterBackstopTests
     /// </summary>
     private const string JSImportGeneratorSegment = "Microsoft.Interop.JavaScript.JSImportGenerator";
 
+    /// <summary>The path ending of the LibraryImport generator's one output tree (contracts/engine-adapter.md#analyzer).</summary>
+    private const string LibraryImportsSuffix = "Microsoft.Interop.LibraryImportGenerator/LibraryImports.g.cs";
+
+    /// <summary>The path ending of the JSImport generator's one output tree, the only tree its admission reaches.</summary>
+    private const string JSImportsSuffix = JSImportGeneratorSegment + "/JSImports.g.cs";
+
     /// <summary>The rows by adapter project name; each project lives at <c>src/&lt;name&gt;/</c>.</summary>
     private static readonly Dictionary<string, AdapterRow> AllRows = new(StringComparer.Ordinal)
     {
-        ["MmoEngine.SimCore.Vehicles.Fixture"] = new(Exemption: null, References: () => [], RunInteropGenerators: false),
+        ["MmoEngine.SimCore.Vehicles.Fixture"] = new(Exemption: null, References: () => [], RunInteropGenerators: false, AllowUnsafe: false),
         ["MmoEngine.SimCore.Vehicles.Bepu"] = new(
             Exemption: "MMO1001:system-numerics",
             References: () =>
@@ -56,10 +66,12 @@ public sealed class AdapterBackstopTests
                 MetadataReference.CreateFromFile(typeof(BepuPhysics.Simulation).Assembly.Location),
                 MetadataReference.CreateFromFile(typeof(BepuUtilities.Memory.BufferPool).Assembly.Location),
             ],
-            RunInteropGenerators: false),
+            RunInteropGenerators: false,
+            AllowUnsafe: false),
+        ["MmoEngine.SimCore.Vehicles.Rapier"] = new(Exemption: "MMO1008:interop", References: () => [], RunInteropGenerators: true, AllowUnsafe: true),
     };
 
-    /// <summary>One row per analyzed vehicle adapter of slice 1, by project name.</summary>
+    /// <summary>One row per analyzed vehicle adapter of slice 1 (the fixture, Bepu and Rapier), by project name.</summary>
     public static TheoryData<string> Adapters => [.. AllRows.Keys.Order(StringComparer.Ordinal)];
 
     /// <summary>
@@ -67,9 +79,12 @@ public sealed class AdapterBackstopTests
     /// options, its package references, the core compiled in memory) and analyzed with exactly its declared
     /// exemption, Then there are zero compiler errors, so a missing reference cannot pass as a clean analysis, and
     /// zero analyzer diagnostics, suppressed ones included. The row's exemption is the one its project file
-    /// declares (none for the fixture), and no committed source path has a <c>bin</c>, <c>obj</c> or
-    /// <c>Microsoft.Interop.JavaScript.JSImportGenerator</c> segment. A failure lists every diagnostic, suppressed
-    /// ones marked <c>[suppressed]</c>.
+    /// declares (none for the fixture), as is its <c>AllowUnsafeBlocks</c> (on for Rapier only), and no committed
+    /// source path has a <c>bin</c>, <c>obj</c> or <c>Microsoft.Interop.JavaScript.JSImportGenerator</c> segment. For a
+    /// row that runs the interop generators (Rapier's), the analyzed compilation holds exactly one generated
+    /// <c>LibraryImports.g.cs</c> and one generated <c>JSImports.g.cs</c>, so the adapter's <c>[LibraryImport]</c> and
+    /// <c>[JSImport]</c> declarations were generated for and their output analyzed with its sources. A failure lists
+    /// every diagnostic, suppressed ones marked <c>[suppressed]</c>.
     /// </summary>
     [Theory]
     [MemberData(nameof(Adapters))]
@@ -82,6 +97,9 @@ public sealed class AdapterBackstopTests
             row.Exemption == Property(project, ExemptionProperty),
             $"{adapter}.csproj declares {ExemptionProperty} {Property(project, ExemptionProperty) ?? "(none)"}; the contract's row is {row.Exemption ?? "(none)"}.");
         var allowUnsafe = string.Equals(Property(project, AllowUnsafeProperty), "true", StringComparison.OrdinalIgnoreCase);
+        Assert.True(
+            allowUnsafe == row.AllowUnsafe,
+            $"{adapter}.csproj declares {AllowUnsafeProperty} {Property(project, AllowUnsafeProperty) ?? "(none)"}; the contract's row has unsafe code {(row.AllowUnsafe ? "on" : "off")}.");
 
         var result = await AnalyzerHarness.AdapterCompilation(
             projectDirectory,
@@ -102,6 +120,18 @@ public sealed class AdapterBackstopTests
         Assert.True(
             result.CompilerErrors.Count == 0,
             $"{adapter}'s sources must compile in the backstop:{Environment.NewLine}{AnalyzerHarness.Describe(result.CompilerErrors)}");
+        if (row.RunInteropGenerators)
+        {
+            var generated = result.GeneratedTrees.Select(t => t.FilePath.Replace('\\', '/')).ToArray();
+            foreach (var suffix in new[] { LibraryImportsSuffix, JSImportsSuffix })
+            {
+                var count = generated.Count(path => path.EndsWith(suffix, StringComparison.Ordinal));
+                Assert.True(
+                    count == 1,
+                    $"{adapter}'s analyzed compilation holds {count} generated trees ending {suffix}, not 1; its generated trees are: {(generated.Length == 0 ? "(none)" : string.Join(", ", generated))}.");
+            }
+        }
+
         Assert.True(
             result.Diagnostics.Count == 0,
             $"{adapter} must have no determinism diagnostic outside {row.Exemption ?? "(no exemption)"}, suppressed ones included:{Environment.NewLine}{AnalyzerHarness.Describe(result.Diagnostics)}");
@@ -120,7 +150,8 @@ public sealed class AdapterBackstopTests
 
     /// <summary>
     /// One row: the exemption the analyzer sees (null for none), the row's package assemblies beyond the reference
-    /// assemblies and the core, and whether the interop source generators run first.
+    /// assemblies and the core, whether the interop source generators run first, and whether the project file turns
+    /// unsafe code on (<c>AllowUnsafeBlocks</c>).
     /// </summary>
-    private sealed record AdapterRow(string? Exemption, Func<IEnumerable<MetadataReference>> References, bool RunInteropGenerators);
+    private sealed record AdapterRow(string? Exemption, Func<IEnumerable<MetadataReference>> References, bool RunInteropGenerators, bool AllowUnsafe);
 }

@@ -236,7 +236,11 @@ its binding from the host that builds it, and each host knows its platform: the 
 `EngineCatalog` (`src/MmoEngine.SimCore.Vehicles.Server/`, not analyzed) passes `JoltNativeCalls`, and
 the Jolt browser host's `Program.cs` (`src/MmoEngine.SimCore.Vehicles.Jolt.Wasm/`, not analyzed)
 passes `JoltJsCalls`, which is `[SupportedOSPlatform("browser")]`. Rapier's adapter has the same shape
-(`RapierNativeCalls`, `RapierJsCalls`); while Rapier is not built, no host constructs it. The
+(`RapierNativeCalls`, `RapierJsCalls`); while Rapier is not built, no host constructs it. Its identity
+check runs before the first load payload crosses, against `RapierSettings.NativeIdentity`, a constant
+equal to `rapier.json`'s `nativeIdentity` (which starts `rapier 0.36.1`) for the reason the settings are
+constants: `veh_abi_version()` must be 1 and `veh_identity` must return exactly that string, compared
+ordinally, or the load is `LoadRefused` and no payload reaches the shim (tasks.md T117). The
 marshalling (`JoltEngine`) is the same code in both builds.
 
 ## Browser hosts
