@@ -123,14 +123,8 @@ public sealed class MetricsCollector : IRegionizerObserver
     /// <summary>Distinct fused fight pairs per recorded tick.</summary>
     public IReadOnlyList<double> FusedFightPairSamples => _fusedPairSamples;
 
-    /// <summary>Players in a live region, or 0.</summary>
-    public int PlayersIn(long regionId) => _regions.TryGetValue(regionId, out var r) ? r.Players : 0;
-
     /// <summary>Entities of any class in a live region, or 0.</summary>
     public int EntitiesIn(long regionId) => _regions.TryGetValue(regionId, out var r) ? r.Entities : 0;
-
-    /// <summary>Distinct fight tags in a live region, or 0.</summary>
-    public int FightTagsIn(long regionId) => _regions.TryGetValue(regionId, out var r) ? r.DistinctTags : 0;
 
     /// <summary>Sets the tick and step that events are stamped with.</summary>
     public void SetClock(long tick, long step)
