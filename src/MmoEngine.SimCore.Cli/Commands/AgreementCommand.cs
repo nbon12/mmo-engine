@@ -41,8 +41,6 @@ internal static class AgreementCommand
 
     private const string PrepareName = "agreement prepare";
 
-    private const string CompareName = "agreement compare";
-
     /// <summary>The <c>agreement</c> command with its <c>prepare</c> and <c>compare</c> subcommands.</summary>
     public static Command Create(TextWriter stdout, TextWriter stderr, ILogger logger)
     {
