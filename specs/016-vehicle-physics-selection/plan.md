@@ -342,7 +342,9 @@ tests/MmoEngine.SimCore.Tests/                 # + Vehicles/ (config, wheel mode
 │                                              #   baseline manifest), World/, Batch/ (v2 records, RunWindow), Collision/,
 │                                              #   Config/, Agreement/ (NotComparable), Cli/ (prepare, compare), Allocation/,
 │                                              #   Architecture/ (core dependencies, stream writers); Support/SimcoreCli.cs
-│                                              #   gains a RunInFreshProcess overload (working directory, environment)
+│                                              #   gains a RunInFreshProcess overload (working directory, environment);
+│                                              #   coverage.runsettings (coverlet's SingleHit when a run collects
+│                                              #   coverage, T133a)
 tests/MmoEngine.SimCore.Vehicles.Tests/        # Fixture/, Checks/, Scenarios/, Bepu/ (server tests, allowlist, vector guard),
 │                                              #   Allocation/, Locks/, Engines/, Architecture/ (engine neutrality),
 │                                              #   Selection/, License/, FitCheck/, Decision/, Divergence/, Support/,
@@ -2584,14 +2586,46 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
     run without `--collect` still collects nothing, and CI's `--collect:"XPlat Code Coverage"` turns it on with that
     configuration (both checked: no report without the option, and every line's hit count at most 5 with it, where the
     default reaches `int.MaxValue`). A line counts as covered under either mode, and `tools/coverage_gate.py` reads only
-    whether a line was hit, so the gate's result cannot change. 015's `tests/MmoEngine.SimCore.Tests` keeps coverlet's
-    default; its affected classes take 223 s with coverage against 174 s without.
-
-  Measured on 4 cores (`taskset -c 0-3`), the 26 affected vehicle test classes (435 tests) pass in 48 min 16 s without
-  coverage and 81 min 7 s with it, and the 4 affected 015 classes (97 tests) in 2 min 54 s and 3 min 43 s; the PR body
-  holds the per-class times. So the tests pass under coverage, but the slice is still far over T133a's 6-minute budget:
-  the heaviest classes (`FaultTableTests`, `SelectionRunInputTests`, `SelectionRunServerPhaseTests`,
-  `SelectionRunDivergenceTests`) run the fixture through whole check catalogs and selection runs, in process or in
-  children, which is what T133a's cuts address. One consequence for T134: code that only child processes reach no
-  longer counts toward the coverage gate, including the public `VehicleChecks.Run` and `ReproducibilityCheck.Evaluate`
-  overloads' delegating lines and `RunningSimcore`; T134's top-up covers it in process.
+    whether a line was hit, so the gate's result cannot change. 015's `tests/MmoEngine.SimCore.Tests` gets the same
+    setting from its own `coverage.runsettings`. A first version of this fix measured only the four 015 classes it
+    touched and left that project on coverlet's default, which missed slice 1's `VehicleStageAllocationTests` there:
+    its serial zero-allocation windows of 64 and 256 vehicles take about 33 minutes under the default (the review's
+    measurement), 21 min 8 s with first hits only and 6 min 49 s without coverage.
+  - **Time over whole projects.** That first version also timed only the classes it touched (26 vehicle classes:
+    48 min 16 s without coverage, 81 min 7 s with it; 4 of 015's: 2 min 54 s and 3 min 43 s), which left out several
+    of the slowest classes. Timed as T133a asks, each whole project on 4 cores (`taskset -c 0-3`), every test passing in
+    every run: `tests/MmoEngine.SimCore.Tests` takes 32 min 13 s with coverage and 11 min 49 s without, against
+    17 min 54 s with coverage on `origin/main` (coverlet's default there); `tests/MmoEngine.SimCore.Vehicles.Tests` takes
+    1 h 50 min 38 s with coverage and 56 min 50 s without. So under coverage the slice adds 14 min 18 s to 015's project
+    and the whole of the vehicle project's 1 h 50 min 38 s, against T133a's budget of 6 minutes, and 015's project
+    alone now runs past the `.NET` job's 30-minute timeout. The PR body holds the per-class times. T133a's cuts must
+    address every heavy class of those runs, not only the four first named (`FaultTableTests`,
+    `SelectionRunInputTests`, `SelectionRunServerPhaseTests` and `SelectionRunDivergenceTests`, which run the fixture
+    through whole check catalogs and selection runs). By summed test time under coverage: `FaultTableTests` 74 min,
+    `SelectionRunServerPhaseTests` 52 min, `SelectionRunInputTests` 50 min, `SteadyStateSourceTests` 48 min,
+    `SelectionRunDivergenceTests` 25 min, `VehicleStageAllocationTests` 21 min (serial, in 015's project),
+    `VehicleStepAllocationTests` 17 min (serial), `VehicleStreamGeneratorTests` and `VehiclesChecksCommandTests` 10 min
+    each, and `FixtureChecksTests` 7 min.
+  - **Coverage that only children recorded.** Every child now runs the uninstrumented shipped `simcore.dll`, so code
+    the tests reach only through a `simcore` child process records no hit, and `tools/coverage_gate.py` counts it as
+    uncovered. The two projects' reports, merged as the gate merges them, show which paths those are, by command:
+    `vehicles checks` (`VehiclesCommand.Checks`, `Outputs`, `OutputProblem` and `WriteTogether`; `AtomicFile.Stage`
+    and `AtomicFile.Staged`; the public `VehicleChecks.Run` and `ReproducibilityCheck.Evaluate` overloads and
+    `ReproducibilityCheck.RunningSimcore`); `vehicles lockcount` (`VehiclesCommand.Lockcount`; `ManagedLockCount.Run`,
+    `Instrument`, `CreateFactory`, `TryDelete`, `CopyLoadContext` and `IsManaged`, about half of `ManagedLockCount.cs`,
+    whose only in-process caller is `ManagedLockCheckTests`' call of `Count`); `vehicles allocation`
+    (`VehiclesCommand.Allocation` and `TryLoadSteadyStateInputs`; `AllocationCount.Count` past its argument checks);
+    `vehicles divergence` (`VehiclesCommand.Divergence` and its helpers, and all of `DivergenceWindows.cs`);
+    `vehicles license scan` and `classify` (`VehiclesCommand.LicenseScan`, `LicenseClassify`, `LicenseLines` and
+    `TryReadLicenseFile`); the success paths of `vehicles identity` and `vehicles select run` (`VehiclesCommand.Identity`
+    and `SelectRun`); `streams record --engine` and `streams verify --engine` (`StreamsCommand.RecordVehicles`,
+    `TrySelectVehicles`, `VehicleStreams` and `TryCreateEngine`); `agreement prepare --engine` (`AgreementCommand.PrepareVehicles`
+    and the helpers only it calls, `AgreementManifest.WriteVehicles`, `BuildNames.TryParseModes` and `RequiredFor`);
+    `agreement run-build` (`AgreementCommand.RunBuild` past its refusals); `agreement compare` on a version 2 work
+    directory (`AgreementManifest.ReadVehicles`, `AgreementComparison.CompareWindows`, `ParseWindows` and `V1Parts`); and
+    the refusal of `VectorWidthGuard.Require128`, which only a child started without the pin reaches. The files they sit
+    in measured, from those two reports: `DivergenceWindows.cs` 0%, `ManagedLockCount.cs` 27.7%, `AllocationCount.cs`
+    30.2%, `VehiclesCommand.cs` 42.3%, `VehiclesCommand.Allocation.cs` and `AtomicFile.cs` 45.0%, `AgreementCommand.cs`
+    48.4%, `AgreementComparison.cs` 51.3%, `BuildNames.cs` 56.5%, `AgreementManifest.cs` 68.0%, `VectorWidthGuard.cs`
+    70.0% and `StreamsCommand.cs` 71.3%, each far below the gate's 95%. T134 gives each of these paths an in-process
+    test; T133's gate table stays the list it works from.

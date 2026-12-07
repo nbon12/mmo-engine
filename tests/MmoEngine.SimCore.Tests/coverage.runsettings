@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- When a run of MmoEngine.SimCore.Tests collects coverage (dotnet test with collect "XPlat Code Coverage", as CI's .NET
+     job does), coverlet records each location's first hit only, as MmoEngine.SimCore.Vehicles.Tests' vehicles.runsettings
+     does. Its default counts every hit with an interlocked increment, which made the zero-allocation windows of
+     Allocation/VehicleStageAllocationTests, 1,000 steps of up to 256 vehicles each, about 1.6 times slower again than
+     first hits only (specs/016-vehicle-physics-selection/plan.md, T133a). A covered line is covered either way, and the
+     coverage gate reads only whether a line was hit. enabled="false" keeps a run without that collect option from
+     collecting coverage at all; the option turns the collector on with this configuration. -->
+<RunSettings>
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat code coverage" enabled="false">
+        <Configuration>
+          <SingleHit>true</SingleHit>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
+</RunSettings>

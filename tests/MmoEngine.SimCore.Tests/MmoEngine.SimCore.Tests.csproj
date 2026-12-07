@@ -1,4 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- Coverage records first hits only when a run collects it (plan.md of 016, T133a). -->
+    <RunSettingsFilePath>$(MSBuildProjectDirectory)/coverage.runsettings</RunSettingsFilePath>
+  </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\MmoEngine.SimCore\MmoEngine.SimCore.csproj" />
     <ProjectReference Include="..\..\src\MmoEngine.SimCore.Server\MmoEngine.SimCore.Server.csproj" />
