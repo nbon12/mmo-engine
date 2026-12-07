@@ -506,7 +506,7 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
             AgreementRunner = new InProcessAgreementRunner(),
         };
 
-        var result = SelectionRun.Run(options, new Launcher(new ChildProcessLauncher(), _ => false), stdout, stderr);
+        var result = SelectionRun.Run(options, new Launcher(new ChildProcessLauncher(SimcoreCli.ShippedSimcore), _ => false), stdout, stderr);
 
         var log = Log(stdout, stderr);
         Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
@@ -1896,7 +1896,7 @@ public sealed class SelectionRunInputRun : IDisposable
         string[] realCandidates = [EngineCatalog.Bepu, EngineCatalog.Jolt, EngineCatalog.Rapier];
         string[] serverSidePhases = [SelectionRun.ServerChecksPhase, SelectionRun.LockTestPhase, SelectionRun.AllocationEvidencePhase];
         var launcher = new SelectionRunInputTests.Launcher(
-            new ChildProcessLauncher(),
+            new ChildProcessLauncher(SimcoreCli.ShippedSimcore),
             request => Array.IndexOf(realCandidates, request.Candidate) >= 0 && Array.IndexOf(serverSidePhases, request.Phase) >= 0);
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();

@@ -14,9 +14,10 @@ namespace MmoEngine.SimCore.Vehicles.Server.Checks;
 /// <para>
 /// It runs <c>simcore streams verify --engine &lt;engine&gt; --dir &lt;streams&gt; --content &lt;content&gt;</c>, with
 /// <c>--fault</c> when one is given, in two child processes at once (<c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll</c>,
-/// the dotnet host the running process uses), each in its own new temporary work directory laid out with the engine's
-/// pin file and identity inputs copied from the repository, so each child computes the engine's identity itself; both
-/// paths are passed absolute, and each child inherits this process's environment. It passes when both exit 0: a
+/// the running build's own <c>simcore</c>, with the dotnet host the running process uses), each in its own new temporary
+/// work directory laid out with the engine's pin file and identity inputs copied from the repository, so each child
+/// computes the engine's identity itself; both paths are passed absolute, and each child inherits this process's
+/// environment. It passes when both exit 0: a
 /// <c>match</c> line means every step's full and version 1 part hashes equal the committed expected hashes, so the two
 /// runs equal each other. The work directories are deleted once both exit. The children are started through an
 /// <see cref="IChildLauncher"/>, the process launcher in production, so the tests can record each launch.
@@ -72,7 +73,34 @@ public static partial class ReproducibilityCheck
     /// exits otherwise or times out.
     /// </exception>
     public static CheckResult Evaluate(string engine, string repositoryRoot, string streamsDirectory, string contentDirectory, string? fault = null) =>
-        Evaluate(engine, repositoryRoot, streamsDirectory, contentDirectory, fault, ProcessLauncher.Instance);
+        Evaluate(engine, repositoryRoot, streamsDirectory, contentDirectory, fault, RunningSimcore);
+
+    /// <summary>
+    /// The <c>simcore.dll</c> the check's children run in production: the one beside the running application,
+    /// <c>&lt;AppContext.BaseDirectory&gt;/simcore.dll</c>, so <c>vehicles checks</c> and the selection run's server-checks
+    /// child start the build that is running them.
+    /// </summary>
+    internal static string RunningSimcore => Path.Combine(AppContext.BaseDirectory, "simcore.dll");
+
+    /// <summary>
+    /// <see cref="Evaluate(string, string, string, string, string?)"/> with the two children running
+    /// <paramref name="simcore"/>, a <c>simcore.dll</c>, through the process launcher: <see cref="RunningSimcore"/> in
+    /// production; the tests pass the CLI project's own build output, because the copy beside the tests is the one
+    /// <c>coverlet.collector</c> instruments in place when they run with coverage.
+    /// </summary>
+    /// <exception cref="ArgumentException">An argument is null or empty.</exception>
+    /// <exception cref="VehicleChecksException">As the public overload says.</exception>
+    internal static CheckResult Evaluate(
+        string engine,
+        string repositoryRoot,
+        string streamsDirectory,
+        string contentDirectory,
+        string? fault,
+        string simcore)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(simcore);
+        return Evaluate(engine, repositoryRoot, streamsDirectory, contentDirectory, fault, new ProcessLauncher(simcore));
+    }
 
     /// <summary>
     /// <see cref="Evaluate(string, string, string, string, string?)"/> with <paramref name="launcher"/> starting the
@@ -299,19 +327,17 @@ public static partial class ReproducibilityCheck
     internal sealed record ChildOutput(int Exit, string Stdout, string Stderr);
 
     /// <summary>
-    /// The production launcher: <c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll &lt;arguments&gt;</c> with the
-    /// dotnet host <see cref="DotnetHost"/> names, its output read as it is written.
+    /// The production launcher: <c>dotnet &lt;simcore&gt; &lt;arguments&gt;</c>, <c>simcore</c> a <c>simcore.dll</c>
+    /// (<see cref="RunningSimcore"/> in production), with the dotnet host <see cref="DotnetHost"/> names, its output read
+    /// as it is written.
     /// </summary>
-    private sealed class ProcessLauncher : IChildLauncher
+    private sealed class ProcessLauncher(string simcore) : IChildLauncher
     {
-        internal static readonly ProcessLauncher Instance = new();
-
         public IChildRun Start(ChildRequest request)
         {
-            var dll = Path.Combine(AppContext.BaseDirectory, "simcore.dll");
-            if (!File.Exists(dll))
+            if (!File.Exists(simcore))
             {
-                throw new VehicleChecksException($"{dll} does not exist; US1 scenario 8 runs simcore streams verify in child processes");
+                throw new VehicleChecksException($"{simcore} does not exist; US1 scenario 8 runs simcore streams verify in child processes");
             }
 
             var start = new ProcessStartInfo(DotnetHost())
@@ -321,7 +347,7 @@ public static partial class ReproducibilityCheck
                 UseShellExecute = false,
                 WorkingDirectory = request.WorkingDirectory,
             };
-            start.ArgumentList.Add(dll);
+            start.ArgumentList.Add(simcore);
             foreach (var arg in request.Arguments)
             {
                 start.ArgumentList.Add(arg);

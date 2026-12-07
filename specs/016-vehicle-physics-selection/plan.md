@@ -349,7 +349,8 @@ tests/MmoEngine.SimCore.Vehicles.Tests/        # Fixture/, Checks/, Scenarios/, 
 │                                              #   Cli/ (QuickstartTests); slice 2 adds Jolt/ and Benchmarks/;
 │                                              #   links 015's Support/ helpers; references Vehicles.Server, Vehicles.Selection,
 │                                              #   the CLI and, from slice 2, the benchmarks;
-│                                              #   vehicles.runsettings (DOTNET_PreferredVectorBitWidth=128)
+│                                              #   vehicles.runsettings (DOTNET_PreferredVectorBitWidth=128;
+│                                              #   coverlet's SingleHit when a run collects coverage, T133a)
 tests/MmoEngine.SimCore.Vehicles.Wasm.Tests/   # the hosts' exports called as plain methods (coverage)
 tests/MmoEngine.SimCore.Vehicles.Native.Tests/ # outside MmoEngine.sln; real Jolt, lock-counter self-test (vehicle-engines job)
 tests/MmoEngine.SimCore.Analyzers.Tests/       # + AdapterBackstopTests, exemption Theories; the harness gains the exemption
@@ -2545,3 +2546,52 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   names the sections each test reads. The test also pins the 17 distinct paths the sections name (bash
   words, backticked prose paths and relative links), so the path check cannot pass by finding none, and
   requires the vector pin on the Bepu line and on no other.
+- T133a: slice 1's tests failed under coverage, which is how CI's `.NET` job runs them (`dotnet test MmoEngine.sln
+  --collect:"XPlat Code Coverage"`), and no checkpoint had run them that way. The first measurement of
+  `tests/MmoEngine.SimCore.Vehicles.Tests` with coverage ran for over 3 hours without finishing, at a load average
+  near 19 on 4 cores, and 7 tests failed in its first 33 minutes. There were two causes, each fixed where it arises.
+  No timeout, assertion, row or test changed.
+  - **Instrumented children and scans.** `coverlet.collector` instruments, in place, every test-output assembly that
+    has local sources: `simcore.dll`, the core, the server helpers, and the vehicle server, selection, fixture, Bepu
+    and Rapier assemblies. So every child process the tests started from `<AppContext.BaseDirectory>/simcore.dll` ran
+    instrumented code. That covers `SimcoreCli.RunInFreshProcess`, `BoundaryTests`, the production
+    `ChildProcessLauncher` and US1.8's launcher, and the grandchildren they start. Six `VehiclesChecksCommandTests`
+    children passed the 5-minute `FreshProcessTimeout` and were killed. Separately,
+    `FixtureEngineTests.StepsOnTheCallingThread`'s metadata scan of the test-output fixture assembly found the
+    `Thread.Sleep` that coverlet's injected tracker calls. The fix follows 015's `BuildTests`: the tests run and read
+    each project's own build output, `src/<project>/bin/<configuration>/<framework>/`, with the configuration and
+    framework taken from the tests' own output folder, through the linked `RepoPaths.BuildOutput` and
+    `SimcoreCli.ShippedSimcore`. Both fail with the coverlet reason when the file is missing. In detail:
+    - Every child runs `src/MmoEngine.SimCore.Cli/bin/<configuration>/<framework>/simcore.dll`, whose own
+      grandchildren then start from that folder too.
+    - Each test that builds a production `ChildProcessLauncher` that starts children passes it that path. The three
+      that start none keep the default constructor.
+    - The fixture and Bepu adapter scans read their projects' outputs and first check that the file is the loaded
+      assembly by full name.
+    - US1.8 runs in the test process through `VehicleChecks.Run`, so `VehicleChecks.Run` and
+      `ReproducibilityCheck.Evaluate` gained internal overloads that take the `simcore.dll` US1.8's two children run.
+      The four in-process callers (`FixtureChecksTests`, `BepuServerChecksTests`, `FaultTableTests` and
+      `StreamsVerifyEngineTests.AStaleExpectedHashIsServerNotReproducible`) pass the shipped one. The public overloads
+      pass `ReproducibilityCheck.RunningSimcore` (`<AppContext.BaseDirectory>/simcore.dll`), so production behavior,
+      `vehicles checks`, `vehicles lockcount` and `vehicles select run` are unchanged.
+  - **Contended hit counters in process.** With the children fixed, the in-process steps were still far slower:
+    `FixtureChecksTests` alone took 692 s under coverage against 49 s without, its in-process US1.1-US1.11 and
+    coverage run 11 min 16 s against 38 s. A stack dump showed all four test threads inside coverlet's `RecordHit`.
+    Coverlet's default probe is an interlocked increment of the location's counter, and these tests step the engines
+    on every core at once (`CoverageCheck`'s and the agreement runner's `Parallel.For`), so the four cores contend
+    for the same counters' cache lines. `vehicles.runsettings` now sets coverlet's `SingleHit`, so a probe writes its
+    counter once and then only reads it: the same class takes 167 s. Its collector entry is `enabled="false"`, so a
+    run without `--collect` still collects nothing, and CI's `--collect:"XPlat Code Coverage"` turns it on with that
+    configuration (both checked: no report without the option, and every line's hit count at most 5 with it, where the
+    default reaches `int.MaxValue`). A line counts as covered under either mode, and `tools/coverage_gate.py` reads only
+    whether a line was hit, so the gate's result cannot change. 015's `tests/MmoEngine.SimCore.Tests` keeps coverlet's
+    default; its affected classes take 223 s with coverage against 174 s without.
+
+  Measured on 4 cores (`taskset -c 0-3`), the 26 affected vehicle test classes (435 tests) pass in 48 min 16 s without
+  coverage and 81 min 7 s with it, and the 4 affected 015 classes (97 tests) in 2 min 54 s and 3 min 43 s; the PR body
+  holds the per-class times. So the tests pass under coverage, but the slice is still far over T133a's 6-minute budget:
+  the heaviest classes (`FaultTableTests`, `SelectionRunInputTests`, `SelectionRunServerPhaseTests`,
+  `SelectionRunDivergenceTests`) run the fixture through whole check catalogs and selection runs, in process or in
+  children, which is what T133a's cuts address. One consequence for T134: code that only child processes reach no
+  longer counts toward the coverage gate, including the public `VehicleChecks.Run` and `ReproducibilityCheck.Evaluate`
+  overloads' delegating lines and `RunningSimcore`; T134's top-up covers it in process.

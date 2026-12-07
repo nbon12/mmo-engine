@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using MmoEngine.SimCore.Tests.Support;
@@ -77,8 +78,8 @@ public sealed class BepuAllowlistTests
     ];
 
     /// <summary>
-    /// Research R7: Given the built Bepu adapter, When its metadata's type and member references are read, Then it
-    /// references Bepu (so the check is not vacuous), every Bepu type it references is on
+    /// Research R7: Given the built Bepu adapter (its project's own build output, the assembly the tests load by full
+    /// name), When its metadata's type and member references are read, Then it references Bepu (so the check is not vacuous), every Bepu type it references is on
     /// <c>bepu-allowlist.txt</c> (as a type or as the type of a member entry), every Bepu member it references is on
     /// the list as <c>&lt;type&gt;::&lt;member&gt;</c>, and none of them is banned. A failure lists every reference
     /// missing from the list.
@@ -87,8 +88,10 @@ public sealed class BepuAllowlistTests
     public void TheAdapterReferencesOnlyAllowlistedBepuMembers()
     {
         var allowlist = Allowlist.Read();
-        var adapter = typeof(BepuEngineFactory).Assembly.Location;
-        Assert.True(File.Exists(adapter), $"The built adapter {adapter} does not exist.");
+        // The adapter project's own build output, not the copy beside the tests: coverlet.collector instruments that one
+        // in place when the tests run with coverage, so it is not the adapter that ships (tasks.md T133a).
+        var adapter = RepoPaths.BuildOutput("MmoEngine.SimCore.Vehicles.Bepu", "MmoEngine.SimCore.Vehicles.Bepu.dll");
+        Assert.Equal(typeof(BepuEngineFactory).Assembly.FullName, AssemblyName.GetAssemblyName(adapter).FullName);
 
         var references = BepuReferences(adapter);
 

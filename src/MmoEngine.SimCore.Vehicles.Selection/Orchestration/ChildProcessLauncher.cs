@@ -46,10 +46,11 @@ public interface IChildProcessLauncher
 
 /// <summary>
 /// The production launcher: <c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll &lt;arguments&gt;</c>, the running
-/// command's own <c>simcore</c> (the tests' copy in a test process), with the request's environment as the child's whole
-/// environment. A child still running at its timeout is stopped with its process tree and reported
-/// <see cref="ChildProcessResult.TimedOut"/>; a child that cannot start is reported with exit code −1 and the reason on
-/// its stderr, so a launch failure is the phase's reason, never the run's.
+/// command's own <c>simcore</c>, or the <c>simcore.dll</c> the other constructor names (the tests name the CLI project's
+/// own build output, because <c>coverlet.collector</c> instruments the copy beside them in place when they run with
+/// coverage), with the request's environment as the child's whole environment. A child still running at its timeout is
+/// stopped with its process tree and reported <see cref="ChildProcessResult.TimedOut"/>; a child that cannot start is
+/// reported with exit code −1 and the reason on its stderr, so a launch failure is the phase's reason, never the run's.
 /// </summary>
 public sealed class ChildProcessLauncher : IChildProcessLauncher
 {

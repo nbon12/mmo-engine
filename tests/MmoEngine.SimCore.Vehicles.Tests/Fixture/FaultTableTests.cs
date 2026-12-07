@@ -184,7 +184,7 @@ public sealed class FaultTableTests
         using var streams = row.Kind == Input ? StaleExpectedHashStreams(code) : RecordedWithFault(code);
         var fault = row.Kind == Input ? null : code;
 
-        var results = VehicleChecks.Run(Engine, RepoPaths.Root, streams.Path, Content, Thresholds.Value, fault);
+        var results = VehicleChecks.Run(Engine, RepoPaths.Root, streams.Path, Content, Thresholds.Value, fault, scenarios: null, seeds: null, simcore: SimcoreCli.ShippedSimcore);
 
         for (var n = 1; n <= 11; n++)
         {

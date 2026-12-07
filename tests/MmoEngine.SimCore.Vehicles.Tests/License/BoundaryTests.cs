@@ -23,9 +23,10 @@ namespace MmoEngine.SimCore.Vehicles.Tests.License;
 /// every component is classified on its own expression.
 /// </para>
 /// <para>
-/// The core-only server build is <c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll</c>, as <see cref="SimcoreCli"/>
-/// starts it, with no <c>--engine</c>, so no vehicle engine is loaded. The child's own <c>/proc/self/maps</c> is
-/// <c>/proc/&lt;pid&gt;/maps</c> seen from this process, which reads it while the child runs, from the moment the child's
+/// The core-only server build is <c>dotnet &lt;<see cref="SimcoreCli.ShippedSimcore"/>&gt;</c>, the CLI project's own build
+/// output, as <see cref="SimcoreCli"/> starts it, with no <c>--engine</c>, so no vehicle engine is loaded; never the copy
+/// beside the tests, which <c>coverlet.collector</c> instruments in place when the tests run with coverage (tasks.md
+/// T133a). The child's own <c>/proc/self/maps</c> is <c>/proc/&lt;pid&gt;/maps</c> seen from this process, which reads it while the child runs, from the moment the child's
 /// command line is the <c>streams verify</c> it was given and its runtime (<c>libcoreclr.so</c>) is mapped until it exits,
 /// about once a millisecond, and takes the libraries of every read together. A mapped file is named by its real file name, which
 /// for a library installed with a versioned name is the soname followed by the version
@@ -77,8 +78,7 @@ public sealed class BoundaryTests
             UseShellExecute = false,
             WorkingDirectory = RepoPaths.Root,
         };
-        var dll = Path.Combine(AppContext.BaseDirectory, "simcore.dll");
-        Assert.True(File.Exists(dll), $"{dll} should be built next to the tests");
+        var dll = SimcoreCli.ShippedSimcore;
         foreach (var argument in new[] { dll, "streams", "verify", "--dir", streams.Path, "--content", RepoPaths.Combine("simcore", "content") })
         {
             start.ArgumentList.Add(argument);

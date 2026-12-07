@@ -96,13 +96,20 @@ public sealed partial class FixtureChecksTests
     /// <summary>The committed vehicle placeholders, compiled at 30 Hz, the rate of every single-rate stream.</summary>
     private static readonly Lazy<CompiledVehicleConfig> Vehicles = new(() => Compile(30));
 
-    /// <summary>US1 scenarios 1 to 11 on the fixture's committed streams, run once for the class.</summary>
+    /// <summary>
+    /// US1 scenarios 1 to 11 on the fixture's committed streams, run once for the class; scenario 8's children run the
+    /// shipped <c>simcore</c> (<see cref="SimcoreCli.ShippedSimcore"/>).
+    /// </summary>
     private static readonly Lazy<IReadOnlyList<CheckResult>> Results = new(() => VehicleChecks.Run(
         Engine,
         RepoPaths.Root,
         RepoPaths.Combine("simcore", "vehicles", "streams", Engine),
         RepoPaths.Combine("simcore", "vehicles", "content"),
-        Thresholds.Value));
+        Thresholds.Value,
+        fault: null,
+        scenarios: null,
+        seeds: null,
+        simcore: SimcoreCli.ShippedSimcore));
 
     /// <summary>US1 scenario 12 on the fixture: <c>vehicles lockcount --engine fixture</c> in a child process, run once.</summary>
     private static readonly Lazy<(int Exit, string Stdout, string Stderr)> LockCount =

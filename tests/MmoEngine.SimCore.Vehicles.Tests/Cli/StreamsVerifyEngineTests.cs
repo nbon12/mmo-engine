@@ -64,6 +64,12 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// <c>{stream, step}</c>); the <c>CheckResult</c> and <c>CheckFailure</c> are those of the check tests
 /// (<c>AccelerationCheckTests</c>, <c>RepeatRunCheckTests</c>).
 /// </para>
+/// <para>
+/// Every child process here runs the shipped <c>simcore</c>, <see cref="SimcoreCli.ShippedSimcore"/>, and the in-process
+/// check calls <c>VehicleChecks.Run</c>'s internal overload that takes that <c>simcore.dll</c> for US1.8's children
+/// (tasks.md T133a): the copy beside the tests is the one <c>coverlet.collector</c> instruments in place when the tests
+/// run with coverage.
+/// </para>
 /// </remarks>
 public sealed partial class StreamsVerifyEngineTests
 {
@@ -240,7 +246,10 @@ public sealed partial class StreamsVerifyEngineTests
             streamsDirectory: streams.Path,
             contentDirectory: Content,
             selection: Thresholds.Value,
-            scenarios: [Scenario]);
+            fault: null,
+            scenarios: [Scenario],
+            seeds: null,
+            simcore: SimcoreCli.ShippedSimcore);
 
         var result = Assert.Single(results);
         Assert.Equal(Scenario, result.Scenario);

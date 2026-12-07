@@ -149,7 +149,7 @@ public sealed class SelectionRunAllocationEvidenceTests
     /// </summary>
     private sealed class ScriptedLauncher(ChildProcessResult? answer) : IChildProcessLauncher
     {
-        private readonly ChildProcessLauncher _production = new();
+        private readonly ChildProcessLauncher _production = new(SimcoreCli.ShippedSimcore);
 
         public ConcurrentQueue<ChildProcessRequest> Requests { get; } = new();
 

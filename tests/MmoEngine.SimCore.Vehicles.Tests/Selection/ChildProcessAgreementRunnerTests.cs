@@ -138,7 +138,7 @@ public sealed class ChildProcessAgreementRunnerTests
         withPin[VectorPinVariable] = VectorPinValue;
         var withoutPin = ProcessEnvironment();
         withoutPin.Remove(VectorPinVariable);
-        var runner = new ChildProcessAgreementRunner(new ChildProcessLauncher());
+        var runner = new ChildProcessAgreementRunner(new ChildProcessLauncher(SimcoreCli.ShippedSimcore));
 
         var ran = runner.Run(Request(works[0], withPin));
         var unpinned = runner.Run(Request(works[1], withoutPin));

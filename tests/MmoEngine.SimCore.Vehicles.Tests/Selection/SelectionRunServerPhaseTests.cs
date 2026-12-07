@@ -48,8 +48,9 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// launcher sets exactly it and the run's own environment is never changed. <c>ChildProcessResult(int ExitCode,
 /// string Stdout, string Stderr, bool TimedOut)</c> is what the child did. <c>ChildProcessLauncher</c>, with a
 /// parameterless constructor, is the production launcher; the children run <c>simcore</c> as
-/// <c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll</c> (the tests' copy here, the running command's in
-/// production).</item>
+/// <c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll</c>, the running command's own. The tests construct it with
+/// the shipped <c>simcore.dll</c> (<see cref="SimcoreCli.ShippedSimcore"/>, tasks.md T133a), because the copy beside the
+/// tests is the one <c>coverlet.collector</c> instruments in place when they run with coverage.</item>
 /// <item><c>SelectionRun.Run(SelectionRunOptions options, IChildProcessLauncher launcher, TextWriter stdout,
 /// TextWriter stderr)</c> returns a <c>SelectionRunResult</c> with <c>ExitCode</c> (FR-037: 0 whenever every
 /// candidate has a status in every mode) and <c>Candidates</c>, one <c>CandidateResult</c> per candidate, whose
@@ -181,7 +182,7 @@ public sealed class SelectionRunServerPhaseTests
             Phases = SelectionPhases.ServerSide,
         };
 
-        var result = SelectionRun.Run(options, new ChildProcessLauncher(), stdout, stderr);
+        var result = SelectionRun.Run(options, new ChildProcessLauncher(SimcoreCli.ShippedSimcore), stdout, stderr);
 
         var log = $"{Environment.NewLine}stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}";
         Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");

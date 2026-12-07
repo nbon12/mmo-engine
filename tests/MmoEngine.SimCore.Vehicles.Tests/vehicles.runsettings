@@ -7,4 +7,20 @@
       <DOTNET_PreferredVectorBitWidth>128</DOTNET_PreferredVectorBitWidth>
     </EnvironmentVariables>
   </RunConfiguration>
+  <!-- When a run collects coverage (dotnet test with collect "XPlat Code Coverage", as CI's .NET job does), coverlet
+       records each location's first hit only. Its default counts every hit with an interlocked increment, and these
+       tests step the engines on every core at once (the coverage check's and the agreement runner's Parallel.For),
+       so each core's increments of the same counters made the instrumented steps about four times slower again
+       (plan.md, T133a). A covered line is covered either way, and the coverage gate reads only whether a line was
+       hit. enabled="false" keeps a run without that collect option from collecting coverage at all; the option turns
+       the collector on with this configuration. -->
+  <DataCollectionRunSettings>
+    <DataCollectors>
+      <DataCollector friendlyName="XPlat code coverage" enabled="false">
+        <Configuration>
+          <SingleHit>true</SingleHit>
+        </Configuration>
+      </DataCollector>
+    </DataCollectors>
+  </DataCollectionRunSettings>
 </RunSettings>

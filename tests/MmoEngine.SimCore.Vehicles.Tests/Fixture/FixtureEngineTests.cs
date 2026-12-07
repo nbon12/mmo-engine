@@ -1,3 +1,4 @@
+using System.Reflection;
 using System.Reflection.Metadata;
 using System.Reflection.PortableExecutable;
 using System.Text.Json;
@@ -426,7 +427,8 @@ public sealed class FixtureEngineTests
     /// and begun fixture instance, When a new thread calls <c>Step</c>, and then the test's own thread does,
     /// Then each call returns <c>Ok</c> and the thread ID the engine recorded inside <c>Step</c>
     /// (<c>LastStepThreadId</c>) is the calling thread's each time, the two callers being different threads;
-    /// and the fixture assembly references nothing that runs code on another thread: no thread start, thread
+    /// and the fixture assembly (its project's own build output, the assembly loaded here by full name) references
+    /// nothing that runs code on another thread: no thread start, thread
     /// pool, timer, synchronization context, task or async builder type, and of
     /// <c>System.Threading.Thread</c> only <c>CurrentThread</c> and <c>ManagedThreadId</c>.
     /// </summary>
@@ -472,7 +474,11 @@ public sealed class FixtureEngineTests
         Assert.True(callerId != Environment.CurrentManagedThreadId, "the new thread has the test thread's ID");
         Assert.True(insideId == callerId, $"Step called on thread {callerId} recorded thread {insideId}");
         Assert.True(insideAgain == Environment.CurrentManagedThreadId, $"Step called on thread {Environment.CurrentManagedThreadId} recorded thread {insideAgain}");
-        var references = OtherThreadReferences(typeof(FixtureEngine).Assembly.Location);
+        // The fixture project's own build output, not the copy beside the tests: coverlet.collector instruments that
+        // one in place when the tests run with coverage, and its tracker calls Thread.Sleep (tasks.md T133a).
+        var shipped = RepoPaths.BuildOutput("MmoEngine.SimCore.Vehicles.Fixture", "MmoEngine.SimCore.Vehicles.Fixture.dll");
+        Assert.Equal(typeof(FixtureEngine).Assembly.FullName, AssemblyName.GetAssemblyName(shipped).FullName);
+        var references = OtherThreadReferences(shipped);
         Assert.True(references.Count == 0, $"the fixture assembly references what can run code on another thread: {string.Join(", ", references)}");
     }
 

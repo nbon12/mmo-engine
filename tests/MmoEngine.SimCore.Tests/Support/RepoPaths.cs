@@ -37,6 +37,35 @@ public static class RepoPaths
         return path;
     }
 
+    /// <summary>
+    /// <paramref name="file"/> in the build output of the project <c>src/&lt;project&gt;</c> for the configuration and
+    /// target framework the tests were built in: <c>src/&lt;project&gt;/bin/&lt;configuration&gt;/&lt;framework&gt;/&lt;file&gt;</c>,
+    /// both names read from the tests' own output directory (<c>tests/&lt;tests&gt;/bin/&lt;configuration&gt;/&lt;framework&gt;/</c>).
+    /// A test that runs a shipped assembly in a child process, or reads, scans, hashes or rewrites one, uses this path,
+    /// never the copy beside the tests: <c>coverlet.collector</c> instruments every test-output assembly that has local
+    /// sources in place when the tests run with coverage, as CI runs them, so that copy is not the build that ships.
+    /// </summary>
+    /// <exception cref="FileNotFoundException">The project's build output does not hold <paramref name="file"/>.</exception>
+    public static string BuildOutput(string project, string file)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(project);
+        ArgumentException.ThrowIfNullOrEmpty(file);
+        var target = Path.TrimEndingDirectorySeparator(AppContext.BaseDirectory);
+        var framework = Path.GetFileName(target);
+        var configuration = Path.GetFileName(Path.GetDirectoryName(target))
+            ?? throw new DirectoryNotFoundException($"{target} has no parent directory naming the build configuration.");
+        var path = Combine("src", project, "bin", configuration, framework, file);
+        if (!File.Exists(path))
+        {
+            throw new FileNotFoundException(
+                $"{path} does not exist; build the solution first (dotnet build MmoEngine.sln). The tests run and read {project}'s own "
+                + "build output, because coverlet.collector instruments the copy beside the tests in place when they run with coverage.",
+                path);
+        }
+
+        return path;
+    }
+
     /// <summary>Opens a repository file for reading only, sharing it with other readers.</summary>
     public static FileStream OpenRead(params string[] parts) =>
         new(Combine(parts), FileMode.Open, FileAccess.Read, FileShare.Read);

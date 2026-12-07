@@ -134,13 +134,20 @@ public sealed class BepuServerChecksTests
         return triangles;
     });
 
-    /// <summary>US1 scenarios 1 to 11 on Bepu's committed streams, run once for the class.</summary>
+    /// <summary>
+    /// US1 scenarios 1 to 11 on Bepu's committed streams, run once for the class; scenario 8's children run the shipped
+    /// <c>simcore</c> (<see cref="SimcoreCli.ShippedSimcore"/>).
+    /// </summary>
     private static readonly Lazy<IReadOnlyList<CheckResult>> Results = new(() => VehicleChecks.Run(
         Engine,
         RepoPaths.Root,
         VehicleRuns.StreamsDirectory(Engine),
         RepoPaths.Combine("simcore", "vehicles", "content"),
-        Thresholds.Value));
+        Thresholds.Value,
+        fault: null,
+        scenarios: null,
+        seeds: null,
+        simcore: SimcoreCli.ShippedSimcore));
 
     private enum Relation
     {

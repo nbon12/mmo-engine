@@ -27,7 +27,17 @@ public static class SimcoreCli
     }
 
     /// <summary>
-    /// Runs <c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll &lt;args&gt;</c> in a child process,
+    /// The <c>simcore.dll</c> that ships: the CLI project's own build output for the tests' configuration and target
+    /// framework (<c>src/MmoEngine.SimCore.Cli/bin/&lt;configuration&gt;/&lt;framework&gt;/simcore.dll</c>, beside every
+    /// assembly it loads, the vehicle adapters among them), which every child process of the tests runs. Not the copy
+    /// beside the tests: <c>coverlet.collector</c> instruments that one in place when the tests run with coverage, as CI
+    /// runs them, so a child of it would run, time and measure a build that never ships.
+    /// </summary>
+    /// <exception cref="FileNotFoundException">The CLI project has not been built.</exception>
+    public static string ShippedSimcore => RepoPaths.BuildOutput("MmoEngine.SimCore.Cli", "simcore.dll");
+
+    /// <summary>
+    /// Runs <c>dotnet &lt;<see cref="ShippedSimcore"/>&gt; &lt;args&gt;</c> in a child process,
     /// so nothing the test process has loaded or computed can reach the run, with the working directory
     /// <see cref="RepoPaths.Root"/> and <c>DOTNET_ENVIRONMENT=Test</c>: the overload below with that
     /// directory and no environment entry.
@@ -37,7 +47,7 @@ public static class SimcoreCli
         RunInFreshProcess(RepoPaths.Root, new Dictionary<string, string?>(StringComparer.Ordinal), args);
 
     /// <summary>
-    /// Runs <c>dotnet &lt;AppContext.BaseDirectory&gt;/simcore.dll &lt;args&gt;</c> in a child process
+    /// Runs <c>dotnet &lt;<see cref="ShippedSimcore"/>&gt; &lt;args&gt;</c> in a child process
     /// whose working directory is <paramref name="workingDirectory"/>. The child inherits the test
     /// process's environment, then each entry of <paramref name="environment"/>, in ordinal order of its
     /// name, is set to its value, or removed from the child's environment when its value is null, and
@@ -46,6 +56,7 @@ public static class SimcoreCli
     /// killed with its process tree and the test fails, naming the arguments.
     /// </summary>
     /// <exception cref="DirectoryNotFoundException"><paramref name="workingDirectory"/> does not exist.</exception>
+    /// <exception cref="FileNotFoundException">The CLI project has not been built (<see cref="ShippedSimcore"/>).</exception>
     /// <returns>The exit code and everything the child wrote to stdout and stderr.</returns>
     public static (int Exit, string Stdout, string Stderr) RunInFreshProcess(
         string workingDirectory,
@@ -60,8 +71,7 @@ public static class SimcoreCli
             throw new DirectoryNotFoundException($"The child's working directory {workingDirectory} does not exist.");
         }
 
-        var dll = Path.Combine(AppContext.BaseDirectory, "simcore.dll");
-        Assert.True(File.Exists(dll), $"{dll} should be built next to the tests");
+        var dll = ShippedSimcore;
         var start = new ProcessStartInfo(Environment.GetEnvironmentVariable("DOTNET_HOST_PATH") ?? "dotnet")
         {
             RedirectStandardOutput = true,

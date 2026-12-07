@@ -93,13 +93,37 @@ public static class VehicleChecks
         SelectionConfig selection,
         string? fault = null,
         IReadOnlyCollection<string>? scenarios = null,
-        IReadOnlyList<int>? seeds = null)
+        IReadOnlyList<int>? seeds = null) =>
+        Run(engine, repositoryRoot, streamsDirectory, contentDirectory, selection, fault, scenarios, seeds, ReproducibilityCheck.RunningSimcore);
+
+    /// <summary>
+    /// <see cref="Run(string, string, string, string, SelectionConfig, string?, IReadOnlyCollection{string}?, IReadOnlyList{int}?)"/>
+    /// with US1 scenario 8's two child <c>streams verify</c> runs started from <paramref name="simcore"/>, a
+    /// <c>simcore.dll</c>: <see cref="ReproducibilityCheck.RunningSimcore"/>, the running build's own, in production. The
+    /// tests pass the CLI project's own build output, because the copy beside the tests is the one
+    /// <c>coverlet.collector</c> instruments in place when they run with coverage.
+    /// </summary>
+    /// <returns>As the public overload says.</returns>
+    /// <exception cref="ArgumentException">An argument is null or empty, or as the public overload says.</exception>
+    /// <exception cref="EngineNotBuiltException">The engine has no server factory.</exception>
+    /// <exception cref="VehicleChecksException">As the public overload says.</exception>
+    internal static IReadOnlyList<CheckResult> Run(
+        string engine,
+        string repositoryRoot,
+        string streamsDirectory,
+        string contentDirectory,
+        SelectionConfig selection,
+        string? fault,
+        IReadOnlyCollection<string>? scenarios,
+        IReadOnlyList<int>? seeds,
+        string simcore)
     {
         ArgumentException.ThrowIfNullOrEmpty(engine);
         ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
         ArgumentException.ThrowIfNullOrEmpty(streamsDirectory);
         ArgumentException.ThrowIfNullOrEmpty(contentDirectory);
         ArgumentNullException.ThrowIfNull(selection);
+        ArgumentException.ThrowIfNullOrEmpty(simcore);
         if (scenarios?.FirstOrDefault(s => !Scenarios.Contains(s, StringComparer.Ordinal) && !string.Equals(s, CoverageCheck.Scenario, StringComparison.Ordinal)) is { } unknown)
         {
             throw new ArgumentException($"\"{unknown}\" is not a scenario of the checks; they run {string.Join(", ", Scenarios)} and {CoverageCheck.Scenario}.", nameof(scenarios));
@@ -141,7 +165,7 @@ public static class VehicleChecks
             : ReadStreams(streamsDirectory, selected.SelectMany(StreamsOf).Distinct(StringComparer.Ordinal).ToArray());
         var (names, worlds) = ReadWorlds(contentDirectory);
         var generation = coverage ? ReadGeneration(repositoryRoot, contentDirectory, names, worlds) : null;
-        var context = new Context(engine, repositoryRoot, streamsDirectory, contentDirectory, selection, fault, engines, streams, worlds);
+        var context = new Context(engine, repositoryRoot, streamsDirectory, contentDirectory, selection, fault, simcore, engines, streams, worlds);
         var results = selected.Select(scenario => Check(scenario, context)).ToList();
         if (generation is not null)
         {
@@ -285,7 +309,8 @@ public static class VehicleChecks
             context.RepositoryRoot,
             context.StreamsDirectory,
             context.ContentDirectory,
-            context.Fault),
+            context.Fault,
+            context.Simcore),
         RepeatRunCheck.Scenario => Steppings(
             scenario,
             FlatAcceleration,
@@ -512,6 +537,7 @@ public static class VehicleChecks
         string ContentDirectory,
         SelectionConfig Selection,
         string? Fault,
+        string Simcore,
         IVehicleEngineFactory Engines,
         IReadOnlyDictionary<string, byte[]> Streams,
         IReadOnlyList<CollisionWorld> Worlds);

@@ -422,7 +422,7 @@ public sealed class SelectionRunDivergenceTests(SelectionRunDivergenceRun run) :
         string answeredBuilds,
         Func<ChildProcessRequest, IChildProcessLauncher, ChildProcessResult> answer) : IChildProcessLauncher
     {
-        private readonly ChildProcessLauncher _inner = new();
+        private readonly ChildProcessLauncher _inner = new(SimcoreCli.ShippedSimcore);
 
         public ConcurrentQueue<ChildProcessRequest> Requests { get; } = new();
 
@@ -481,7 +481,7 @@ public sealed class SelectionRunDivergenceRun : IDisposable
         var publish = _directory.Combine("publish");
         SelectionRunInputTests.WriteBuiltOutcomes(engines, publish, SelectionRunInputTests.FixtureFingerprint());
         var launcher = new SelectionRunInputTests.Launcher(
-            new ChildProcessLauncher(),
+            new ChildProcessLauncher(SimcoreCli.ShippedSimcore),
             request => request.Phase == SelectionRun.DivergencePhaseName && request.Arguments.Contains("node-aot,chromium-worker-aot"));
         using var stdout = new StringWriter();
         using var stderr = new StringWriter();
