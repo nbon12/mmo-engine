@@ -98,7 +98,6 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     private const string LicenseInput = "license-gpl-transitive";
     private const string OtherIdentityInput = "other-identity-stream";
     private const string CoverageInput = "coverage-parked";
-    private const string ResetCandidate = "fixture-reset";
 
     /// <summary>
     /// The seed of <c>CoverageCheck.Evaluate</c>'s first miss for the <c>coverage-parked</c> fault over seeds 1 to 50, the
@@ -183,9 +182,17 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     internal static readonly string[] ProblemsUntilT119 = [];
 
     private readonly SelectionRunInputRun _run;
+    private readonly SelectionRunDivergenceRun _divergenceRun;
 
-    /// <summary>Takes the class's shared run, which runs once, on first use.</summary>
-    public SelectionRunInputTests(SelectionRunInputRun run) => _run = run;
+    /// <summary>
+    /// Takes the class's shared run and the divergence tests' shared run (an assembly fixture), each of which runs once,
+    /// on first use.
+    /// </summary>
+    public SelectionRunInputTests(SelectionRunInputRun run, SelectionRunDivergenceRun divergenceRun)
+    {
+        _run = run;
+        _divergenceRun = divergenceRun;
+    }
 
     /// <summary>The committed status inputs: <c>simcore/vehicles/fixtures/statuses/</c>.</summary>
     internal static string StatusInputsFolder => RepoPaths.Combine("simcore", "vehicles", "fixtures", "statuses");
@@ -476,42 +483,30 @@ public sealed partial class SelectionRunInputTests : IClassFixture<SelectionRunI
     /// Given a run of the build-outcome and agreement phases over one candidate, the fixture with <c>--fault
     /// browser-hidden-accumulator</c> (which perturbs only the windowed runs of <c>flat-accel-30hz</c>, at step 16, the
     /// first after the restart at step 15), through the in-process <c>IAgreementRunner</c>, with every outcome file
-    /// <c>Built</c> with the fixture's fingerprint, When the run ends, Then it exits 0, and in <c>interp-prebuilt</c>,
+    /// <c>Built</c> with the fixture's fingerprint (<see cref="SelectionRunDivergenceRun"/>, the divergence tests' shared
+    /// run of that candidate and fault, which also runs the windowed phase after them; that phase decides no status, so
+    /// it leaves every assertion here as a run without it would), When the run ends, Then it exits 0, and in <c>interp-prebuilt</c>,
     /// <c>interp-relinked</c> and <c>aot</c> the candidate is Diverged with exactly one reason per required build of the mode,
     /// in the mode's order, each <c>ResetDiverged</c> <c>{build, stream: "flat-accel-30hz", restartStep: 15,
     /// firstDifferingStep: 16}</c>, and no <c>RecordDiverged</c>; in the report, each required build's result is
     /// <c>Match</c> on 14 named and 50 generated streams (SC-001) and each reset result <c>Diverged</c>. The server-side
     /// phases are left out: the fault is identity-preserving and inert on the server (data-model.md, Fixture engine and
-    /// fault table), so they could add nothing, and leaving them out keeps the run to the phase under test.
+    /// fault table), so they could add nothing, and leaving them out keeps the run to the phases under test. Reading the
+    /// divergence tests' run instead of starting a second run of the same candidate, fault and phases saves one whole
+    /// agreement run over 64 streams (plan.md, T133a).
     /// </summary>
     [Fact]
     public void ABrowserResetFaultIsResetDivergedInEveryMode()
     {
-        var fingerprint = FixtureFingerprint();
-        using var directory = TempDirectories.Create("selection-reset-fault");
-        var engines = directory.Combine("engines");
-        var publish = directory.Combine("publish");
-        WriteBuiltOutcomes(engines, publish, fingerprint);
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        var options = new SelectionRunOptions
-        {
-            RepositoryRoot = RepoPaths.Root,
-            WorkDirectory = directory.Combine("work"),
-            RunnerClass = RunnerClass,
-            Candidates = [new SelectionCandidate(ResetCandidate, EngineCatalog.Fixture, FaultCodes.Code(FaultCode.BrowserHiddenAccumulator))],
-            Phases = SelectionPhases.BuildOutcomes | SelectionPhases.Agreement,
-            EnginesDirectory = engines,
-            PublishDirectory = publish,
-            AgreementRunner = new InProcessAgreementRunner(),
-        };
+        const string ResetCandidate = SelectionRunDivergenceRun.Candidate;
+        var shared = _divergenceRun.Value;
+        var result = shared.Result;
 
-        var result = SelectionRun.Run(options, new Launcher(new ChildProcessLauncher(SimcoreCli.ShippedSimcore), _ => false), stdout, stderr);
-
-        var log = Log(stdout, stderr);
+        var log = shared.Log;
         Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
         var candidate = Assert.Single(result.Candidates);
         Assert.Equal(ResetCandidate, candidate.Candidate);
+        Assert.Equal(FaultCodes.Code(FaultCode.BrowserHiddenAccumulator), candidate.Fault);
         var report = ParseReport(result);
         var entry = Entry(report, ResetCandidate);
         foreach (var mode in Modes)

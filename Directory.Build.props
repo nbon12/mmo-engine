@@ -11,6 +11,16 @@
     <RootNamespace>$(MSBuildProjectName)</RootNamespace>
   </PropertyGroup>
 
+  <!-- The simulation core's src projects compile optimized in every configuration, Debug included, so the code the tests
+       step, in process and in every simcore child, and the zero-allocation windows measure is the optimized code the
+       server runs, and CI's Debug test run steps it about five times faster (specs/016-vehicle-physics-selection/plan.md,
+       T133a). Set here, never in a project file: the fixture's, Bepu's and Rapier's project files are identity inputs of
+       their engines (simcore/vehicles/engines/), and this file is no engine's. Optimizing changes no simulated value:
+       streams verify, golden write and vehicles content generate reproduce every committed file. -->
+  <PropertyGroup Condition="$(MSBuildProjectName.StartsWith('MmoEngine.SimCore')) And '$(MSBuildProjectDirectory)' == '$(MSBuildThisFileDirectory)src$([System.IO.Path]::DirectorySeparatorChar)$(MSBuildProjectName)'">
+    <Optimize>true</Optimize>
+  </PropertyGroup>
+
   <PropertyGroup Condition="$(MSBuildProjectName.EndsWith('.Tests'))">
     <IsPackable>false</IsPackable>
     <IsTestProject>true</IsTestProject>

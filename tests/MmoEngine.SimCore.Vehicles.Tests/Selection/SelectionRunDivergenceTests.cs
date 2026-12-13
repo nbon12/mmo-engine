@@ -7,6 +7,11 @@ using MmoEngine.SimCore.Vehicles.Selection.Orchestration;
 using MmoEngine.SimCore.Vehicles.Selection.Report;
 using MmoEngine.SimCore.Vehicles.Server;
 
+// One SelectionRunDivergenceRun for the whole test run, read by this class and by
+// SelectionRunInputTests.ABrowserResetFaultIsResetDivergedInEveryMode. An assembly fixture rather than a collection
+// fixture, so the two classes still run in parallel (plan.md, T133a).
+[assembly: AssemblyFixture(typeof(MmoEngine.SimCore.Vehicles.Tests.Selection.SelectionRunDivergenceRun))]
+
 namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 
 /// <summary>
@@ -16,9 +21,10 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// runs of <c>flat-accel-30hz</c> are perturbed at step 16 by one ulp of the first vehicle's <c>position.x</c> and whose
 /// every other windowed run equals the server's, through the build-outcome, agreement and windowed phases, the in-process
 /// <see cref="IAgreementRunner"/> and the production child-process launcher, which starts every child but the
-/// <c>aot</c> divergence child: that one "exits" 2 naming itself, as a child that cannot measure a mode does.
+/// <c>aot</c> divergence child: that one "exits" 2 naming itself, as a child that cannot measure a mode does. The run is
+/// an assembly fixture, made once per test run, which <see cref="SelectionRunInputTests"/>' reset test also reads.
 /// </summary>
-public sealed class SelectionRunDivergenceTests(SelectionRunDivergenceRun run) : IClassFixture<SelectionRunDivergenceRun>
+public sealed class SelectionRunDivergenceTests(SelectionRunDivergenceRun run)
 {
     private const string FlatAccel30Hz = "flat-accel-30hz";
 
@@ -452,7 +458,8 @@ public sealed class SelectionRunDivergenceTests(SelectionRunDivergenceRun run) :
 }
 
 /// <summary>
-/// <see cref="SelectionRunDivergenceTests"/>' shared run, made once, on first use: the selection run of one candidate,
+/// <see cref="SelectionRunDivergenceTests"/>' and <c>SelectionRunInputTests.ABrowserResetFaultIsResetDivergedInEveryMode</c>'s
+/// shared run, an assembly fixture made once per test run and run on first use: the selection run of one candidate,
 /// <see cref="Candidate"/>, the fixture with <c>--fault browser-hidden-accumulator</c>, with the build-outcome, agreement
 /// and windowed phases, outcome files <c>Built</c> with the fixture's fingerprint, the in-process agreement runner, and the
 /// production child-process launcher behind a recorder that starts every child but the divergence child of <c>aot</c>.

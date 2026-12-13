@@ -539,7 +539,7 @@ internal sealed class FixtureModel
         {
             var id = _candidates[c];
             ref readonly var face = ref _faces[id];
-            if (!SegmentTriangle(point, down, face.A, face.B, face.C, out var t))
+            if (!SegmentTriangle(point, down, in face, out var t))
             {
                 continue;
             }
@@ -669,7 +669,7 @@ internal sealed class FixtureModel
                 front = new Vec3(-front.X, -front.Y, -front.Z);
             }
 
-            if (!(Vec3.Dot(along, front) < 0f) || !SegmentTriangle(from, along, face.A, face.B, face.C, out var t))
+            if (!(Vec3.Dot(along, front) < 0f) || !SegmentTriangle(from, along, in face, out var t))
             {
                 continue;
             }
@@ -686,30 +686,40 @@ internal sealed class FixtureModel
     }
 
     /// <summary>
-    /// Whether segment <paramref name="p"/> → p + <paramref name="pq"/> meets triangle (<paramref name="a"/>,
-    /// <paramref name="b"/>, <paramref name="c"/>) from either side, inclusive of its edges, and the fraction t at
-    /// which it meets its plane: the signed volumes of the core's segment query (Ericson, §5.3.4) from the
-    /// segment's start, and t = (n·pa) / (n·pq), kept in [0, 1].
+    /// Whether segment <paramref name="p"/> → p + <paramref name="pq"/> meets <paramref name="face"/>'s triangle (A, B, C)
+    /// from either side, inclusive of its edges, and the fraction t at which it meets its plane: the signed volumes of
+    /// the core's segment query (Ericson, §5.3.4) from the segment's start, and t = (n·pa) / (n·pq), kept in [0, 1], with n
+    /// the face's <see cref="Face.Plane"/>. It returns as soon as the volumes found so far rule the triangle out (two of
+    /// strictly opposite signs, or any sign mix once all three are known), before the work only a hit needs, so it gives
+    /// the same answer and the same t for every segment as computing everything first would (plan.md, T133a).
     /// </summary>
-    private static bool SegmentTriangle(Vec3 p, Vec3 pq, Vec3 a, Vec3 b, Vec3 c, out float t)
+    private static bool SegmentTriangle(Vec3 p, Vec3 pq, in Face face, out float t)
     {
-        var pa = a - p;
-        var pb = b - p;
-        var pc = c - p;
+        t = 0f;
+        var pa = face.A - p;
+        var pb = face.B - p;
+        var pc = face.C - p;
         var u = Vec3.Dot(pq, Vec3.Cross(pc, pb));
         var v = Vec3.Dot(pq, Vec3.Cross(pa, pc));
-        var w = Vec3.Dot(pq, Vec3.Cross(pb, pa));
-        var inside = (u >= 0f && v >= 0f && w >= 0f) || (u <= 0f && v <= 0f && w <= 0f);
-        var inPlane = u == 0f && v == 0f && w == 0f;
-        var plane = Vec3.Cross(b - a, c - a);
-        var denominator = Vec3.Dot(plane, pq);
-        if (!inside || inPlane || denominator == 0f)
+        if ((u > 0f && v < 0f) || (u < 0f && v > 0f))
         {
-            t = 0f;
             return false;
         }
 
-        t = Vec3.Dot(plane, pa) / denominator;
+        var w = Vec3.Dot(pq, Vec3.Cross(pb, pa));
+        var inside = (u >= 0f && v >= 0f && w >= 0f) || (u <= 0f && v <= 0f && w <= 0f);
+        if (!inside || (u == 0f && v == 0f && w == 0f))
+        {
+            return false;
+        }
+
+        var denominator = Vec3.Dot(face.Plane, pq);
+        if (denominator == 0f)
+        {
+            return false;
+        }
+
+        t = Vec3.Dot(face.Plane, pa) / denominator;
         return t >= 0f && t <= 1f;
     }
 
@@ -927,11 +937,12 @@ internal sealed class FixtureModel
     /// <summary>One static triangle as the model collides with it: its vertices, unit normal and bounds.</summary>
     private readonly struct Face
     {
-        private Face(StaticTriangle triangle, Vec3 normal, bool usable)
+        private Face(StaticTriangle triangle, Vec3 plane, Vec3 normal, bool usable)
         {
             A = triangle.A;
             B = triangle.B;
             C = triangle.C;
+            Plane = plane;
             Normal = normal;
             DoubleSided = triangle.Kind == StaticTriangleKind.MeshDoubleSided;
             Usable = usable;
@@ -944,6 +955,12 @@ internal sealed class FixtureModel
         public Vec3 B { get; }
 
         public Vec3 C { get; }
+
+        /// <summary>
+        /// (B − A) × (C − A), not normalised: the plane normal <see cref="SegmentTriangle"/> measures t against, computed
+        /// once here rather than at every segment test.
+        /// </summary>
+        public Vec3 Plane { get; }
 
         /// <summary>The unit normal of (B − A) × (C − A): up for a heightfield triangle.</summary>
         public Vec3 Normal { get; }
@@ -964,11 +981,11 @@ internal sealed class FixtureModel
             var lengthSquared = Vec3.LengthSquared(cross);
             if (!(lengthSquared > 0f) || !float.IsFinite(lengthSquared))
             {
-                return new Face(triangle, default, false);
+                return new Face(triangle, cross, default, false);
             }
 
             var length = SimMath.Sqrt(lengthSquared);
-            return new Face(triangle, new Vec3(cross.X / length, cross.Y / length, cross.Z / length), true);
+            return new Face(triangle, cross, new Vec3(cross.X / length, cross.Y / length, cross.Z / length), true);
         }
     }
 

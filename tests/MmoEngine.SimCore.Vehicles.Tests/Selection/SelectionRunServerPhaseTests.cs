@@ -73,7 +73,7 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// in full.
 /// </para>
 /// </remarks>
-public sealed class SelectionRunServerPhaseTests
+public sealed class SelectionRunServerPhaseTests(SelectionRunServerPhaseRun run) : IClassFixture<SelectionRunServerPhaseRun>
 {
     private const string Fixture = "fixture";
     private const string FaultedFixture = "fixture-faulted";
@@ -144,11 +144,20 @@ public sealed class SelectionRunServerPhaseTests
     public static TheoryData<string> Faults => [.. AllRows.Select(r => r.Code)];
 
     /// <summary>
-    /// US1 scenario 13, every model fault that changes the fixture's identity: Given a run of the server-side phases
-    /// with two candidates, the fixture with the row's fault (<c>fixture-faulted</c>, <c>--fault &lt;code&gt;</c>) and the
-    /// unfaulted fixture (<c>fixture</c>), through the production child-process launcher, When the run ends, Then it
-    /// exits 0; the faulted fixture is Failed in <c>interp-prebuilt</c>, <c>interp-relinked</c> and <c>aot</c> with the
-    /// same reasons in each, all of the row's code with exactly the contract's details: for a fault aimed at a check,
+    /// The candidates of <see cref="SelectionRunServerPhaseRun"/>, in order: for each row, in table order, the fixture with
+    /// the row's fault (<see cref="FaultedCandidate"/>), then the unfaulted fixture.
+    /// </summary>
+    internal static IReadOnlyList<SelectionCandidate> SharedRunCandidates { get; } =
+        [.. AllRows.Select(r => new SelectionCandidate(FaultedCandidate(r.Code), EngineCatalog.Fixture, r.Code)), new SelectionCandidate(Fixture, EngineCatalog.Fixture)];
+
+    /// <summary>
+    /// US1 scenario 13, every model fault that changes the fixture's identity: Given the class's shared run of the
+    /// server-side phases (<see cref="SelectionRunServerPhaseRun"/>), whose candidates are, in order, the fixture with each
+    /// row's fault (<c>fixture-&lt;code&gt;</c>, <c>--fault &lt;code&gt;</c>) and then the unfaulted fixture (<c>fixture</c>),
+    /// so the row's faulted fixture and the unfaulted fixture are among them in that order, through the production
+    /// child-process launcher, When the run ends, Then it exits 0; the row's faulted fixture is Failed in
+    /// <c>interp-prebuilt</c>, <c>interp-relinked</c> and <c>aot</c> with the same reasons in each, all of the row's code
+    /// with exactly the contract's details: for a fault aimed at a check,
     /// exactly one reason, that check's own failure (for the overshoot <c>BehaviorCheckFailed</c>
     /// <c>{scenario: "US1.1", measured: 0.030, bound: 0.02}</c>), that check failing and every other check of US1
     /// scenarios 1 to 12 passing; for <c>drives-out-of-bounds</c> and <c>non-finite-velocity</c>, <c>StepFaulted</c>
@@ -157,7 +166,10 @@ public sealed class SelectionRunServerPhaseTests
     /// <c>coverage-parked</c>, <c>CoverageNotMet</c> naming the seed and <c>every vehicle travels at least 50 m</c>,
     /// every check passing. The unfaulted fixture is still evaluated: its twelve checks ran and passed, and it has no
     /// server-side reason in any mode. The rows are exactly the fixture's model faults that are not
-    /// identity-preserving.
+    /// identity-preserving. Each candidate's phases run in their own children under their own work folder, so a row reads
+    /// the same checks, statuses and reasons as a run of its two candidates alone would give; one run of fourteen
+    /// candidates replaces thirteen runs of two, which ran the unfaulted fixture's identical phases thirteen times
+    /// (plan.md, T133a).
     /// </summary>
     [Theory]
     [MemberData(nameof(Faults))]
@@ -170,24 +182,13 @@ public sealed class SelectionRunServerPhaseTests
             .ToArray();
         Assert.Equal(modelFaults, AllRows.Select(r => r.Code).Order(StringComparer.Ordinal).ToArray());
         var row = AllRows.Single(r => r.Code == fault);
-        using var work = TempDirectories.Create("selection-server-phase");
-        using var stdout = new StringWriter();
-        using var stderr = new StringWriter();
-        var options = new SelectionRunOptions
-        {
-            RepositoryRoot = RepoPaths.Root,
-            WorkDirectory = work.Path,
-            RunnerClass = "vehicles-tests",
-            Candidates = [new SelectionCandidate(FaultedFixture, EngineCatalog.Fixture, fault), new SelectionCandidate(Fixture, EngineCatalog.Fixture)],
-            Phases = SelectionPhases.ServerSide,
-        };
+        var candidate = FaultedCandidate(fault);
+        var (result, log) = run.Value;
 
-        var result = SelectionRun.Run(options, new ChildProcessLauncher(SimcoreCli.ShippedSimcore), stdout, stderr);
-
-        var log = $"{Environment.NewLine}stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}";
         Assert.True(result.ExitCode == 0, $"the run exited {result.ExitCode}, not 0{log}");
-        Assert.Equal(new[] { FaultedFixture, Fixture }, result.Candidates.Select(c => c.Candidate));
-        var faulted = result.Candidates.Single(c => c.Candidate == FaultedFixture);
+        Assert.Equal(SharedRunCandidates.Select(c => c.Name), result.Candidates.Select(c => c.Candidate));
+        Assert.Equal(new[] { candidate, Fixture }, result.Candidates.Select(c => c.Candidate).Where(name => name == candidate || name == Fixture));
+        var faulted = result.Candidates.Single(c => c.Candidate == candidate);
         var other = result.Candidates.Single(c => c.Candidate == Fixture);
 
         // The faulted fixture: Failed in every mode, with the same reasons in each, all of the row's code.
@@ -536,6 +537,9 @@ public sealed class SelectionRunServerPhaseTests
         return (result, launcher, $"{Environment.NewLine}stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}");
     }
 
+    /// <summary>The shared run's candidate name for the fixture with <paramref name="fault"/>.</summary>
+    internal static string FaultedCandidate(string fault) => $"{Fixture}-{fault}";
+
     /// <summary>A reason's details as a JSON element.</summary>
     private static JsonElement Details(StatusReason reason)
     {
@@ -604,3 +608,48 @@ public sealed class SelectionRunServerPhaseTests
         }
     }
 }
+
+/// <summary>
+/// <see cref="SelectionRunServerPhaseTests"/>' shared run, made once, on first use: the server-side phases
+/// (<c>SelectionPhases.ServerSide</c>) over <see cref="SelectionRunServerPhaseTests.SharedRunCandidates"/>, the fixture with
+/// each model fault that changes its identity and then the unfaulted fixture, through the production child-process launcher
+/// running the shipped <c>simcore.dll</c> (<see cref="SimcoreCli.ShippedSimcore"/>), two candidates at a time (the run's
+/// default <c>MaxParallelCandidates</c>). Its work directory is a <see cref="TempDirectories"/> directory, deleted with the
+/// fixture.
+/// </summary>
+public sealed class SelectionRunServerPhaseRun : IDisposable
+{
+    private readonly TempDirectory _directory = TempDirectories.Create("selection-server-phase");
+    private readonly Lazy<SelectionRunServerPhaseOutcome> _outcome;
+
+    /// <summary>A shared run that starts on first use.</summary>
+    public SelectionRunServerPhaseRun() => _outcome = new Lazy<SelectionRunServerPhaseOutcome>(Start);
+
+    /// <summary>The shared run's outcome, running it on first use.</summary>
+    public SelectionRunServerPhaseOutcome Value => _outcome.Value;
+
+    /// <inheritdoc/>
+    public void Dispose() => _directory.Dispose();
+
+    private SelectionRunServerPhaseOutcome Start()
+    {
+        using var stdout = new StringWriter();
+        using var stderr = new StringWriter();
+        var options = new SelectionRunOptions
+        {
+            RepositoryRoot = RepoPaths.Root,
+            WorkDirectory = _directory.Path,
+            RunnerClass = "vehicles-tests",
+            Candidates = SelectionRunServerPhaseTests.SharedRunCandidates,
+            Phases = SelectionPhases.ServerSide,
+        };
+
+        var result = SelectionRun.Run(options, new ChildProcessLauncher(SimcoreCli.ShippedSimcore), stdout, stderr);
+        return new SelectionRunServerPhaseOutcome(
+            result,
+            $"{Environment.NewLine}stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}");
+    }
+}
+
+/// <summary>What <see cref="SelectionRunServerPhaseTests"/>' shared run gave: its result, and its output for failure messages.</summary>
+public sealed record SelectionRunServerPhaseOutcome(SelectionRunResult Result, string Log);

@@ -2629,3 +2629,65 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
     48.4%, `AgreementComparison.cs` 51.3%, `BuildNames.cs` 56.5%, `AgreementManifest.cs` 68.0%, `VectorWidthGuard.cs`
     70.0% and `StreamsCommand.cs` 71.3%, each far below the gate's 95%. T134 gives each of these paths an in-process
     test; T133's gate table stays the list it works from.
+- T133a (round 1, first cut): four cuts aimed at the three selection-run classes, which the whole-project run under
+  coverage put at 3,130 s (`SelectionRunServerPhaseTests`), 2,970 s (`SelectionRunInputTests`) and 1,495 s
+  (`SelectionRunDivergenceTests`) of summed test time, 2,913 s, 1,911 s and 519 s without coverage. No row, assertion,
+  rate, window or test was dropped: `dotnet test tests/MmoEngine.SimCore.Vehicles.Tests --list-tests` lists the same 1,441
+  test cases before and after, and no test moved between classes.
+  - **Optimized simulation core (A).** CI builds Debug, so every step ran unoptimized: in process, and in every
+    `simcore` child the selection runs start (`streams record --fault`, `vehicles checks` with US1.10's resets at every
+    window start and the 50-seed coverage check, `lockcount`, `allocation`). Profiled on 4 cores, the fixture's check
+    catalog without US1.8 took 30.4 s Debug against 5.8 s optimized, and one 8-vehicle fixture step 3.25 ms against
+    0.88 ms. `Directory.Build.props` now sets `<Optimize>true</Optimize>` for every `src/MmoEngine.SimCore*` project in
+    every configuration (Release already had it), and for no test, benchmark or other project. It is set there and
+    never in a project file, because the fixture's, Bepu's and Rapier's project files are identity inputs of their
+    engines (`simcore/vehicles/engines/*.json`); `Directory.Build.props` is no engine's identity input. Optimizing
+    changes no simulated value, which the committed content proves: `streams verify` prints 19 streams, 19 match;
+    `streams verify --engine fixture` and `--engine bepu` (with the vector pin) 14 streams, 14 match each; `vehicles
+    content generate` writes the same 223,612-byte world (checksum 44e663605077e68c); `golden write` writes 0 of 120;
+    and `git diff --exit-code simcore/` is clean after all of them. Two consequences: the zero-allocation windows
+    (`VehicleStepAllocationTests`, 015's `VehicleStageAllocationTests`) and the allocation and lock evidence now measure
+    the optimized code the server runs, as a published server build is; and `tools/coverage_gate.py`'s table, which
+    T133 makes and T134 works from, is rerun on this optimized build, since coverlet instruments the optimized
+    assemblies through their PDBs and a line counts as covered exactly as before.
+  - **One server-phase run for the fault rows (C).** Each of
+    `SelectionRunServerPhaseTests.AFixtureFaultIsFailedInEveryModeAndOthersAreStillEvaluated`'s 13 rows ran its own
+    `SelectionRun` of two candidates, the faulted fixture and the unfaulted one, so the unfaulted fixture's identical
+    server-side phases ran 13 times. The class now has an `IClassFixture`, `SelectionRunServerPhaseRun`, that runs the
+    server-side phases once over 14 candidates, the fixture with each row's fault (`fixture-<code>`, in table order)
+    and then the unfaulted `fixture`, through the production launcher, two candidates at a time as before
+    (`MaxParallelCandidates` unchanged): 14 candidate runs instead of 26. Each candidate's phases run in their own
+    children under their own work folder, so every row reads the same checks, statuses and reasons for its candidate and
+    for `fixture` that its own run gave, and keeps every assertion. The row's "exactly two candidates" check becomes the
+    run's exact candidate list plus "its candidate and `fixture` are among the run's candidates, in that order"; the
+    Theory's doc comment and T063's text say so.
+  - **The reset test reads the divergence run (D).**
+    `SelectionRunInputTests.ABrowserResetFaultIsResetDivergedInEveryMode` started its own selection run of the fixture
+    with `--fault browser-hidden-accumulator` through the build-outcome and agreement phases, which
+    `SelectionRunDivergenceRun` already runs (with the windowed phase after them, which decides no status:
+    `StatusTable.Decide` never reads `CandidateResult.Divergence`). It now reads that run, keeps every assertion, reads
+    the candidate name from it (`SelectionRunDivergenceRun.Candidate`) and adds one: the candidate's fault is
+    `browser-hidden-accumulator`. The proposal was a collection fixture both classes share; the run is an xUnit
+    assembly fixture instead (`[assembly: AssemblyFixture(typeof(SelectionRunDivergenceRun))]`), because a test
+    collection runs its classes one after the other, which would have chained `SelectionRunInputTests`' 40 tests and the
+    divergence class's 5 into the project's longest serial run; an assembly fixture is made once per test run, runs on
+    first use behind its `Lazy`, and lets both classes run in parallel.
+  - **The fixture's segment test (F).** `FixtureModel.SegmentTriangle`, which every corner sweep and surface probe calls
+    for every candidate triangle, computed all three signed volumes and the triangle's plane before deciding. It now
+    returns false as soon as two volumes have strictly opposite signs, or the three are mixed, and reads the plane
+    (B − A) × (C − A) from `Face.Plane`, which `Face.Create` already computed for the normal. A triangle it now rules
+    out early is one the full test also rules out, and the plane is the same float operations on the same values, so
+    every result and every t is bit for bit the old one; the commands above, whose fixture streams step these contacts
+    throughout, prove it. On the optimized build the steady 8-vehicle fixture step fell from 0.80-0.89 ms to 0.43-0.60
+    ms over 4,000 steps.
+  - **Times after the four cuts**, on 4 cores (`taskset -c 0-3`), every test passing in every run. The three classes,
+    run alone with a filter: 290 s wall with coverage and 217 s without; summed test time with coverage 211 s
+    (`SelectionRunServerPhaseTests`), 276 s (`SelectionRunInputTests`) and 173 s (`SelectionRunDivergenceTests`),
+    without it 181 s, 210 s and 98 s. Each whole project with coverage, as CI runs it: `tests/MmoEngine.SimCore.Vehicles.Tests`
+    takes 11 min 6 s (666 s, against 1 h 50 min 38 s before; the three classes sum 188 s, 213 s and 131 s of it, and
+    `FaultTableTests` 351 s against 4,454 s), and `tests/MmoEngine.SimCore.Tests` 3 min 37 s (217 s, against 32 min 13 s
+    before and 17 min 54 s on `origin/main`, whose core is unoptimized too). So under coverage the slice now adds
+    666 s - 857 s = -191 s of test time to the `.NET` job, inside T133a's budget, and A, which speeds 015's own tests
+    as well, gives most of that: the in-process steps under coverlet ran about ten times faster optimized, more than the
+    children's five. The other test projects (all but `tests/MmoEngine.Harness.Tests`, which needs Docker) pass
+    unchanged.
