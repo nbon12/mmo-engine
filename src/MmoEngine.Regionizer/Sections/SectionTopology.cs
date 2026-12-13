@@ -219,16 +219,10 @@ public sealed class SectionTopology
 
     internal int LayerSlotOf(int index) => _layerSlotOfIndex[index];
 
-    internal bool TryLayerSlot(int layerId, out int slot) => _slotByLayerId.TryGetValue(layerId, out slot);
-
     internal ref readonly Layer LayerAt(int slot) => ref _layers[slot];
-
-    internal int LayerCount => _layers.Length;
 
     internal ReadOnlySpan<PortalLink> LinksOf(int index) =>
         _linksBySection.TryGetValue(index, out var links) ? links : ReadOnlySpan<PortalLink>.Empty;
-
-    internal bool IsPortalEndpoint(int index) => _linksBySection.ContainsKey(index);
 
     /// <summary>Whether a layer allows direct entry (no portal needed to move onto or off it).</summary>
     public bool AllowsDirectEntry(int layerId) => _slotByLayerId.TryGetValue(layerId, out var slot) && _layers[slot].AllowsDirectEntry;

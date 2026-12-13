@@ -30,9 +30,6 @@ public static class Verdicts
     public const string None = "none";
 }
 
-/// <summary>A row of <c>rule_results</c>.</summary>
-public sealed record RuleResultRow(string RunId, string RuleId, double? Value, double? Threshold, ulong Samples, string Outcome, string Note);
-
 /// <summary>What a rule's query returned: whether it returned a row, its value and its sample count.</summary>
 public readonly record struct RuleQueryOutcome(bool HasRow, double? Value, ulong Samples);
 
