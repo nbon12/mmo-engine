@@ -21,8 +21,8 @@ public sealed class EngineCatalogStreamsTests
     public void EachEngineHasItsFolderUnderTheStreamsRoot(string engine)
     {
         Assert.Equal("simcore/vehicles/streams", EngineCatalog.StreamsRoot);
-        var root = Path.Combine(Path.GetTempPath(), "streams-root");
-        Assert.Equal(Path.Combine(root, "simcore", "vehicles", "streams", engine), EngineCatalog.StreamsFolder(engine, root));
+        using var root = TempDirectories.Create("streams-root");
+        Assert.Equal(root.Combine("simcore", "vehicles", "streams", engine), EngineCatalog.StreamsFolder(engine, root.Path));
     }
 
     /// <summary>Given the repository, Then the fixture's and Bepu's folders are the ones holding their committed streams.</summary>

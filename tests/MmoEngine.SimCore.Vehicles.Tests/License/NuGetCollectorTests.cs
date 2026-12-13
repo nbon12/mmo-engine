@@ -159,7 +159,7 @@ public sealed partial class NuGetCollectorTests
 
             Assert.Equal(committed, fromPlain);
             Assert.Equal(committed, fromReordered);
-            AssertCanonical(target, committed, [RepoPaths.Root, plain.Path, reordered.Path, Path.GetTempPath(), "/home/runner"]);
+            AssertCanonical(target, committed, [RepoPaths.Root, plain.Path, reordered.Path, TempDirectories.SystemTemp, "/home/runner"]);
             Assert.Equal(committed, Inventory.Parse(committed).ToJson());
         }
     }

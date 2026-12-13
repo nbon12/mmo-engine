@@ -2870,3 +2870,13 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   rather than edits scattered through the requirements, so the text T196 moves back is the text the spec held before
   slice 1 was built. No test in the Scenario coverage table was renamed: every slice-1 `Class.Method` there is in
   `dotnet test --list-tests` of its project, and the 27 that are not are slice 2's.
+- T135: the audit's collection clause reads "the only `DisableParallelization = true` collections are the
+  zero-allocation ones", but 015's `BenchmarkDryRunCollection` in `tests/MmoEngine.SimCore.Tests` also disables
+  parallelization, with its reason: BenchmarkDotNet's in-process toolchain times the benchmarks on the test thread
+  and raises its priority. It is 015's, unchanged on this branch, and removing it would let parallel tests land in
+  the dry run's timings, so the clause now covers the collections slice 1 adds or joins: the vehicle project's own
+  `ZeroAllocationCollection` and 015's, which `VehicleStageAllocationTests` joins. The two `Path.GetTempPath` hits
+  in the vehicle tests are fixed through the linked helper rather than by narrowing what they name:
+  `NuGetCollectorTests.InventoryIsCanonical` still holds the inventory to never naming the system's temporary
+  folder, which it now reads from `TempDirectories.SystemTemp`, a new member of 015's helper that `Create` also
+  uses, so every temporary path of both test projects goes through that one file.

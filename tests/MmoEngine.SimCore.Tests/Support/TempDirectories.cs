@@ -7,11 +7,18 @@ namespace MmoEngine.SimCore.Tests.Support;
 /// </summary>
 public static class TempDirectories
 {
+    /// <summary>
+    /// The system's temporary folder, under which every directory of this class is made. A test that holds an
+    /// output to naming no temporary path reads it from here, so every temporary path of the tests goes through
+    /// this file (016 tasks.md T135).
+    /// </summary>
+    public static string SystemTemp => Path.GetTempPath();
+
     /// <summary>A new empty directory <c>&lt;temp&gt;/mmo-simcore-tests/&lt;prefix&gt;-&lt;guid&gt;</c>.</summary>
     public static TempDirectory Create(string prefix)
     {
         ArgumentException.ThrowIfNullOrEmpty(prefix);
-        var path = Path.Combine(Path.GetTempPath(), "mmo-simcore-tests", $"{prefix}-{Guid.NewGuid():N}");
+        var path = Path.Combine(SystemTemp, "mmo-simcore-tests", $"{prefix}-{Guid.NewGuid():N}");
         Directory.CreateDirectory(path);
         return new TempDirectory(path);
     }
