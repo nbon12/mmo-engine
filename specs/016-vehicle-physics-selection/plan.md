@@ -2739,3 +2739,35 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
     against 666 s after the first cut), `FaultTableTests` about 210 s of its summed time against about 350 s. 015's
     project is unchanged by this cut (217 s with coverage after the first cut), so under coverage the slice now adds
     614 s + 217 s - 1,074 s = -243 s of test time to the `.NET` job.
+- T133a (round 1, third cut): the profile's cuts for the serial `VehicleStepAllocationTests` and for
+  `SelectionRunDivergenceTests`' shared run were A, D and F, all three made by the first cut, so this cut changed no
+  code, row, window, warm-up, collection or test. Each cause was checked in the code first. `dotnet test
+  tests/MmoEngine.SimCore.Vehicles.Tests --list-tests` lists the same 1,441 test cases, and `vehicles content
+  generate` (the same 223,612-byte world), `golden write` (0 of 120 written), `streams verify` (19 match), `streams
+  verify --engine fixture` and `--engine bepu` (14 match each) leave `git diff --exit-code simcore/` clean.
+  - **The step allocation windows (A, F).** Each of
+    `VehicleStepAllocationTests.EachCandidatesVehicleStepAllocatesNothingAfterWarmUp`'s 12 rows (the fixture and Bepu,
+    `steady-4` and `steady-8`, 20, 30 and 60 Hz) steps 300 warm-up steps and ten windows of 1,000 in the serial
+    `ZeroAllocationCollection`, alone on one core after the parallel tests. Each row already warms
+    one world once, and warm-up is 3% of a row, so T133a's "one warmed world per engine and rate" held and the class
+    did not change. The time was the fixture's unoptimized step under coverlet (one 8-vehicle step at 20 Hz: 20.6 ms
+    on the Debug build, 1.94 ms optimized), which the optimized core (A) and the fixture's segment test (F) address.
+    Bepu's rows gain less, because its package was already optimized.
+  - **The shared divergence run (A, D, F).** `SelectionRunDivergenceRun` runs one selection run of the fixture with
+    `browser-hidden-accumulator` through the build-outcome, agreement and windowed phases: an `agreement prepare`
+    child, the in-process agreement runner over the work directory's streams and their windows, then the divergence
+    children of two modes. Its time was mostly in-process Debug stepping under coverlet, which A addresses, with F
+    speeding the fixture's contacts in process and in the children. D is the first cut's: the run is the assembly
+    fixture that `SelectionRunInputTests.ABrowserResetFaultIsResetDivergedInEveryMode` also reads, rather than the
+    collection fixture the profile proposed, for the reason the first cut gives. The divergence class's run and
+    assertions are unchanged.
+  - **Times**, on 4 cores (`taskset -c 0-3`), every test passing in every run. Before round 1, in the whole vehicle
+    project's run with coverage (6,638 s), `VehicleStepAllocationTests` summed 993 s (fixture rows 873 s, Bepu rows
+    120 s) and 309 s without coverage; `SelectionRunDivergenceTests` 1,493 s and 517 s; and
+    `ABrowserResetFaultIsResetDivergedInEveryMode`, then its own selection run, 446 s and 147 s. Now, the two classes
+    and the reset test run alone with a filter take 192 s wall with coverage and 133 s without:
+    `VehicleStepAllocationTests` 126 s (fixture 53 s, Bepu 73 s) and 97 s (fixture 26 s, Bepu 71 s),
+    `SelectionRunDivergenceTests` 49 s and 25 s, and the reset test 47 s and 24 s, the two waiting on the one shared
+    run. In the whole vehicle project with coverage after the second cut (614 s), `VehicleStepAllocationTests` sums
+    132 s and `SelectionRunDivergenceTests` 134 s, the reset test 6 ms. The time the slice adds under coverage is still
+    the second cut's, -243 s.
