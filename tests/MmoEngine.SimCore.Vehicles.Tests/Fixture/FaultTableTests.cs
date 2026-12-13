@@ -1,4 +1,6 @@
 using System.Text.Json;
+using MmoEngine.SimCore.Collision;
+using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Server;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Fixture;
@@ -57,6 +59,15 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Fixture;
 /// named stream would fail every check that steps that stream and stop its recording, so those faults act only
 /// where no check of US1 scenarios 1 to 11 steps, in the generated streams (data-model.md, the
 /// <c>coverage-parked</c> row: "vehicles never move in generated streams").
+/// </para>
+/// <para>
+/// Each row runs on the shortest committed stream that reaches its target check (tasks.md T133a; plan.md, T133a, round
+/// 1's second cut), where the checks over every stream run: US1.8's two child <c>streams verify</c> runs read a temporary
+/// folder holding only the row's stream (<see cref="ReproducibilityCheck"/>), and US1.10 restarts at every window start
+/// of that stream (<see cref="ServerResetCheck"/>), as the full check does at every window start of each of the 14. The
+/// nine checks that read fixed streams, US1 scenarios 1 to 7, 9 and 11, keep their streams, and the coverage check keeps
+/// all 50 seeds, through <c>VehicleChecks.Run</c> (<see cref="FolderChecks"/>). The assertions hold over the union of the
+/// eleven checks and the coverage check, exactly as over one <c>VehicleChecks.Run</c> of the whole catalog.
 /// </para>
 /// </remarks>
 public sealed class FaultTableTests
@@ -135,6 +146,45 @@ public sealed class FaultTableTests
 
     private static readonly string[] FlatAcceleration = ["flat-accel-20hz", "flat-accel-30hz", "flat-accel-60hz"];
 
+    /// <summary>
+    /// The checks <see cref="EachFaultFailsExactlyItsTargetCheck"/> runs through <c>VehicleChecks.Run</c> over the row's
+    /// folder: every check of US1 scenarios 1 to 11 that reads fixed streams (all but US1.8 and US1.10, which read every
+    /// stream and run on the row's stream instead, <see cref="RowStreams"/>), in scenario order, and the coverage check.
+    /// </summary>
+    private static readonly string[] FolderChecks =
+    [
+        .. VehicleChecks.Scenarios.Where(scenario => scenario is not (ReproducibilityCheck.Scenario or ServerResetCheck.Scenario)),
+        CoverageCheck.Scenario,
+    ];
+
+    /// <summary>
+    /// The committed stream each row's US1.8 and US1.10 run on (tasks.md T133a): the shortest committed stream that reaches
+    /// the row's target check, by its steps. For a check of US1 scenarios 1 to 7, 9 and 11, the shortest stream that check
+    /// reads, the first in its order on a tie: <c>flat-accel-20hz</c> (200 steps) for US1.1 and US1.9, the first of US1.6's
+    /// four 150-step streams, and the only stream of each other check. For US1.8, the stream whose expected hash the input
+    /// row makes stale. For US1.10, the shortest stream whose reset check <c>hidden-accumulator</c> fails, found by running
+    /// the check on each of the 14 with the fault: <c>thin-wall</c> (90 steps), since <c>rejected-commands</c> (60 steps at
+    /// 30 Hz) ends at 2 s, before the accumulator's 2 s are passed. For the rows whose fault acts only in the generated
+    /// streams, which no committed stream reaches, the shortest committed stream, <c>rejected-commands</c>.
+    /// </summary>
+    private static readonly Dictionary<string, string> RowStreams = new(StringComparer.Ordinal)
+    {
+        ["overshoot-top-speed"] = "flat-accel-20hz",
+        ["weak-brake"] = "brake-to-stop",
+        ["under-steer"] = "turning-circle",
+        ["sinks-on-slopes"] = "rolling-terrain",
+        ["sticks-to-ramp"] = "ramp-jump",
+        ["vehicles-pass-through"] = "collide-head-on",
+        ["no-continuous-collision"] = "thin-wall",
+        [StaleExpectedHash] = StaleStream,
+        ["state-survives-reload"] = "flat-accel-20hz",
+        ["hidden-accumulator"] = "thin-wall",
+        ["rejected-command-applied"] = "rejected-commands",
+        ["non-finite-velocity"] = "rejected-commands",
+        ["drives-out-of-bounds"] = "rejected-commands",
+        ["coverage-parked"] = "rejected-commands",
+    };
+
     /// <summary>The committed fault table, read once.</summary>
     private static readonly Lazy<IReadOnlyList<FaultRow>> Table = new(ReadTable);
 
@@ -143,6 +193,9 @@ public sealed class FaultTableTests
 
     /// <summary>The committed vehicle placeholders, compiled at 30 Hz: the contact tolerance the bounds name.</summary>
     private static readonly Lazy<CompiledVehicleConfig> Vehicles = new(() => Compile(30));
+
+    /// <summary>The content's collision worlds, every <c>*.mmcd</c> in ordinal name order as <c>VehicleChecks.Run</c> reads them, each opened read-only.</summary>
+    private static readonly Lazy<IReadOnlyList<CollisionWorld>> Worlds = new(ReadWorlds);
 
     /// <summary>
     /// The rows of <see cref="EachFaultFailsExactlyItsTargetCheck"/>: every row of the table that targets US1.1 to
@@ -171,7 +224,9 @@ public sealed class FaultTableTests
     /// <c>StepFaulted</c>, <c>NonFinite</c> at <c>vehicles[0].linearVelocity.y</c>; <c>drives-out-of-bounds</c>
     /// with <c>StepFaulted</c>, <c>VehicleOutOfBounds</c> at <c>vehicles[0].position.x</c>; and
     /// <c>coverage-parked</c> with <c>CoverageNotMet</c> naming seed 1, the first seed, and the condition. Every
-    /// other check passes.
+    /// other check passes. US1.8 and US1.10 run on the row's stream (<see cref="RowStreams"/>, tasks.md T133a): US1.8's
+    /// two children verify a folder holding only that stream, and US1.10 restarts at every window start of it; the other
+    /// checks run on their own streams and the coverage check on all 50 seeds (<see cref="FolderChecks"/>).
     /// </summary>
     [Theory]
     [MemberData(nameof(Faults))]
@@ -180,11 +235,19 @@ public sealed class FaultTableTests
         var expected = Assert.Single(ExpectedTable, row => row.Code == code);
         var row = Assert.Single(Table.Value, r => r.Code == code);
         Assert.Equal(expected, row);
+        var stream = RowStreams[code];
+        if (row.Targets.StartsWith("US1.", StringComparison.Ordinal))
+        {
+            Assert.Contains(stream, VehicleChecks.NamedStreamsOf(row.Targets));
+        }
 
         using var streams = row.Kind == Input ? StaleExpectedHashStreams(code) : RecordedWithFault(code);
         var fault = row.Kind == Input ? null : code;
 
-        var results = VehicleChecks.Run(Engine, RepoPaths.Root, streams.Path, Content, Thresholds.Value, fault, scenarios: null, seeds: null, simcore: SimcoreCli.ShippedSimcore);
+        var results = VehicleChecks.Run(Engine, RepoPaths.Root, streams.Path, Content, Thresholds.Value, fault, FolderChecks, seeds: null, simcore: SimcoreCli.ShippedSimcore).ToList();
+        results.Add(Reproducible(code, streams, stream, fault));
+        results.Add(ServerResetCheck.Evaluate(stream, File.ReadAllBytes(streams.Combine(stream + ".mmrs")), Worlds.Value, EngineCatalog.Create(Engine, RepoPaths.Root, fault), Thresholds.Value));
+        results.Sort((a, b) => Order(a.Scenario).CompareTo(Order(b.Scenario)));
 
         for (var n = 1; n <= 11; n++)
         {
@@ -380,6 +443,36 @@ public sealed class FaultTableTests
             streams.Dispose();
             throw;
         }
+    }
+
+    /// <summary>
+    /// US1 scenario 8 on <paramref name="stream"/> of <paramref name="streams"/>, the row's folder: its two child
+    /// <c>streams verify</c> runs, started from the shipped <c>simcore.dll</c> with <paramref name="fault"/> when one is
+    /// given, over a new temporary folder holding only a copy of that stream.
+    /// </summary>
+    private static CheckResult Reproducible(string code, TempDirectory streams, string stream, string? fault)
+    {
+        using var folder = TempDirectories.Create("fault-" + code + "-us1.8");
+        File.Copy(streams.Combine(stream + ".mmrs"), folder.Combine(stream + ".mmrs"));
+        return ReproducibilityCheck.Evaluate(Engine, RepoPaths.Root, folder.Path, Content, fault, SimcoreCli.ShippedSimcore);
+    }
+
+    /// <summary>A result's place in <c>VehicleChecks.Run</c>'s order: US1 scenarios 1 to 11 in order, then the coverage check.</summary>
+    private static int Order(string scenario) =>
+        VehicleChecks.Scenarios.IndexOf(scenario) is var index and >= 0 ? index : VehicleChecks.Scenarios.Length;
+
+    /// <summary>Every <c>*.mmcd</c> of the committed content, decoded, in ordinal name order; each opened read-only.</summary>
+    private static IReadOnlyList<CollisionWorld> ReadWorlds()
+    {
+        var paths = Directory.GetFiles(Content, "*.mmcd").Order(StringComparer.Ordinal).ToArray();
+        Assert.NotEmpty(paths);
+        return [.. paths.Select(path =>
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var bytes = new byte[file.Length];
+            file.ReadExactly(bytes);
+            return CollisionFile.Decode(bytes);
+        })];
     }
 
     /// <summary>

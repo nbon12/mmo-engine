@@ -2691,3 +2691,51 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
     as well, gives most of that: the in-process steps under coverlet ran about ten times faster optimized, more than the
     children's five. The other test projects (all but `tests/MmoEngine.Harness.Tests`, which needs Docker) pass
     unchanged.
+- T133a (round 1, second cut): the profile's cuts for `FaultTableTests` and 015's `VehicleStageAllocationTests`, each cause
+  checked in the code first. No row, assertion, rate, window or test was dropped: `dotnet test
+  tests/MmoEngine.SimCore.Vehicles.Tests --list-tests` lists the same 1,441 test cases before and after, and no test moved
+  between classes. No production code changed, and `vehicles content generate` (the same 223,612-byte world), `golden
+  write` (0 of 120 written), `streams verify` (19 match), `streams verify --engine fixture` and `--engine bepu` (14 match
+  each) leave `git diff --exit-code simcore/` clean.
+  - **The fault-table rows on their shortest streams (B).** Each of
+    `FaultTableTests.EachFaultFailsExactlyItsTargetCheck`'s 14 rows, which run one after another in their class, ran the
+    whole check catalog in one `VehicleChecks.Run`, so US1.8's two `streams verify` children verified all 14 recorded
+    streams and US1.10 restarted at every window start of all 14, a cost that grows with the square of a stream's length
+    (`rolling-terrain`'s 900 steps took 10.9 s of the profiled Debug catalog's 14.9 s for US1.10). As T133a lists, each row
+    now runs US1.8 and US1.10 on the shortest committed stream that reaches its target check: US1.8 through the internal
+    `ReproducibilityCheck.Evaluate` overload, its two children started from the shipped `simcore.dll` over a temporary folder
+    holding only that stream, and US1.10 through `ServerResetCheck.Evaluate` on that stream, which still restarts at every
+    window start of it. The nine checks that read fixed streams (US1 scenarios 1 to 7, 9 and 11) keep their streams and the
+    coverage check keeps all 50 seeds, through `VehicleChecks.Run` with those scenarios (`FaultTableTests.FolderChecks`).
+    The assertions are unchanged and hold over the union of the eleven checks and the coverage check, sorted into
+    `VehicleChecks.Run`'s order; each row also asserts that its stream is one its target check reads. The streams
+    (`FaultTableTests.RowStreams`), by step count, the first in the check's order on a tie: `flat-accel-20hz` (200 steps)
+    for US1.1 and US1.9, the first of US1.6's four 150-step streams (`collide-head-on`), and the only stream of US1.2 to
+    US1.5, US1.7 and US1.11; `flat-accel-30hz` for `stale-expected-hash`, the stream its stale hash is in; for
+    `hidden-accumulator`, found by running US1.10 with that fault on each of the 14, `thin-wall` (90 steps), since every
+    stream but `rejected-commands` fails it at its first restart after the initial state (at 30 Hz, restart step 15 and
+    first differing step 61) and `rejected-commands` (60 steps at 30 Hz) ends at 2 s, before the accumulator's 2 s have
+    passed; and for the three rows whose fault acts only in the
+    generated streams, which no committed stream reaches, the shortest committed stream, `rejected-commands`. The
+    proposal's other part, recording only the streams a row's checks read, did not work out: `streams record` takes one
+    `--scenario` or `--all`, one `--all` child records all 14 in about 1.5 s on the optimized build, and the only stream
+    no check of a row now reads is `characters-and-vehicles` (150 steps), so 13 `--scenario` children would cost more than
+    they save. The rows keep one `--all` recording and its assertion that all 14 streams were written. The lines this
+    class no longer reaches in process (789, mostly the character, weapon and state-serialisation code
+    `characters-and-vehicles` steps, and `VehicleChecks`' US1.8 and US1.10 arms) are all hit elsewhere in the vehicle
+    project's report, by `FixtureChecksTests` and `BepuServerChecksTests` among others. The proposal's A and F, the
+    optimized core and the fixture's segment test, are round 1's first cut and were already in.
+  - **The stage allocation windows (A).** `VehicleStageAllocationTests` runs 6 rows, each 2 warm-up passes and ten
+    windows of 1,000 steps of 64 or 256 vehicles, in the serial `ZeroAllocationCollection`, alone on one core after the
+    parallel tests. Its cut is A only, which round 1's first cut made (`Directory.Build.props`): no row, window, rerun
+    rule or collection changed, the windows still count `GC.GetAllocatedBytesForCurrentThread` over the same steps, and
+    they now measure the optimized code the server ships. The optional allocation-free broadphase in
+    `VehicleContacts.Derive` was not made: the budget holds without it, and it would change production code for about a
+    quarter of the 256-vehicle rows' time.
+  - **Times**, on 4 cores (`taskset -c 0-3`), every test passing in every run. `FaultTableTests` alone: 197 s wall with
+    coverage and 97 s without before this cut, 118 s and 57 s after (summed test time 181 s and 87 s before, 104 s and
+    45 s after). `VehicleStageAllocationTests` alone, unchanged by this cut: 128 s with coverage and 68 s without (21 min
+    8 s and 6 min 49 s before round 1). The whole vehicle project with coverage, as CI runs it, takes 10 min 14 s (614 s,
+    against 666 s after the first cut), `FaultTableTests` about 210 s of its summed time against about 350 s. 015's
+    project is unchanged by this cut (217 s with coverage after the first cut), so under coverage the slice now adds
+    614 s + 217 s - 1,074 s = -243 s of test time to the `.NET` job.
