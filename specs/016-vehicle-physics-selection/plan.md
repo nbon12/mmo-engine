@@ -551,20 +551,24 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
    scenarios 1 to 8, 10, 11); the license classifier and the NuGet collector (US2 scenario 10 on fixture
    inputs); the fit check on fixtures and the Rapier C# adapter and manifest (US6 scenarios 2 and 3); the
    divergence measurement on committed record pairs (US5 scenarios 2 to 5); and the CLI commands. The
-   existing .NET workflow runs it all; no guarded path is touched. Its pull request also starts
+   existing .NET workflow runs it all; the one guarded path touched is that workflow's `timeout-minutes`
+   (the CI time budget below). Its pull request also starts
    `simcore.yml` (015's `agreement` and `measure` jobs, through `src/MmoEngine.SimCore*/**`, `simcore/**`,
    `tools/agreement/**` and `Directory.Packages.props`) and `harness.yml` (`src/**`), and every one must
    pass, so 015's tests that used stream version 2 as the unknown version move to version 3 in Phase 2,
    beside the decoder change that makes version 2 decode (tasks.md T029a, T043a), and 015's rows that used
-   manifest version 2 as the unknown version move to version 3 in Phase 4 beside T091 (T082a). The pull
-   request is expected to change more than 300 files, which `auto-merge.yml` declines, so the session
-   squash-merges it itself through the REST API once merge-policy rules 1 to 4 and 6 hold (tasks.md
-   T143). **CI time budget**:
-   the `.NET` job's `timeout-minutes` is 30 and it takes about 21 minutes on `main` (19 in its test step),
-   so slice 1 adds at most 6 minutes of test time on 4 cores, measured and recorded in the PR body by
-   tasks.md T133a, which also lists the ways to cut time without dropping a test. If the budget cannot be
-   met, slice 1 raises that timeout in `.github/workflows/dotnet.yml`, a guarded path, and then takes the
-   independent automated review and the session's merge, as slice 2 does. spec.md lists the slice-2-only items
+   manifest version 2 as the unknown version move to version 3 in Phase 4 beside T091 (T082a). **CI time
+   budget**: on the maintainer's decision of 2026-12-07 that the `.NET` job may run up to an hour, slice 1
+   raises the `dotnet` job's `timeout-minutes` in `.github/workflows/dotnet.yml` from 30 to 60, and the job
+   keeps a 25% margin under it, about 45 minutes. Its last successful run on `main` (514baf0) took 15 min
+   12 s, 13 min 13 s of it in its test step, so slice 1 adds at most 30 minutes (1,800 s) of test time on 4
+   cores, measured with coverage, as CI runs it, and recorded in the PR body by tasks.md T133a, which also
+   lists the ways to cut time without dropping a test. Measured after T133a's cuts, it adds -239 s, so the
+   job is projected at about 11 min 13 s. That timeout line is a guarded path, the PR's only one, so the
+   pull request merges through tasks.md T143's guarded-path branch, as slice 2 does: the independent
+   automated review, then, since `auto-merge.yml` declines a guarded path (and the more than 300 files the
+   pull request is expected to change), the session's own squash-merge through the REST API once
+   merge-policy rules 1 to 6 hold, and one push notification. spec.md lists the slice-2-only items
    under "Planned for slice 2: not yet built, no test on main". The slice-1 patch-notes entry carries the
    maintainer follow-ups (1, 5, 6 and 7 of "Follow-ups for the patch notes" above).
 2. **Jolt, the browser builds, the CI jobs and the decision**, on a new branch off `main` after slice 1
@@ -2815,3 +2819,41 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
     the second cut (614 s), the class summed 130 s and the seed test 37 s. The whole projects were not rerun for this
     cut: the time the slice adds under coverage, -243 s after the second cut, falls by about the 5 s this cut takes off
     the class.
+- T133a: the budget and the timeout. On 2026-12-07 the maintainer decided that the `.NET` job may run up to an hour,
+  so slice 1 raises the `dotnet` job's `timeout-minutes` in `.github/workflows/dotnet.yml` from 30 to 60. It is the
+  one line of that file the slice changes and the slice's only guarded path; `tests/workflows/test_dotnet_workflow.py`
+  already allowed 1 to 60 and passes unchanged. The job keeps a 25% margin under the new limit, about 45 minutes. Its
+  last successful run on `main` (514baf0, Actions run 45809661546) took 15 min 12 s, 13 min 13 s of it in "Test with
+  coverage" and 1 min 13 s in "Check formatting", so T133a's budget became at most 1,800 s (30 minutes) of added test
+  time on 4 cores, measured with coverage, as CI runs it. That replaces the 6 minutes under a 30-minute timeout, with
+  about 21 minutes on `main`, that the plan first assumed; the Pre-implementation analysis bullet keeps those numbers
+  as they were written then. The raise is now the plan, not a fallback: tasks.md's T133a no longer has its "if the
+  budget still cannot be met" sentence, T136's scope check prints exactly `.github/workflows/dotnet.yml`, and the pull
+  request merges through T143's guarded-path branch (the independent automated review, the session's squash-merge
+  through REST, and one push notification), as Delivery now says.
+  - **Before the cuts**, each whole project on 4 cores (`taskset -c 0-3`) with coverage, every test passing:
+    `tests/MmoEngine.SimCore.Vehicles.Tests` 1 h 50 min 38 s (6,638 s) and `tests/MmoEngine.SimCore.Tests` 32 min 13 s
+    (1,933 s), against 17 min 54 s (1,074 s) on `origin/main`, so the slice added 7,497 s, 4.2 times the budget. That
+    was after the coverage fix in the first T133a bullet above (children and assembly scans use the projects' own build
+    outputs, not the copies coverlet instruments, and both projects record first hits only); before it the vehicle
+    project did not finish in over 3 hours and failed 7 tests.
+  - **The cuts**, in round 1's four cuts above, none dropping a row, an assertion, a rate, a window or a test (1,441
+    vehicle test cases before and after) and each leaving every committed stream, golden case and output byte-identical:
+    A, the `src/MmoEngine.SimCore*` projects compiled optimized through `Directory.Build.props`; B, each
+    `FaultTableTests` row's US1.8 and US1.10 on its shortest committed stream; C, one shared selection run for
+    `SelectionRunServerPhaseTests`' rows; D, the shared divergence run as an assembly fixture; E, each
+    `SteadyStateSourceTests` row's run recorded once; F, the fixture's early-exit segment test with each face's plane
+    computed once. G (`AgreementPrepareVehicleTests`' shared `agreement prepare` children) was not made. Summed test
+    seconds with coverage, in the whole-project runs before and after: `FaultTableTests` 4,454 to 231,
+    `SelectionRunServerPhaseTests` 3,130 to 193, `SelectionRunInputTests` 2,970 to 178, `SteadyStateSourceTests` 2,900
+    to 135, `SelectionRunDivergenceTests` 1,495 to 140, 015's serial `VehicleStageAllocationTests` 1,268 to 101, the
+    serial `VehicleStepAllocationTests` 998 to 145, `VehicleStreamGeneratorTests` 618 to 54,
+    `VehiclesChecksCommandTests` 613 to 109 and `FixtureChecksTests` 443 to 31.
+  - **After the cuts** (commit 64383d1, both test projects' `bin/` deleted and rebuilt, each whole project run once
+    with coverage on 4 cores and nothing else running): the vehicle project takes 643 s (10 min 43 s), all 1,441 tests
+    passing, and 015's project 192 s (3 min 12 s), 5,584 passing and its 9 `ExhaustiveSweepTests` not executed, as on
+    `main`. So the slice adds 643 + (192 - 1,074) = -239 s, 2,039 s inside the budget, and the job is projected at
+    15 min 12 s - 239 s, about 11 min 13 s: 48 min 47 s under the 60-minute limit and 33 min 47 s under the 45 minutes
+    the margin allows. Counting none of 015's project's speed-up, the whole vehicle project on top of `main`'s job gives 25 min
+    55 s, still 19 min 5 s under 45 minutes. The analyzer and WebAssembly test projects, which the slice also changes,
+    take 22 s and 3 s in all without coverage and are not part of T133a's measurement.
