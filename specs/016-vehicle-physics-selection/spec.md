@@ -4,7 +4,12 @@
 
 **Created**: 2026-11-22
 
-**Status**: Draft
+**Status**: Slice 1 implemented; slice 2 (Jolt, browser builds, CI jobs, decision) pending
+
+Slice 1 is built on `main`. What only slice 2 builds is listed, with its IDs, in
+[Planned for slice 2: not yet built, no test on main](#planned-for-slice-2-not-yet-built-no-test-on-main);
+an item moved there leaves a pointer at its place. What slice 1's implementation settled differently
+from this text, or more exactly, is under Assumptions, "Settled in slice 1's implementation".
 
 **Input**: User description: "Phase 1, sub-spec 3 (issue #12), vehicle physics slice: choose the
 vehicle physics engine with an agreement-and-cost test, as the issue's "Vehicle physics" section
@@ -121,14 +126,14 @@ the decision record names passes every one of them.
 that never moves agrees trivially. Every other story runs these scenarios.
 
 **Independent Test**: Run the checks of scenarios 1 to 12 on the fixture engine with no fault, and
-require every check to pass. Then run them once for each fault in its fault table, and require
-exactly the targeted check to fail, with its reason code, scenario and measured value (scenario 13).
-Run the checks on each built candidate's server build, with `simcore streams verify` in two separate
-processes for scenario 8. Require the selection report to hold one verdict per check and candidate.
-Then, when the committed decision record names a winner, require the winner to pass every check
-(scenario 14). The numbers in scenarios 1 to 7 are the selection configuration's defaults (FR-036;
-Assumptions, "Behavior tolerances and time bounds"). Each check reads its outcome from oracles that
-do not use the engine under test (FR-011).
+require every check to pass. Then run them once for each fault in its fault table, and require exactly
+the targeted check to fail, with its reason code, scenario and measured value (scenario 13). Run the
+checks on each built candidate's server build, with `simcore streams verify` in two separate processes
+for scenario 8: in slice 1, Bepu's. The Jolt half and the selection-report sentence of this Independent
+Test are [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main), with scenario 14.
+The numbers in scenarios 1 to 7 are the selection configuration's defaults (FR-036; Assumptions,
+"Behavior tolerances and time bounds"). Each check reads its outcome from oracles that do not use the
+engine under test (FR-011).
 
 **Acceptance Scenarios**:
 
@@ -188,18 +193,18 @@ do not use the engine under test (FR-011).
     range, a weapon slot outside the configured slots, or a sequence number that does not increase),
     **When** it is offered to the step, **Then** the check passes only if the command is rejected
     with 015's reason code and the vehicle is stepped with the neutral input, as a character is.
-12. **Given** a candidate's vehicle step on the server build, warmed up, **When** a further 1,000
-    steps run, **Then** the check passes only if they take no lock (FR-034).
+12. **Given** a candidate's vehicle step on the server build, warmed up, **When** a further 1,000 steps
+    run, **Then** the check passes only if they take no lock (FR-034). Slice 1 runs it on the managed
+    path (the fixture engine and Bepu); its native half is
+    [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 13. **Given** the fixture engine with one fault from its fault table (FR-035), for example a drive
     force that overshoots the top speed by 3%, **When** the checks run through the selection's
     harness, **Then** the fixture engine is Failed in every build mode. Its reason gives the code for
     the check the fault targets, that check's scenario and the measured value. For the overshoot the
     reason is `BehaviorCheckFailed`, US1 scenario 1, 3.0%. Every other check passes, the fixture
     engine is not Qualified, and every other engine in the run is still evaluated.
-14. **Given** a committed decision record that names a winner, **When** the checks of scenarios 1 to
-    12 run on the winner's server build, **Then** every check passes. **Given** a record whose
-    outcome is None in every mode, **Then** it names no winner and gives each candidate's failing
-    checks (US3 scenario 5).
+14. [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the winner of a committed
+    decision record passes every check.
 
 ---
 
@@ -219,76 +224,80 @@ candidate's failure never stops the others from being evaluated.
 **Why this priority**: Qualification is the first test of the rule. An engine whose builds disagree
 makes every predicted vehicle drift.
 
-**Independent Test**: Run the selection run of the `SimCore` workflow. Its report must hold one status
-for each candidate and build mode, from FR-037's table: Qualified, Diverged, Failed, NotBuilt,
-NotTested or LicenseBlocked, each with its reason codes. It must also hold one result for each
-required build of that mode: Match, Diverged or NotRun. Then a deliberate one-ulp change, the stream
-runner's perturbation of the first vehicle's `position.x` at step 15, must in a candidate's browser
-build agree with the server's records before that step and differ at it. And
-`simcore agreement compare`, given a candidate's records perturbed the same way, must exit 1, naming
-step 15 as the first divergent step and `vehicles[0].position.x` as the field that differs. Then the
-denial scenarios (9 to 11) run through the real harness with the fixture engine and fixture license
-inputs, and each must end with its stated status, reason and decision.
+**Independent Test**: A selection report must hold one status for each candidate and build mode, from
+FR-037's table: Qualified, Diverged, Failed, NotBuilt, NotTested or LicenseBlocked, each with its reason
+codes. It must also hold one result for each required build of that mode: Match, Diverged or NotRun.
+`simcore agreement compare`, given a candidate's records with the stream runner's one-ulp perturbation
+of the first vehicle's `position.x` at step 15, must exit 1, naming step 15 as the first divergent step
+and `vehicles[0].position.x` as the field that differs. The browser half of this Independent Test, with
+its sentence on the denial scenarios through the real harness, is
+[planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 **Acceptance Scenarios**:
 
-1. **Given** a built candidate's committed vehicle streams, **When** the agreement suite runs,
-   **Then** the per-step records of each required build (FR-018) are compared byte for byte with the
-   server build's, in each of the three build modes. The required builds are `node-interp`,
-   `node-interp-nojit` and `chromium-worker` in `interp-prebuilt`; `node-interp-relinked`,
-   `node-interp-relinked-nojit` and `chromium-worker-relinked` in `interp-relinked`; and `node-aot` and
-   `chromium-worker-aot` in `aot`.
-2. **Given** generated vehicle streams from 50 fixed seeds (`--seeds 1-50`), each with 8 vehicles
-   driving seeded throttle, brake and steering for 20 seconds on the enclosed course, **When** the
-   agreement suite runs, **Then** every step's record is compared across the builds in the same way.
+1. [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): every required build's
+   records compared byte for byte with the server build's, in each of the three build modes.
+2. [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the 50 generated seeds
+   compared across the builds in the same way.
 3. **Given** a candidate whose browser build differs from its server build at one step, **When** the
    suite compares them, **Then** the candidate's status in that build mode is Diverged
-   (`RecordDiverged`). The report names the stream, the first divergent step, the build and each
-   state field that differs, with both builds' values in exact bit form. The suite goes on to
-   evaluate the other candidates.
-4. **Given** a candidate's browser build loaded with its server build's committed state at a step
-   and stepped on with the same commands, **When** its records are compared, **Then** they equal the
-   server build's from the next step on. A candidate for which they do not is Diverged in that mode
-   (`ResetDiverged`). The reason names the build, the stream, the restart step and the first
-   differing step.
-5. **Given** a frame that queues several commands for a driven vehicle, **When** the batched step
-   entry point is called once, on the server build (`BatchStepper.StepQueued`) or through the
-   browser build's `StepQueued` export in a dedicated Worker, **Then** it steps each command in order
-   and returns one state and hash per step, the same as stepping them one at a time.
+   (`RecordDiverged`). The report names the stream, the first divergent step, the build and each state
+   field that differs, with both builds' values in exact bit form. The suite goes on to evaluate the
+   other candidates. Slice 1 tests it on perturbed records through `simcore agreement compare` and on
+   the status table; its browser half, a real browser build that differs, is
+   [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
+4. **Given** a candidate's browser build loaded with its server build's committed state at a step and
+   stepped on with the same commands, **When** its records are compared, **Then** they equal the server
+   build's from the next step on. A candidate for which they do not is Diverged in that mode
+   (`ResetDiverged`). The reason names the build, the stream, the restart step and the first differing
+   step. Slice 1 tests it on windowed records through `simcore agreement compare` and on the fixture
+   engine's `browser-hidden-accumulator` fault through the selection run; its browser half, a real
+   browser build loaded with the server's state, is
+   [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
+5. **Given** a frame that queues several commands for a driven vehicle, **When** the batched step entry
+   point is called once, on the server build (`BatchStepper.StepQueued`), **Then** it steps each command
+   in order and returns one state and hash per step, the same as stepping them one at a time. Its
+   browser half, the browser build's `StepQueued` export in a dedicated Worker, is
+   [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 6. **Given** 015's 19 committed streams and `simcore/content/test-world.mmcd`, **When** the agreement
    suite runs after this feature, **Then** each file's SHA-256 equals the committed manifest taken at
-   commit 65112ab (FR-015), and every required build still reports Match.
+   commit 65112ab (FR-015). Its browser half ("every required build still reports Match") is
+   [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 7. **Given** a vehicle stream recorded with another engine, another engine version or build setting,
    or another vehicle rules revision, or a stream in a format version this build does not support,
    **When** the suite loads it, **Then** it reports NotComparable, naming both values, and never
    Diverged. `simcore agreement compare` and `simcore streams verify` exit 2, as in 015. In the
    selection, a candidate whose own committed stream is NotComparable is Failed
    (`StreamNotComparable`).
-8. **Given** a candidate whose server or browser build fails, or does not finish within its
-   15-minute bound (FR-021), **When** the selection runs, **Then** that candidate is NotBuilt
-   (`BuildFailed` or `BuildTimedOut`). The reason gives the failing step, or the timeout, and the last
-   50 lines of its output, and every other candidate is still evaluated.
-9. **Given** two fixture engines in one selection run, one whose browser build perturbs
-   `vehicles[0].position.x` by one ulp at step 15 of a committed stream and one with no fault,
-   **When** the selection and the decision run, **Then** the perturbed one is Diverged
-   (`RecordDiverged`) in every build mode. The reason names the stream, step 15, the build and
-   `vehicles[0].position.x`. The other is Qualified. Whatever their measured costs, the record picks
-   the Qualified one with the outcome BitExact, and it lists the Diverged one with its status and
-   reason.
+8. **Given** a candidate whose server or browser build fails, or does not finish within its 15-minute
+   bound (FR-021), **When** the selection runs, **Then** that candidate is NotBuilt (`BuildFailed` or
+   `BuildTimedOut`). The reason gives the failing step, or the timeout, and the last 50 lines of its
+   output, and every other candidate is still evaluated. Slice 1 tests it on recorded build outcome
+   files; its browser half, the browser hosts' builds, and Jolt's native builds, whose scripts write
+   those outcomes, are [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
+9. [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the fixture pair through
+   the selection and the decision, the perturbed one Diverged and the other Qualified and picked
+   BitExact.
 10. **Given** a fixture license input in which a candidate's added components include a transitive
     dependency licensed GPL-3.0-only, **When** the selection runs, **Then** that candidate is
     LicenseBlocked (`LicenseNotAllowed`) in every build mode. The reason names the component and its
-    license expression. The other candidates are still evaluated, and the run exits 0.
-11. **Given** a fixture input for each row of FR-037's status table, **When** the selection runs on
-    it, **Then** the candidate ends that build mode with that row's status and reason code. Where
-    several rows hold at once, it takes the first status in the table's order, and the report lists
-    every reason. The selection run exits 0 whenever every candidate has a status in every mode.
-12. **Given** the generated vehicle streams of seeds 1 to 50, **When** they are stepped on the
-    fixture engine, and on each candidate's server build, **Then** each seed's stream has at least
-    one vehicle contact event and every vehicle in it travels at least 50 m. At least one of the 50
-    seeds also has an airborne phase, a vehicle with all four wheels out of contact. On the fixture
-    engine, a miss fails the generator's test, naming the seed and the condition. On a candidate, a
-    miss makes it Failed (`CoverageNotMet`), naming the same.
+    license expression. The other candidates are still evaluated, and the run exits 0. Slice 1 runs it
+    through the selection run's phases; its real-harness half, the `vehicle-selection` job's run with
+    the production runners, is
+    [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
+11. **Given** a fixture input for each row of FR-037's status table, **When** the selection runs on it,
+    **Then** the candidate ends that build mode with that row's status and reason code. Where several
+    rows hold at once, it takes the first status in the table's order, and the report lists every
+    reason. The selection run exits 0 whenever every candidate has a status in every mode. Slice 1 runs
+    it through the selection run's phases; its real-harness half is
+    [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
+12. **Given** the generated vehicle streams of seeds 1 to 50, **When** they are stepped on the fixture
+    engine, and on each candidate's server build, **Then** each seed's stream has at least one vehicle
+    contact event and every vehicle in it travels at least 50 m. At least one of the 50 seeds also has
+    an airborne phase, a vehicle with all four wheels out of contact. On the fixture engine, a miss
+    fails the generator's test, naming the seed and the condition. On a candidate, a miss makes it
+    Failed (`CoverageNotMet`), naming the same. In slice 1 the candidate is Bepu; the Jolt half is
+    [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 ---
 
@@ -304,11 +313,12 @@ longer describes what is in the repository.
 
 **Independent Test**: Run the decision command on a committed set of fixture reports and compare each
 record with its expected record. The set covers every branch of the rule, its band boundaries, the
-mixed-mode case and a cheapest candidate that is Diverged (scenarios 1 to 6, 10 and 11). Then run it
-on the committed selection report and require the committed decision record byte for byte. Then
-change one input the record fingerprints and require the staleness check to fail, naming it. In
-every scenario below, a value x of a candidate ties with the lowest value L of its kind among the
-candidates compared when x ≤ 1.10 × L, inclusive (FR-026).
+mixed-mode case and a cheapest candidate that is Diverged (scenarios 1 to 6, 10 and 11). Then change one
+input the record fingerprints and require the staleness check to fail, naming it. The committed-report
+half of this Independent Test is
+[planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main). In every scenario below, a
+value x of a candidate ties with the lowest value L of its kind among the candidates compared when x ≤
+1.10 × L, inclusive (FR-026).
 
 **Acceptance Scenarios**:
 
@@ -348,15 +358,9 @@ candidates compared when x ≤ 1.10 × L, inclusive (FR-026).
    inputs are the engine versions or build settings, the vehicle rules revision, the vehicle
    configuration, the selection configuration and the committed vehicle streams. When the record
    carries the provisional flag, the check prints it.
-9. **Given** a committed record with the outcome BitExact, **When** a pull request changes the core,
-   the vehicle code, the vehicle streams, an engine build, the selection configuration or the
-   record, **Then** the `SimCore` workflow's vehicle agreement job runs the chosen engine's vehicle
-   streams across the required builds of each mode it won. The job fails on any divergent step, and
-   it gates the pull request the way the `agreement` job does. **Given** the outcome NonExact,
-   **Then** the job instead fails in three cases: the server build misses a committed hash, a
-   browser build's divergence exceeds a bound, or the version 1 part hash (FR-012) differs at any
-   step. It prints the provisional flag in its log and summary. **Given** the outcome None in every
-   mode, **Then** the job runs no vehicle gate and reports the record's outcome in the job summary.
+9. [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the `SimCore` workflow's
+   vehicle agreement job gates a committed record's BitExact, NonExact and None outcomes as stated
+   there. Slice 1 builds and tests the gate plan that job reads (`simcore vehicles decision gate-plan`).
 10. **Given** the boundary fixture reports, **When** the decision runs, **Then** each record's tied
     sets and winner equal the fixture's expected record. The cost fixtures are three: costs of 100
     and 110 µs (exactly 1.10 ×, a tie); 100 and 110.01 µs (no tie); and three qualifiers at 100, 109
@@ -379,32 +383,28 @@ named, with the reason. Steady-state vehicle steps allocate no managed memory.
 **Why this priority**: The costs break ties among qualifiers, and the gate-9 sweep needs the server's
 per-vehicle cost. Neither is needed to decide whether a candidate qualifies.
 
-**Independent Test**: Run the selection run on a CI runner and check that its report holds every
-listed measurement for every built candidate, with units, the runner class, the build mode and the
-engine's identity (`simcore measure validate-report`). Check that the zero-allocation tests pass for
-every candidate's vehicle step.
+**Independent Test**: Check that the zero-allocation tests pass for every candidate's vehicle step: in
+slice 1, the fixture engine's and Bepu's. The CI half of this Independent Test, the selection run's
+report holding every listed measurement, is
+[planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 **Acceptance Scenarios**:
 
-1. **Given** each built candidate's server build, **When** the vehicle benchmarks run, **Then** they
-   report the mean and p99 cost of one world step and of one vehicle step with 1, 16, 64 and 256
-   vehicles, labeled as measurements with the runner class. Bepu's are measured with the server pinned
-   to 128-bit vectors, and the report says so.
-2. **Given** each built candidate's browser build, in each of the three build modes, **When** the
-   measurement runs, **Then** the report records the mean and p99 cost per step with 1, 16 and 64
-   vehicles, in Node and in a Chromium Worker, measured the way 015 measures step cost, and the time to
-   the first completed vehicle step over 10 cold starts. For Jolt and Rapier, the cost per step
-   includes the crossing between the .NET runtime and the engine's module (FR-032).
-3. **Given** each built candidate's browser build in each mode, **When** the download size is
-   measured, **Then** the report records the bytes it adds (raw, Brotli and gzip) to the shared
-   core's own browser build in the same mode. For Jolt and Rapier, the added bytes include the
-   engine's own WebAssembly module and its JavaScript glue, which the selection run compresses the way
-   015's measurement compresses every file.
+1. [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the server benchmarks.
+   Slice 1 builds the report's `server` member and its validation rules.
+2. [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the browser step costs and
+   startup times. Slice 1 builds the report's `browser[]` member and its validation rules.
+3. [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the added download bytes.
+   Slice 1 builds their report member and its validation rules.
 4. **Given** warmed-up vehicle steps for each candidate, **When** a further 1,000 steps run, **Then**
-   they allocate zero bytes of managed memory.
+   they allocate zero bytes of managed memory. In slice 1 the candidates are the fixture engine and
+   Bepu; the Jolt half is [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 5. **Given** a candidate or build mode that could not be built or measured, **When** the report is
    written, **Then** it names the candidate and mode and gives the reason, and validation fails on a
-   candidate or mode that is missing without one.
+   candidate or mode that is missing without one. In slice 1 the selection run writes the server
+   measurement null and every mode unmeasured, each with its reason: the measurement phase is not built
+   yet, or the earlier status that decides every mode. The measurement half, a measurement phase that
+   could not measure, is [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 ---
 
@@ -422,18 +422,18 @@ network profile, and a test checks that.
 qualifies, but it must be measured before the decision runs.
 
 **Independent Test**: Run the divergence measurement on a committed pair of record sets whose
-differences are known, and check the reported errors. Then run it on Bepu's vehicle streams in every
-required build and build mode, and check that the report holds each stream's maxima and the bound
-verdict. Then check the window against every committed network profile (scenario 6).
+differences are known, and check the reported errors. Then check the window against every committed
+network profile (scenario 6). The real-build half of this Independent Test, Bepu's vehicle streams in
+every required build and build mode, is
+[planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 **Acceptance Scenarios**:
 
-1. **Given** Bepu's committed and generated vehicle streams, **When** the divergence measurement runs,
-   **Then** each required browser build is loaded with the server build's state at the start of every
-   window of ⌈0.5 s × step rate⌉ steps (15 at 30 Hz). It is stepped through the window with the
-   stream's commands. For every vehicle and every step, the measurement records three errors against
-   the server build at the same step: the chassis position error (metres), the orientation error
-   (degrees of the rotation between the two orientations) and the linear velocity error (m/s).
+1. [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): each required browser
+   build loaded with the server build's state at every window start of Bepu's streams. Slice 1 measures
+   the three errors, the chassis position error (metres), the orientation error (degrees of the rotation
+   between the two orientations) and the linear velocity error (m/s), for every vehicle and step of
+   windowed record pairs (scenarios 2 to 5).
 2. **Given** the measurement's results, **When** the report is written, **Then** it gives, for each
    stream, required build and build mode, the maximum and p99 of each error, and the step and
    vehicle of each maximum.
@@ -466,23 +466,25 @@ and Jolt.
 
 **Why this priority**: Rapier adds a candidate, not a capability. The decision can be made without it.
 
-**Independent Test**: Run the fit check on Rapier's pinned release and check that the report records a
-verdict and evidence for every criterion, whatever the verdicts are. Then drive the selection's
-orchestration with committed fit-check fixtures: one fixture per criterion in which that criterion
-fails, and one in which every criterion passes. Check each result. The real Rapier's verdicts and
-status are whatever the committed selection report records.
+**Independent Test**: The first sentence of this Independent Test, the fit check on Rapier's pinned
+release, is [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main). Drive the
+selection's orchestration with committed fit-check fixtures: one fixture per criterion in which that
+criterion fails, and one in which every criterion passes. Check each result. The real Rapier's verdicts
+and status are whatever the committed selection report records.
 
 **Acceptance Scenarios**:
 
-1. **Given** Rapier's pinned release, **When** the fit check runs, **Then** it records a pass or fail,
-   with evidence, for each criterion of FR-030.
+1. [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the fit check on Rapier's
+   pinned release records a pass or fail, with evidence, for each criterion of FR-030.
 2. **Given** a committed fit-check fixture in which one criterion fails, one fixture per criterion,
    **When** the selection's orchestration runs with it, **Then** Rapier's status is NotTested
    (`FitCheckFailed`) with that criterion as the reason. The other candidates are decided as usual,
    and the run exits 0.
 3. **Given** a committed fit-check fixture in which every criterion passes, **When** the selection's
-   orchestration runs with it, **Then** it schedules Rapier for every scenario, agreement check and
-   measurement that Bepu and Jolt get. Rapier's report entries have the same shape as theirs.
+   orchestration runs with it, **Then** it schedules Rapier for every scenario and agreement check that
+   Bepu and Jolt get. Rapier's report entries have the same shape as theirs. The measurement half,
+   Rapier measured like Bepu and Jolt, is
+   [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 ---
 
@@ -547,9 +549,8 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   vehicle IDs). The core derives vehicle contact events from the canonical state (FR-012), so an
   engine's own contact report never sets them, whatever its order, its speculative contacts or its
   rounded shapes.
-- Jolt's and Rapier's browser modules have their own WebAssembly memory. State and commands cross
-  between it and the .NET runtime's memory as bytes, never as JavaScript numbers, so no float is
-  rounded and no NaN payload changes on the way (FR-032).
+- [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the Edge Case on Jolt's and
+  Rapier's browser module memory.
 - A heightfield triangle edge or vertex under a wheel, and a degenerate (zero-area) mesh triangle:
   every candidate collides with exactly the triangles the core's collision world uses, with
   degenerate ones dropped.
@@ -570,13 +571,12 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
 
 **Candidates and builds**
 
-- **FR-001**: The selection MUST evaluate three candidates, each at an exactly pinned release: Bepu,
-  in process on the same .NET runtime as the core in both builds, with the server build's vectors
-  pinned to 128 bits so that its vector width matches WebAssembly's; Jolt, built from pinned sources
-  with its cross-platform determinism option, as a native library called in process on the server and
-  as its own WebAssembly module in the browser (FR-032); and Rapier, subject to the fit check
-  (FR-030), built from pinned sources with its enhanced-determinism feature, through its C API in
-  process on the server and as its own WebAssembly module in the browser (FR-032).
+- **FR-001**: The selection MUST evaluate three candidates, each at an exactly pinned release: Bepu, in
+  process on the same .NET runtime as the core, with the server build's vectors pinned to 128 bits so
+  that its vector width matches WebAssembly's; and Rapier, subject to the fit check (FR-030), built from
+  pinned sources with its enhanced-determinism feature, through its C API in process on the server.
+  FR-001's Jolt clause and its browser builds are
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 - **FR-002**: Every candidate's builds MUST be made with determinism-preserving settings, recorded with
   its identity: no fast-math, no fused multiply-add contraction, the engine stepped on the calling
   thread only, and sleeping off. The engine's sources, toolchains and build settings MUST be pinned by
@@ -602,15 +602,8 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   Complexity Tracking. The analyzer's backstop test compiles each adapter's sources and requires zero
   diagnostics outside its declared exemption, suppressed ones included. No analyzer reads the
   engines' own code, so the agreement suite and the lock test (FR-034) are their determinism checks.
-- **FR-032**: In the browser, Jolt and Rapier MUST each run as their own WebAssembly module. Each
-  module is built with the engine's own pinned toolchain (FR-002) and loaded beside the .NET runtime
-  in the same Worker. The candidate's .NET adapter calls it through `[JSImport]` once per step, or once
-  per batch. State and commands MUST cross between the two memories as bytes copied through a buffer,
-  never as JavaScript numbers. The crossing is part of the measured browser step cost (FR-024). The
-  module and its JavaScript glue count toward the bytes the candidate adds. Each candidate's browser
-  build therefore exists in all three build modes, `interp-prebuilt` included. Each candidate MUST
-  have its own browser host project, so 015's `MmoEngine.SimCore.Wasm` project, its publish and its
-  `agreement` job do not change (US2 scenario 6).
+- **FR-032**: [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): Jolt's and
+  Rapier's browser modules and each candidate's browser host project.
 - **FR-033**: Every part of the vehicle step that does not call the engine MUST live in the core, under
   the full analyzer. That covers:
   - mapping commands to throttle, brake, reverse and steering (FR-008), and integrating steering at
@@ -627,16 +620,16 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
 - **FR-034**: A candidate's steady-state vehicle step MUST take no lock or other blocking
   synchronization (Principle II). A test MUST show it the way the zero-allocation tests show
   allocation: over 1,000 steps after warm-up on the server build, it counts locks, and requires zero.
-  - On the native path (Jolt and Rapier), it counts calls to the pthread mutex, read-write-lock,
-    condition-variable and semaphore functions, through an interposed shim, and `futex` system
-    calls.
-  - On the managed path, MMO1006 covers the adapters and the core. A scan of the Bepu assembly for
-    the members on MMO1006's blocking list covers the methods the step reaches.
+  - On the native path (Jolt and Rapier): FR-034's native path is
+    [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
+  - On the managed path, MMO1006 covers the adapters, the fixture engine and the core. For Bepu's own
+    assemblies, the test lists every call that acquires or waits on a member of MMO1006's blocking list
+    and counts, on an instrumented copy, the sites the 1,000 steps execute, and requires zero. The
+    static site list is reported as evidence, not as the verdict. The instrumentation's own count is
+    tested on an assembly compiled with Roslyn that takes one `lock` per step, whose 1,000 steps must
+    count 1,000 entries (`ManagedLockCheckTests`).
 
-  The count is itself tested on a native test library that takes one uncontended mutex per step,
-  which the test must count. Jolt's adapter uses Jolt's no-lock body and body-lock interfaces. The
-  report also lists, as evidence, the lock symbols each native library links. A candidate whose step
-  takes a lock is Failed (`TakesLock`), naming the function.
+  A candidate whose step takes a lock is Failed (`TakesLock`), naming the function.
 
 **Vehicle model, content and inputs**
 
@@ -681,18 +674,21 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
     state.
 
   A candidate that misses an outcome is Failed (`BehaviorCheckFailed`), naming the scenario and the
-  measured value. Each check's verdict is recorded per candidate in the selection report.
+  measured value. Each check's verdict is recorded per candidate in the selection report. FR-011's
+  committed-report half, every built candidate's verdicts in the committed selection report, is
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 - **FR-035**: A fixture engine MUST stand behind the same adapter interface. It is a small test-double
-  vehicle model, written for the tests in engine-neutral C# under the full analyzer. It is built for
-  the server and the browser like a candidate, and it is never a candidate of the real decision. Its
-  configuration selects at most one fault from a committed fault table. The table has one fault per
-  check of US1 scenarios 1 to 11, and one per status row of FR-037 that a vehicle model can cause.
-  Each fault is designed to miss exactly its target. Examples: a drive force that overshoots the top
-  speed by 3%; an accumulator outside the canonical state, which breaks reset equivalence; and, in
-  the browser build only, a one-ulp perturbation of `vehicles[0].position.x` at step 15. The behavior
-  checks, the agreement suite, the status table, the divergence measurement and the selection's
-  orchestration MUST be tested on the fixture engine. Their tested outcomes then do not depend on
-  which real engine passes.
+  vehicle model, written for the tests in engine-neutral C# under the full analyzer. It is built for the
+  server like a candidate (FR-035's browser build is
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main)), and it is never a
+  candidate of the real decision. Its configuration selects at most one fault from a committed fault
+  table. The table has one fault per check of US1 scenarios 1 to 11, and one per status row of FR-037
+  that a vehicle model can cause. Each fault is designed to miss exactly its target. Examples: a drive
+  force that overshoots the top speed by 3%; an accumulator outside the canonical state, which breaks
+  reset equivalence; and, in the browser build only, a one-ulp perturbation of `vehicles[0].position.x`
+  at step 15. The behavior checks, the agreement suite, the status table, the divergence measurement and
+  the selection's orchestration MUST be tested on the fixture engine. Their tested outcomes then do not
+  depend on which real engine passes.
 
 **State, hash and formats**
 
@@ -751,10 +747,13 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   - `aot`: `node-aot` and `chromium-worker-aot`, with no jiterpreter variant, because the
     jiterpreter speeds up only interpreted code.
 
-  Each mode's `--require` set is its required builds. The selection run runs every one of them for
-  every candidate. The vehicle agreement job runs them for the chosen engine in each mode the record
-  names it for (FR-029). A mode the toolchain did not produce is NotBuilt (`ModeNotProduced`), with
-  its reason. A report that lacks a mode for a candidate fails validation.
+  Each mode's `--require` set is its required builds. The selection run runs every one of them for every
+  candidate. The vehicle agreement job runs them for the chosen engine in each mode the record names it
+  for (FR-029). A mode the toolchain did not produce is NotBuilt (`ModeNotProduced`), with its reason. A
+  report that lacks a mode for a candidate fails validation. In slice 1, `simcore agreement run-build`
+  computes every required build's records with the managed server code; FR-018's browser runs, each
+  required build run as a real browser build, are
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 - **FR-019**: A candidate MUST be Qualified in a build mode only if all of these hold in that mode:
   - it built for both targets within their bounds (FR-021);
   - its license scan passed (FR-031);
@@ -787,6 +786,9 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   | A browser build reloaded with the server's state differed (US2 scenario 4) | Diverged | `ResetDiverged`: the build, the stream, the restart step and the first differing step |
   | None of the above | Qualified | none |
 
+  A required build that the agreement phase never started, because an earlier status already decided
+  every mode, is NotRun with that reason and adds no reason of its own.
+
   When several conditions hold, the status is the first one in the order NotTested, NotBuilt,
   LicenseBlocked, Failed, Diverged, and the report lists every reason. The report MUST hold one
   status per candidate and build mode. For each required build of that mode, it MUST hold one result:
@@ -797,28 +799,30 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
     Failed included. It exits 1 when its report fails validation, and 2 when it cannot run.
   - The decision command exits 0 for every outcome, None included. It exits 1 when its input report
     fails validation, and 2 on a usage error or an unreadable input.
-- **FR-020**: The batched step entry point (`BatchStepper`, and the browser build's `StepQueued`
-  export) MUST step queued commands for a driven vehicle and return each step's state and hash, the
-  same as stepping them one at a time.
+- **FR-020**: The batched step entry point (`BatchStepper`) MUST step queued commands for a driven
+  vehicle and return each step's state and hash, the same as stepping them one at a time. FR-020's
+  browser `StepQueued` export is
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 - **FR-021**: A candidate that fails to build, run or measure MUST be recorded with its status and
-  reason, and MUST NOT stop the evaluation of the other candidates. Every candidate's server build
-  and browser build MUST each complete within 15 minutes on the CI runner class. The step's timeout
-  enforces the bound. A build that fails, or runs past its bound, is NotBuilt (FR-037).
+  reason, and MUST NOT stop the evaluation of the other candidates. A build that fails, or runs past its
+  bound, is NotBuilt (FR-037). FR-021's 15-minute bound is
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 **Divergence measurement**
 
-- **FR-022**: The selection MUST measure each built candidate's windowed divergence (US5). Each
-  required browser build is loaded with the server build's state at the start of every window of
-  ⌈w × step rate⌉ steps, where w is the window, 0.5 s. The measurement records the position,
-  orientation and linear velocity error of every vehicle at every step. It reports the maximum and
-  p99 per stream, required build and build mode. The bounds apply to position (0.05 m) and
+- **FR-022**: The selection MUST measure each built candidate's windowed divergence (US5), over windows
+  of ⌈w × step rate⌉ steps, where w is the window, 0.5 s, each restarted from the server build's state.
+  FR-022's loading of each required browser build at every window start is
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main). The measurement records the
+  position, orientation and linear velocity error of every vehicle at every step. It reports the maximum
+  and p99 per stream, required build and build mode. The bounds apply to position (0.05 m) and
   orientation (1 degree). Linear velocity error is reported and not bounded (Assumptions). The window
-  and the bounds are in the selection configuration (FR-036). A test MUST check the window against
-  every committed network profile (`harness/profiles/*.json`), at each tested step rate. For each
-  profile, the window's step count must be at least ⌈(round trip + 2 × jitter) × step rate⌉ steps,
-  plus 2 steps of input buffer, plus 1 step for a lost state update when the profile's loss is
-  above zero. A profile or rate that the window does not cover fails the test, naming the profile,
-  the rate and both spans (US5 scenario 6).
+  and the bounds are in the selection configuration (FR-036). A test MUST check the window against every
+  committed network profile (`harness/profiles/*.json`), at each tested step rate. For each profile, the
+  window's step count must be at least ⌈(round trip + 2 × jitter) × step rate⌉ steps, plus 2 steps of
+  input buffer, plus 1 step for a lost state update when the profile's loss is above zero. A profile or
+  rate that the window does not cover fails the test, naming the profile, the rate and both spans
+  (US5 scenario 6).
 
 **Selection configuration**
 
@@ -838,20 +842,14 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
 
 **Cost**
 
-- **FR-023**: Each built candidate's server build MUST have benchmarks reporting the mean and p99 cost
-  of one world step and of one vehicle step with 1, 16, 64 and 256 vehicles, labeled as measurements
-  with the runner class.
-- **FR-024**: The selection MUST record, for each built candidate and build mode, the browser build's
-  mean and p99 cost per step with 1, 16 and 64 vehicles in Node and in a Chromium Worker, the time to
-  the first completed vehicle step over 10 cold starts, and the download bytes (raw, Brotli and gzip)
-  it adds to the shared core's own browser build in the same mode. For Jolt and Rapier, the step cost
-  includes the crossing into the engine's module. Their added bytes include that module and its
-  JavaScript glue, which the selection run compresses the way 015's measurement compresses every
-  file (FR-032). A mode or candidate that could not be measured MUST be named with the reason.
+- **FR-023**: [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the server
+  benchmarks.
+- **FR-024**: [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the browser
+  costs, startup times and added download bytes. Slice 1 names every unmeasured mode with its reason
+  (US4 scenario 5).
 - **FR-025**: After warm-up, every candidate's vehicle step MUST allocate no managed memory, verified by
-  zero-allocation tests in CI. All candidates MUST be measured in one job run on one runner class: the
-  selection run, in the `SimCore` workflow, on every pull request that changes the vehicle code, a
-  candidate's build, the vehicle streams or the selection configuration, and on demand.
+  zero-allocation tests in CI. FR-025's CI job, the selection run that measures every candidate in one
+  job, is [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 **Decision**
 
@@ -886,38 +884,28 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   - whether the winner's vehicle loads exactly into another world on the server build, from US1
     scenario 10. Phase 2's merge and split callbacks need this.
   - how each candidate's vehicles would step in a parallel Movement phase. The whole vehicle world is
-    one worker's slice. For an engine that documents results independent of thread count, and whose
-    pinned release can run that way with its determinism setting on, the record also states whether
-    its committed streams give the same per-step hashes at 1 and 4 threads. That run is a separate
-    evidence run, never the gameplay configuration and never part of a status. Where it was not
-    made, the record states why.
+    one worker's slice. Where the evidence run at 1 and 4 threads was not made, the record states why.
+    FR-027's 1- and 4-thread evidence run is
+    [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
   - for Bepu, the server-wide effect of its 128-bit vector pin.
 
   A NonExact record MUST carry a provisional flag with its exact condition: "vehicle correction
-  distances under the 014 network profiles (`harness/profiles/*.json`) are not measured against
-  stated bounds". It MUST state that bit-exact agreement is given up for every world that contains
-  vehicles, including after vehicle–character interaction lands. A provisional record does not by
-  itself meet gate 9's vehicle exit criterion, and the record says so. The same report MUST always
-  give the same record, byte for byte. The record is committed and is gate 9's decision for
-  "Vehicle physics engine".
+  distances under the 014 network profiles (`harness/profiles/*.json`) are not measured against stated
+  bounds". It MUST state that bit-exact agreement is given up for every world that contains vehicles,
+  including after vehicle–character interaction lands. A provisional record does not by itself meet gate
+  9's vehicle exit criterion, and the record says so. The record meets gate 9's vehicle exit criterion
+  only when every build mode's outcome is BitExact, whatever each mode's winner, because gate 9's build
+  mode is open; otherwise it names the modes whose outcome is BitExact, in which the criterion would be
+  met once gate 9 picks one of them. The same report MUST always give the same record, byte for byte.
+  FR-027's sentence that the record is committed as gate 9's decision is
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 - **FR-028**: A staleness check MUST fail when the committed record's fingerprint no longer matches the
   repository. The fingerprint covers the engines' identities, the vehicle rules revision, the vehicle
   configuration, the selection configuration and the committed vehicle streams. The check MUST name
   each input that changed. It MUST print the record's provisional flag when the flag is set.
-- **FR-029**: Once a record is committed, a vehicle agreement job in the `SimCore` workflow MUST run on
-  every pull request that changes the core, the vehicle code, the vehicle streams, the engine builds,
-  the selection configuration or the record. It runs in each build mode the record names a winner
-  for, across that mode's required builds (FR-018).
-  - With the outcome BitExact, it MUST fail on any divergent step of the winner's vehicle streams.
-  - With NonExact, it MUST fail on a missed committed hash on the server build, a divergence bound
-    exceeded, or any divergent step of the version 1 part hash (FR-012). It MUST print the
-    provisional flag in its log and summary.
-  - A conditional record gates each mode's winner in that mode.
-  - With the outcome None in every mode, it MUST gate nothing and report the outcome in the job
-    summary.
-
-  It gates the pull request as the `agreement` job does. It MUST have its own 15-minute bound in each
-  build mode it runs, so that 015's `agreement` job and its 10-minute bound are unchanged.
+- **FR-029**: [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the vehicle
+  agreement job. Slice 1 builds the gate plan it reads (`simcore vehicles decision gate-plan`), one leg
+  per mode the record names a winner for, each with its own mode's outcome.
 
 **Rapier fit**
 
@@ -938,18 +926,19 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
 **Licensing**
 
 - **FR-031**: An automated license scan MUST cover every component a candidate adds beyond the shared
-  core's own builds. That is the set of files the candidate's server process loads and its browser
-  build ships, with their transitive dependencies and the toolchain runtime libraries in them, minus
-  the set that the core-only server and browser builds already load and ship. The core-only builds
-  hold the .NET runtime, the operating-system libraries and the .NET WebAssembly runtime, the same
-  for every candidate. Every component in the difference MUST be MIT or Apache-2.0, or an approved
-  exception of Principle VII.
+  core's own builds. That is the set of files the candidate's server process loads and its browser build
+  ships, with their transitive dependencies and the toolchain runtime libraries in them, minus the set
+  that the core-only server and browser builds already load and ship. The core-only builds hold the .NET
+  runtime, the operating-system libraries and the .NET WebAssembly runtime, the same for every
+  candidate. Every component in the difference MUST be MIT or Apache-2.0, or an approved exception of
+  Principle VII. In slice 1 the scan collects the NuGet packages and .NET runtime packs that a
+  candidate's server and browser build outputs reference (`simcore vehicles license scan`), and is
+  tested on committed package trees and inventories. FR-031's scan of real browser builds, its cargo,
+  source, Emscripten and OS-toolchain collection, and its emmalloc bullet are
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
   - An SPDX `OR` expression passes when one of its options passes, and an `AND` expression passes
     only when every part passes.
   - `Apache-2.0 WITH LLVM-exception` passes as Apache-2.0 (Assumptions, "License scan boundary").
-  - Emscripten builds use `emmalloc` (`-sMALLOC=emmalloc`, under Emscripten's `MIT OR NCSA`) instead
-    of the default dlmalloc, which is dedicated to the public domain (CC0-1.0). This is a build
-    setting in the engine's identity (FR-002).
 
   A candidate with any other component MUST be LicenseBlocked (`LicenseNotAllowed`), naming the
   component and its license expression. The record lists that component as a candidate for a PATCH
@@ -1025,32 +1014,37 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   commands log Serilog compact JSON on stderr. The selection job writes its report and the decision
   as files, shows them in the job log and summary, and uploads them as artifacts.
 - **Licensing and design sources**: The candidates are Apache-2.0 (Bepu, Rapier) and MIT (Jolt). Every
-  component a candidate adds beyond the core-only builds is license-scanned (FR-031). A candidate
-  that needs a package outside MIT and Apache-2.0 is LicenseBlocked. Adding that package would take a
-  PATCH amendment, which no automation makes. The scan's boundary decides nothing about how Principle
-  VII treats platform and toolchain runtime libraries or licenses with exceptions. That question is
-  reported once, in the patch-notes entry of slice 1's pull request, which slice 2's entry points to
-  rather than repeating (Assumptions, "Follow-ups for the patch notes"), and it does not block the
-  merge. Design sources (Bepu's documentation and roadmap, Jolt's determinism documentation, Rapier's
-  determinism guide, and the vehicle-model references) are recorded in `research.md`.
+  component a candidate adds beyond the core-only builds is license-scanned (FR-031). A candidate that
+  needs a package outside MIT and Apache-2.0 is LicenseBlocked. Adding that package would take a PATCH
+  amendment, which no automation makes. The scan's boundary decides nothing about how Principle VII
+  treats platform and toolchain runtime libraries or licenses with exceptions. That question is reported
+  once, in the patch-notes entry of slice 1's pull request, which slice 2's entry points to rather than
+  repeating (Assumptions, "Follow-ups for the patch notes"), and it does not block the merge. Design
+  sources (Bepu's documentation and roadmap, Jolt's determinism documentation, Rapier's determinism
+  guide, and the vehicle-model references) are recorded in `research.md`. Mono.Cecil 0.11.6 (MIT), which
+  instruments Bepu's assemblies for the lock test (FR-034), is a tooling-only dependency of
+  `MmoEngine.SimCore.Vehicles.Selection`; no engine, adapter or core assembly references it.
 - **Accessibility**: N/A. No web surface.
-- **Quality gates**: 95% line coverage for changed `src/` files, the C++ and Rust shims included, each
-  measured with its own toolchain's coverage tool. Theories cover each candidate, each scenario, each
-  step rate, each required build, each build mode, each status row, each fixture-engine fault and
-  each branch and band boundary of the decision rule. Tests are in process except the fresh-process
-  runs, the engine builds and the WebAssembly runs. Those use unique temporary directories and
-  dynamic ports, so they are safe in parallel and against leftovers. Zero-allocation tests cover
-  every candidate's vehicle step, and the lock test covers every candidate's step (FR-034).
+- **Quality gates**: 95% line coverage for changed `src/` files. Quality gates' clause on the C++ and
+  Rust shims' coverage is [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
+  Theories cover each candidate, each scenario, each step rate, each required build, each build mode,
+  each status row, each fixture-engine fault and each branch and band boundary of the decision rule.
+  Tests are in process except the fresh-process runs, the engine builds and the WebAssembly runs. Those
+  use unique temporary directories and dynamic ports, so they are safe in parallel and against
+  leftovers. Zero-allocation tests cover every candidate's vehicle step, and the lock test covers every
+  candidate's step (FR-034); Jolt's, and the native lock count, are planned with US4 scenario 4 and
+  US1 scenario 12.
 - **Executable and living spec**: Every acceptance scenario maps to an automated test named in
-  `tasks.md`, and every scenario, requirement and success criterion this spec states as current
-  behavior has a test that passes on `main` at merge. What a given real engine does is evidence in
-  the committed selection report, not a current-behavior claim. So the checks, statuses and
-  orchestration are tested on the fixture engine and on fixture reports and fit-check fixtures
-  (FR-035, US6), and the winner's checks are a real test on `main` (US1 scenario 14). The decision
-  record and the selection report it was made from are committed in the same pull request. The
-  staleness check (FR-028) keeps them true afterwards. Where a 015 statement becomes incomplete (its
-  state hash covers characters, weapons and projectiles; its stream decoder supports version 1),
-  015's `spec.md` is updated in the same pull request.
+  `tasks.md`, and every scenario, requirement and success criterion this spec states as current behavior
+  has a test that passes on `main` at merge. What a given real engine does is evidence in the committed
+  selection report, not a current-behavior claim. So the checks, statuses and orchestration are tested
+  on the fixture engine and on fixture reports and fit-check fixtures (FR-035, US6), and the winner's
+  checks are a real test on `main` (US1 scenario 14). The sentence that the decision record and the
+  selection report it was made from are committed in the same pull request is
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main). The staleness check
+  (FR-028) keeps a committed record true afterwards. Where a 015 statement becomes incomplete (its state
+  hash covers characters, weapons and projectiles; its stream decoder supports version 1), 015's
+  `spec.md` is updated in the same pull request.
 - **Spec independence and parallelism**: One documented hard dependency, already met: 015's shared
   core, formats, agreement runners, `simcore` CLI and `SimCore` workflow, all merged on `main`. No
   sibling spec of sub-specs 4 to 9 needs to land first, and none waits on this one except gate 9's
@@ -1075,19 +1069,250 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
 
 ### Measurable Outcomes
 
-- **SC-001**: Every built candidate is evaluated on at least 12 named vehicle streams and 50 seeded
-  streams of 8 vehicles, on every required build of each of the three build modes. It ends each mode
-  with exactly one status from FR-037's table. A report that lacks a mode fails validation.
+- **SC-001**: [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): every built
+  candidate evaluated on the named and seeded streams in every required build of each mode.
 - **SC-002**: 015's 19 committed streams and `simcore/content/test-world.mmcd` match the committed
-  SHA-256 manifest taken at commit 65112ab, and Match in every required build. 015's `agreement` job
-  stays within its 10-minute bound.
-- **SC-003**: The decision rule gives its stated outcome on every fixture report: each branch, each
-  band boundary, the mixed-mode case, and a cheapest candidate that is Diverged. The committed
-  decision record is reproduced byte for byte from the committed selection report.
+  SHA-256 manifest taken at commit 65112ab. SC-002's "Match in every required build" and 015's
+  `agreement` job's 10-minute bound are
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
+- **SC-003**: The decision rule gives its stated outcome on every fixture report: each branch, each band
+  boundary, the mixed-mode case, and a cheapest candidate that is Diverged. SC-003's committed-record
+  sentence is [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 - **SC-004**: A deliberate one-ulp change to a vehicle field in one build is reported at its first
   divergent step, never only at the end of a stream.
 - **SC-005**: Steady-state vehicle steps of every candidate allocate zero bytes of managed memory after
-  warm-up.
+  warm-up: in slice 1, the fixture engine's and Bepu's. The Jolt half of SC-005 is
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
+- **SC-006**: [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the report's
+  measurements for every built candidate.
+- **SC-007**: [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): the CI jobs'
+  time bounds.
+- **SC-008**: [Planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main): a committed
+  decision record whose staleness check passes on `main`.
+- **SC-009**: On the fixture engine and the fixture inputs, every check of US1 scenarios 1 to 12 and
+  every row of FR-037's status table give their stated result. With no fault, the fixture engine is
+  Qualified. Each fault or fixture input produces exactly its targeted status and reason code.
+
+## Planned for slice 2: not yet built, no test on main
+
+These items are planned, not current, behavior: slice 2 (`plan.md`, Delivery) builds Jolt, the browser
+builds, the `SimCore` jobs, the selection run in CI and the committed decision record, and no test on
+`main` verifies any item below until then. Each item keeps its ID and its text, and its place above
+holds a pointer here. Slice 2 moves each back to its place and deletes this section (tasks.md T196).
+
+### User stories
+
+- **US1 Independent Test, the Jolt half and the selection-report sentence**: Jolt's server build is
+  among the built candidates on which the checks run, with `simcore streams verify` in two separate
+  processes for scenario 8. Require the selection report to hold one verdict per check and candidate.
+  Then, when the committed decision record names a winner, require the winner to pass every check
+  (scenario 14).
+- **US1 scenario 12, the native half**: on Jolt's and Rapier's native server builds, the 1,000 warmed
+  steps take no lock, counted through FR-034's native path.
+- **US1 scenario 14**: **Given** a committed decision record that names a winner, **When** the checks of
+  scenarios 1 to 12 run on the winner's server build, **Then** every check passes. **Given** a record
+  whose outcome is None in every mode, **Then** it names no winner and gives each candidate's failing
+  checks (US3 scenario 5).
+- **US2 Independent Test, the browser half, with its sentence on the denial scenarios through the real
+  harness**: Run the selection run of the `SimCore` workflow. Its report must hold one status for each
+  candidate and build mode, from FR-037's table: Qualified, Diverged, Failed, NotBuilt, NotTested or
+  LicenseBlocked, each with its reason codes. It must also hold one result for each required build of
+  that mode: Match, Diverged or NotRun. Then a deliberate one-ulp change, the stream runner's
+  perturbation of the first vehicle's `position.x` at step 15, must in a candidate's browser build agree
+  with the server's records before that step and differ at it. Then the denial scenarios (9 to 11) run
+  through the real harness with the fixture engine and fixture license inputs, and each must end with
+  its stated status, reason and decision.
+- **US2 scenario 1**: **Given** a built candidate's committed vehicle streams, **When** the agreement
+  suite runs, **Then** the per-step records of each required build (FR-018) are compared byte for byte
+  with the server build's, in each of the three build modes. The required builds are `node-interp`,
+  `node-interp-nojit` and `chromium-worker` in `interp-prebuilt`; `node-interp-relinked`,
+  `node-interp-relinked-nojit` and `chromium-worker-relinked` in `interp-relinked`; and `node-aot` and
+  `chromium-worker-aot` in `aot`.
+- **US2 scenario 2**: **Given** generated vehicle streams from 50 fixed seeds (`--seeds 1-50`), each
+  with 8 vehicles driving seeded throttle, brake and steering for 20 seconds on the enclosed course,
+  **When** the agreement suite runs, **Then** every step's record is compared across the builds in the
+  same way.
+- **US2 scenario 3, the browser half**: a candidate's real browser build that differs from its server
+  build at one step, in every required build of each mode: **Given** a candidate whose browser build
+  differs from its server build at one step, **When** the suite compares them, **Then** the candidate's
+  status in that build mode is Diverged (`RecordDiverged`). The report names the stream, the first
+  divergent step, the build and each state field that differs, with both builds' values in exact bit
+  form. The suite goes on to evaluate the other candidates.
+- **US2 scenario 4, the browser half**: a candidate's real browser build in every required build of each
+  mode: **Given** a candidate's browser build loaded with its server build's committed state at a step
+  and stepped on with the same commands, **When** its records are compared, **Then** they equal the
+  server build's from the next step on. A candidate for which they do not is Diverged in that mode
+  (`ResetDiverged`). The reason names the build, the stream, the restart step and the first differing
+  step.
+- **US2 scenario 5, the browser half**: the batched step entry point called once "through the browser
+  build's `StepQueued` export in a dedicated Worker" steps each command in order and returns one state
+  and hash per step, the same as stepping them one at a time.
+- **US2 scenario 6, the browser half**: when the agreement suite runs after this feature on 015's 19
+  committed streams, "every required build still reports Match".
+- **US2 scenario 8, the browser half and Jolt's native builds**: a candidate whose browser build (its
+  browser host's publish), or Jolt's native builds (the server library and the browser module), fails or
+  does not finish within its 15-minute bound (FR-021), as the build scripts record it: **When** the
+  selection runs, **Then** that candidate is NotBuilt (`BuildFailed` or `BuildTimedOut`). The reason
+  gives the failing step, or the timeout, and the last 50 lines of its output, and every other candidate
+  is still evaluated.
+- **US2 scenario 9**: **Given** two fixture engines in one selection run, one whose browser build
+  perturbs `vehicles[0].position.x` by one ulp at step 15 of a committed stream and one with no fault,
+  **When** the selection and the decision run, **Then** the perturbed one is Diverged (`RecordDiverged`)
+  in every build mode. The reason names the stream, step 15, the build and `vehicles[0].position.x`. The
+  other is Qualified. Whatever their measured costs, the record picks the Qualified one with the outcome
+  BitExact, and it lists the Diverged one with its status and reason.
+- **US2 scenario 10, the real-harness half**: the fixture license input through the `vehicle-selection`
+  job's `vehicles select run` with the production runners and `vehicles select check-fixtures` ends
+  LicenseBlocked (`LicenseNotAllowed`) in every build mode, naming the component and its license
+  expression, and the run exits 0.
+- **US2 scenario 11, the real-harness half**: each status-row input through the `vehicle-selection`
+  job's `vehicles select run` with the production runners ends that build mode with its row's status and
+  reason code, and `vehicles select check-fixtures` holds each to its expected result.
+- **US2 scenario 12, the Jolt half**: the generated vehicle streams of seeds 1 to 50 stepped on Jolt's
+  server build meet the same coverage, and a miss makes Jolt Failed (`CoverageNotMet`), naming the seed
+  and the condition.
+- **US3 Independent Test, the committed-report half**: Then run it on the committed selection report and
+  require the committed decision record byte for byte.
+- **US3 scenario 9**: **Given** a committed record with the outcome BitExact, **When** a pull request
+  changes the core, the vehicle code, the vehicle streams, an engine build, the selection configuration
+  or the record, **Then** the `SimCore` workflow's vehicle agreement job runs the chosen engine's
+  vehicle streams across the required builds of each mode it won. The job fails on any divergent step,
+  and it gates the pull request the way the `agreement` job does. **Given** the outcome NonExact,
+  **Then** the job instead fails in three cases: the server build misses a committed hash, a browser
+  build's divergence exceeds a bound, or the version 1 part hash (FR-012) differs at any step. It prints
+  the provisional flag in its log and summary. **Given** the outcome None in every mode, **Then** the
+  job runs no vehicle gate and reports the record's outcome in the job summary.
+- **US4 Independent Test, the CI half**: Run the selection run on a CI runner and check that its report
+  holds every listed measurement for every built candidate, with units, the runner class, the build mode
+  and the engine's identity (`simcore vehicles select validate-report`).
+- **US4 scenario 1**: **Given** each built candidate's server build, **When** the vehicle benchmarks
+  run, **Then** they report the mean and p99 cost of one world step and of one vehicle step with 1, 16,
+  64 and 256 vehicles, labeled as measurements with the runner class. Bepu's are measured with the
+  server pinned to 128-bit vectors, and the report says so.
+- **US4 scenario 2**: **Given** each built candidate's browser build, in each of the three build modes,
+  **When** the measurement runs, **Then** the report records the mean and p99 cost per step with 1, 16
+  and 64 vehicles, in Node and in a Chromium Worker, measured the way 015 measures step cost, and the
+  time to the first completed vehicle step over 10 cold starts. For Jolt and Rapier, the cost per step
+  includes the crossing between the .NET runtime and the engine's module (FR-032).
+- **US4 scenario 3**: **Given** each built candidate's browser build in each mode, **When** the download
+  size is measured, **Then** the report records the bytes it adds (raw, Brotli and gzip) to the shared
+  core's own browser build in the same mode. For Jolt and Rapier, the added bytes include the engine's
+  own WebAssembly module and its JavaScript glue, which the selection run compresses the way 015's
+  measurement compresses every file.
+- **US4 scenario 4, the Jolt half**: **Given** warmed-up vehicle steps of Jolt's server build, **When**
+  a further 1,000 steps run, **Then** they allocate zero bytes of managed memory.
+- **US4 scenario 5, the measurement half**: a candidate or build mode that the measurement phase could
+  not measure is named in the report with the reason the measurement gives, and validation fails on one
+  that is missing without it.
+- **US5 Independent Test, the real-build half**: Then run it on Bepu's vehicle streams in every required
+  build and build mode, and check that the report holds each stream's maxima and the bound verdict.
+- **US5 scenario 1**: **Given** Bepu's committed and generated vehicle streams, **When** the divergence
+  measurement runs, **Then** each required browser build is loaded with the server build's state at the
+  start of every window of ⌈0.5 s × step rate⌉ steps (15 at 30 Hz). It is stepped through the window
+  with the stream's commands. For every vehicle and every step, the measurement records three errors
+  against the server build at the same step: the chassis position error (metres), the orientation error
+  (degrees of the rotation between the two orientations) and the linear velocity error (m/s).
+- **US6 Independent Test, the first sentence**: Run the fit check on Rapier's pinned release and check
+  that the report records a verdict and evidence for every criterion, whatever the verdicts are.
+- **US6 scenario 1**: **Given** Rapier's pinned release, **When** the fit check runs, **Then** it
+  records a pass or fail, with evidence, for each criterion of FR-030.
+- **US6 scenario 3, the measurement half**: with every criterion passing, the orchestration schedules
+  Rapier for every measurement that Bepu and Jolt get, and Rapier is measured like Bepu and Jolt
+  (tasks.md T168a).
+
+### Edge Cases
+
+- **The Edge Case on Jolt's and Rapier's module memory**: Jolt's and Rapier's browser modules have their
+  own WebAssembly memory. State and commands cross between it and the .NET runtime's memory as bytes,
+  never as JavaScript numbers, so no float is rounded and no NaN payload changes on the way (FR-032).
+
+### Requirements
+
+- **FR-001, Jolt's clause and its browser builds**: Bepu runs "in process on the same .NET runtime as
+  the core in both builds"; Jolt, built from pinned sources with its cross-platform determinism option,
+  as a native library called in process on the server and as its own WebAssembly module in the browser
+  (FR-032); and Rapier also runs "as its own WebAssembly module in the browser (FR-032)".
+- **FR-011, the committed-report half**: every built candidate's check verdicts are recorded per
+  candidate in the committed selection report.
+- **FR-018, the browser runs**: each built candidate's committed and generated vehicle streams run
+  through every required build of each of the three build modes as a real browser build (Node, with the
+  jiterpreter on and off in the interpreted modes, and a dedicated Web Worker in headless Chromium),
+  compared byte for byte with the server build's records. Firefox and WebKit, optional in 015, are not
+  run for vehicles (`plan.md`).
+- **FR-020, the browser `StepQueued` export**: the browser build's `StepQueued` export MUST step queued
+  commands for a driven vehicle and return each step's state and hash, the same as stepping them one at
+  a time.
+- **FR-021, the 15-minute bound**: Every candidate's server build and browser build MUST each complete
+  within 15 minutes on the CI runner class. The step's timeout enforces the bound.
+- **FR-022, loading each required browser build at every window start**: Each required browser build is
+  loaded with the server build's state at the start of every window of ⌈w × step rate⌉ steps, where w is
+  the window, 0.5 s.
+- **FR-023**: Each built candidate's server build MUST have benchmarks reporting the mean and p99 cost
+  of one world step and of one vehicle step with 1, 16, 64 and 256 vehicles, labeled as measurements
+  with the runner class.
+- **FR-024**: The selection MUST record, for each built candidate and build mode, the browser build's
+  mean and p99 cost per step with 1, 16 and 64 vehicles in Node and in a Chromium Worker, the time to
+  the first completed vehicle step over 10 cold starts, and the download bytes (raw, Brotli and gzip) it
+  adds to the shared core's own browser build in the same mode. For Jolt and Rapier, the step cost
+  includes the crossing into the engine's module. Their added bytes include that module and its
+  JavaScript glue, which the selection run compresses the way 015's measurement compresses every file
+  (FR-032). A mode or candidate that could not be measured MUST be named with the reason.
+- **FR-025, the CI job**: All candidates MUST be measured in one job run on one runner class: the
+  selection run, in the `SimCore` workflow, on every pull request that changes the vehicle code, a
+  candidate's build, the vehicle streams or the selection configuration, and on demand.
+- **FR-027, the 1- and 4-thread evidence run and the committed record**: For an engine that documents
+  results independent of thread count, and whose pinned release can run that way with its determinism
+  setting on, the record also states whether its committed streams give the same per-step hashes at 1
+  and 4 threads. That run is a separate evidence run, never the gameplay configuration and never part of
+  a status. The record is committed and is gate 9's decision for "Vehicle physics engine".
+- **FR-029**: Once a record is committed, a vehicle agreement job in the `SimCore` workflow MUST run on
+  every pull request that changes the core, the vehicle code, the vehicle streams, the engine builds,
+  the selection configuration or the record. It runs in each build mode the record names a winner for,
+  across that mode's required builds (FR-018).
+  - With the outcome BitExact, it MUST fail on any divergent step of the winner's vehicle streams.
+  - With NonExact, it MUST fail on a missed committed hash on the server build, a divergence bound
+    exceeded, or any divergent step of the version 1 part hash (FR-012). It MUST print the provisional
+    flag in its log and summary.
+  - A conditional record gates each mode's winner in that mode.
+  - With the outcome None in every mode, it MUST gate nothing and report the outcome in the job summary.
+
+  It gates the pull request as the `agreement` job does. It MUST have its own 15-minute bound in each
+  build mode it runs, so that 015's `agreement` job and its 10-minute bound are unchanged.
+- **FR-031, the real browser builds, the other collectors and emmalloc**: the scan of real browser
+  builds, as the selection run publishes them; the cargo, source, Emscripten and OS-toolchain
+  collectors, which list the components a native engine's server library and browser module add; and
+  FR-031's emmalloc bullet: Emscripten builds use `emmalloc` (`-sMALLOC=emmalloc`, under Emscripten's
+  `MIT OR NCSA`) instead of the default dlmalloc, which is dedicated to the public domain (CC0-1.0).
+  This is a build setting in the engine's identity (FR-002).
+- **FR-032**: In the browser, Jolt and Rapier MUST each run as their own WebAssembly module. Each module
+  is built with the engine's own pinned toolchain (FR-002) and loaded beside the .NET runtime in the
+  same Worker. The candidate's .NET adapter calls it through `[JSImport]` once per step, or once per
+  batch. State and commands MUST cross between the two memories as bytes copied through a buffer, never
+  as JavaScript numbers. The crossing is part of the measured browser step cost (FR-024). The module and
+  its JavaScript glue count toward the bytes the candidate adds. Each candidate's browser build
+  therefore exists in all three build modes, `interp-prebuilt` included. Each candidate MUST have its
+  own browser host project, so 015's `MmoEngine.SimCore.Wasm` project, its publish and its `agreement`
+  job do not change (US2 scenario 6).
+- **FR-034, the native path**: On the native path (Jolt and Rapier), it counts calls to the pthread
+  mutex, read-write-lock, condition-variable and semaphore functions, through an interposed shim, and
+  `futex` system calls. The count is itself tested on a native test library that takes one uncontended
+  mutex per step, which the test must count. Jolt's adapter uses Jolt's no-lock body and body-lock
+  interfaces. The report also lists, as evidence, the lock symbols each native library links.
+- **FR-035, the browser build**: the fixture engine is built for the browser like a candidate, and its
+  browser faults act in that build.
+
+### Success Criteria
+
+- **SC-001**: Every built candidate is evaluated on at least 12 named vehicle streams and 50 seeded
+  streams of 8 vehicles, on every required build of each of the three build modes. It ends each mode
+  with exactly one status from FR-037's table. A report that lacks a mode fails validation.
+- **SC-002, the browser half and the 10-minute bound**: 015's 19 committed streams and
+  `simcore/content/test-world.mmcd` "Match in every required build". 015's `agreement` job stays within
+  its 10-minute bound.
+- **SC-003, the committed-record sentence**: The committed decision record is reproduced byte for byte
+  from the committed selection report.
+- **SC-005, the Jolt half**: Jolt's steady-state vehicle steps allocate zero bytes of managed memory
+  after warm-up.
 - **SC-006**: The selection report records, for every built candidate, the server cost per vehicle step
   at 4 vehicle counts, the browser cost per step at 3 vehicle counts in 2 runtimes per build mode, the
   startup time and the download bytes added, each with its runner class.
@@ -1095,12 +1320,16 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   and the whole selection run in under 120 minutes, on a CI runner: each job's time bound fails a run
   that does not.
 - **SC-008**: A decision record is committed, its staleness check passes on `main`, and it gives gate 9
-  an outcome for the vehicle physics engine, with its evidence. The outcome is an engine that agrees
-  bit for bit; Bepu with non-exact vehicles, which is provisional and does not by itself meet gate 9's
+  an outcome for the vehicle physics engine, with its evidence. The outcome is an engine that agrees bit
+  for bit; Bepu with non-exact vehicles, which is provisional and does not by itself meet gate 9's
   vehicle exit criterion; or none.
-- **SC-009**: On the fixture engine and the fixture inputs, every check of US1 scenarios 1 to 12 and
-  every row of FR-037's status table give their stated result. With no fault, the fixture engine is
-  Qualified. Each fault or fixture input produces exactly its targeted status and reason code.
+
+### Constitution Requirements
+
+- **Quality gates, the C++ and Rust shims' coverage**: 95% line coverage for changed `src/` files, "the
+  C++ and Rust shims included, each measured with its own toolchain's coverage tool".
+- **Executable and living spec, the committed record and report**: The decision record and the selection
+  report it was made from are committed in the same pull request.
 
 ## Assumptions
 
@@ -1235,11 +1464,14 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   - A separate module called through `[JSImport]`. This works in all three modes and lets each
     engine pin its own toolchain (FR-002). The price is a crossing on every step.
 
-  This spec takes the separate module (FR-032). It counts the crossing in the step cost and the
-  module and glue in the download, and it does not use static linking for this selection. If a
-  candidate loses only on the crossing, the record's numbers show that, and static linking can be
-  measured as a follow-up. Each candidate has its own browser host project, so 015's
-  `MmoEngine.SimCore.Wasm`, its publish and its `agreement` job do not change.
+  This spec takes the separate module (FR-032). It counts the crossing in the step cost and the module
+  and glue in the download, and it does not use static linking for this selection. Rapier cannot be
+  linked statically with .NET 10's Emscripten on stable Rust at all: binaryen 117's `wasm-opt` rejects a
+  target feature of Rust 1.97's prebuilt `core`, and the exception models differ (research R14). The
+  conclusion, a separate module, is unchanged. If a candidate loses only on the crossing, the record's
+  numbers show that, and static linking can be measured as a follow-up. Each candidate has its own
+  browser host project, so 015's `MmoEngine.SimCore.Wasm`, its publish and its `agreement` job do not
+  change.
 - **The deciding cost.** The browser cost that decides is the mean cost per step of a world with one
   driven vehicle, measured in a Chromium Worker with 015's step-cost method. A client predicts only its
   own vehicle, so that is its cost each frame. Costs with 16 and 64 vehicles, and the server's costs,
@@ -1288,22 +1520,33 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   - The count sees every lock that calls a pthread function or enters the kernel. A lock that stays
     in user space while uncontended is not seen; Rust's standard mutex is one. So the lock test also
     lists, as evidence, the lock symbols each native library links.
+  - MMO1006 covers the adapters, the fixture engine and the core. For Bepu's own assemblies, the test
+    lists every call that acquires or waits on a member of MMO1006's blocking list and counts, on an
+    instrumented copy, the sites the 1,000 steps execute, and requires zero. The static site list is
+    reported as evidence, not as the verdict. The instrumentation's own count is tested on an assembly
+    compiled with Roslyn that takes one `lock` per step, whose 1,000 steps must count 1,000 entries
+    (`ManagedLockCheckTests`). Read statically, a scan of every method the step could reach would fail
+    Bepu by construction (research R16).
 
   Each engine steps on the calling thread with no job system, because job systems synchronize, and
   because parallel phases are gate 9's open choice. In a parallel Movement phase, a region's vehicle
   world is therefore one worker's slice, and the record states what each engine would allow beyond
   that (FR-027). Sleeping is off, and engine caches are either in the state or off, so the canonical
   state is complete (FR-013). Their effect on cost is part of what is measured.
-- **License scan boundary.** Every candidate's server build runs in the .NET 10 process on Linux,
-  which already loads glibc, libstdc++ and libgcc_s. Every browser build ships the .NET WebAssembly
-  runtime, which links zlib, Brotli and ICU (the core's own WebAssembly link line). Those libraries
-  are the same for all three candidates and for the core without any engine. So the scan covers only
-  what a candidate adds over the core-only builds (FR-031). Scanning them for every candidate would
-  make the outcome None by construction. Scanning them for some candidates and not others would be
-  asymmetric. This reading decides nothing about how Principle VII treats platform and toolchain
-  runtime libraries, or licenses with exceptions. That question is a patch-notes follow-up: a PATCH
-  amendment the maintainer may make, which does not block the merge. Within the scan, three readings
-  apply.
+- **License scan boundary.** Every candidate's server build runs in the .NET 10 process on Linux, which
+  already loads glibc, libstdc++ and libgcc_s. Every browser build ships the .NET WebAssembly runtime,
+  which links zlib, Brotli and ICU (the core's own WebAssembly link line). Those libraries are the same
+  for all three candidates and for the core without any engine. So the scan covers only what a candidate
+  adds over the core-only builds (FR-031). Scanning them for every candidate would make the outcome None
+  by construction. Scanning them for some candidates and not others would be asymmetric. The boundary
+  also holds the toolchain code the system linker and compiler put into every native library: the
+  linker's startup objects (GCC's `crtbeginS.o` and `crtendS.o`, glibc's `crti.o` and `crtn.o`) and
+  header-instantiated runtime-library code, such as the libstdc++ templates a C++ library defines from
+  its headers. They come from the same packages as the libraries the core-only server already loads, so
+  the scan reads them at the component level, as those packages (research R18). This reading decides
+  nothing about how Principle VII treats platform and toolchain runtime libraries, or licenses with
+  exceptions. That question is a patch-notes follow-up: a PATCH amendment the maintainer may make, which
+  does not block the merge. Within the scan, three readings apply.
   - An SPDX `OR` expression passes when one of its options is MIT or Apache-2.0, because the
     recipient may choose that option. Examples are Emscripten's `MIT OR NCSA` and most Rust crates'
     `MIT OR Apache-2.0`. An `AND` expression needs every part.
@@ -1375,8 +1618,11 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   with it, and server-only code outside the core loses wider vectors; the record states this
   consequence. 014's sweeps already pin `DOTNET_EnableAVX512F=0`.
 - **Engine releases.** Each candidate is pinned to its latest stable release when the plan is written,
-  recorded in `research.md`. Jolt and Rapier are built by CI from pinned sources with pinned
-  toolchains, and cached by their identity, so the vehicle agreement job does not rebuild them.
+  recorded in `research.md`. Bepu is the exception: it is pinned to 2.5.0-beta.33, its latest release, a
+  prerelease, because its latest stable release, 2.4.0, lacks the refinement-schedule hook that
+  history-free stepping needs (research R1, R5). Jolt and Rapier are built by CI from pinned sources
+  with pinned toolchains, and cached by their identity, so the vehicle agreement job does not rebuild
+  them.
 - **Runner class.** All measurements run on the CI runner class 015 uses (`gha-ubuntu-latest-x64`, with
   014's pinned intrinsic settings), in one job, so the candidates are compared on the same hardware.
   The selection reruns on demand; a new record replaces the old one in a pull request.
@@ -1389,6 +1635,102 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   the statements that vehicle physics is a separate slice and that the core leaves an extension point
   for vehicles stay true. Its US2 scenario 5 and US6 scenario 2 (an unknown version is refused, naming
   both versions) still hold, with version 2 now known. Its FR-016 and FR-020 describe version 1 and are
-  extended, not contradicted, by FR-012 and FR-015; the pull request that builds this feature updates
-  015's `spec.md` where its text names only version 1. This spec prevails for vehicle state and for
-  version 2.
+  extended, not contradicted, by FR-012 and FR-015; slice 1's pull request updated 015's `spec.md` where
+  its text named only version 1 (FR-016, FR-020, its US2 scenario 5 and US6 scenario 2), each with a
+  note that this spec prevails. This spec prevails for vehicle state and for version 2.
+- **Settled in slice 1's implementation.** Slice 1 settled these behaviors, messages and names
+  differently from the text above, or where the text left them open. Each is recorded with its reason in
+  `plan.md` ("Decisions made during implementation", under the task ID given here) and in the contracts.
+  Where this list and a sentence above differ, this list describes what is built.
+  - *Command names.* The selection's commands are `simcore vehicles` subcommands: `checks` (US1
+    scenarios 1 to 11 and the generated streams' coverage check, named `coverage`), `lockcount`
+    (US1 scenario 12), `allocation` (the zero-allocation evidence), `divergence` (US5),
+    `selection-config check` (FR-036 and the window check), `license scan` and `license classify`
+    (FR-031), `identity`, `content generate`, `select run` (the selection run), `select validate-report`
+    (the selection report's validation, which US4's Independent Test called
+    `simcore measure validate-report`, 015's command for its own report), `decide` (the decision
+    command) and `decision check-stale` and `decision gate-plan` (FR-028 and the vehicle agreement job's
+    plan). `streams record`, `streams verify` and `agreement prepare` take `--engine`, and
+    `agreement run-build` computes one required build's records in a child process (T072, T077, T094,
+    T095, T101, T102, T105, T111, T112).
+  - *US1 scenario 6.* The closing-speed clause applies to the two-vehicle streams (head-on, side and
+    rear), the scenario's Given. The pile-up is held to the contact-event and penetration clauses for
+    every pair: its four vehicles meet in a pinwheel and slide past one another, so no correct engine
+    lowers a pair's closing speed (T072).
+  - *US1 scenarios 1 to 7.* A clause that needs something to happen counts it against a minimum (wheels
+    in contact, airborne phases, landings, contact pairs), so no check passes on a run in which nothing
+    happened (T071).
+  - *US1 scenario 12 and FR-025.* The lock and allocation windows step a generated steady-state source
+    (`steady-<n>`), not committed streams, after 300 warm-up steps; a counted step with an input
+    rejection makes `vehicles lockcount` exit 2, and a step fault is the check's `StepFaulted` failure
+    (T077). The selection's allocation evidence (`vehicles allocation`, 1,000 steps of `steady-8` at
+    30 Hz) decides no status, because FR-037 has no allocation row: a failed evidence run leaves
+    `bytesPer1000Steps` null with an `allocation evidence: ` reason (T105).
+  - *FR-010 and US2 scenario 12.* The coverage check runs after US1 scenarios 1 to 11, against fixed
+    bounds (50 m, one contact event, one airborne seed). Its misses are listed in seed order, a seed's
+    path miss before its contact miss, and the airborne miss last; a step fault while a seed is
+    generated is `StepFaulted` on the first faulting seed (T092).
+  - *FR-037.* The reasons are listed in the table's row order, those of one row in the order found
+    (T095). Any step fault is `StepFaulted` with its code and path, the engine's own `EngineFault` and
+    the contact capacity fault included. A server-side phase (the checks, the lock test, the coverage
+    check) that crashes, cannot be read or runs past its timeout makes the mode NotBuilt (`BuildNotRun`,
+    build `server`), and its checks are NotRun with that reason (T078). A license scan that cannot run
+    leaves its target null and makes every mode NotBuilt (`BuildNotRun` naming the target, with a reason
+    starting `license scan: `) (T094, T095). A built artifact whose recorded fingerprint is not its
+    engine's identity is `BuildFailed` at step `fingerprint`. A skipped phase's reason is
+    `skipped: <status> decides every mode` (T095). The status-inputs phase does not run the
+    `FitCheckFailed` and `TakesLock` inputs, since the fit check is Rapier's phase and no analyzed
+    fixture can take a lock; those rows are reached through the fit-check fixtures and a lock-taking
+    test engine (pre-implementation analysis).
+  - *Edge Cases, out of bounds.* A vehicle is out of bounds when its x or z is outside the heightfield's
+    X-Z extent (edges inside) or its |y| is above 8,192 m. The fault, `VehicleOutOfBounds`, names the
+    position field, such as `vehicles[0].position.x`, checking x, then z, then y, the lowest vehicle
+    first (T024).
+  - *FR-012.* Vehicle IDs are 1 to 65,535. A step whose begun contacts exceed 8 × `maxVehicles` faults
+    with `QueryCapacityExceeded` at `events.vehicleContacts.count` (T020).
+  - *FR-014, FR-015 and US7 scenario 3.* A version 2 stream opened without an engine is Refused
+    (`EngineMissing`, offset 22, field `engine`), not NotComparable, like missing collision data. An
+    unsupported stream version reads `unsupported version 3; this reader supports versions 1 and 2`, and
+    015's unknown-version stream fixtures use version 3. Vehicle work directories use agreement manifest
+    version 2, which names its build `modes`; 015's work directories stay version 1, and any other
+    manifest version is refused naming versions 1 and 2 (T043, T043a, T091).
+  - *FR-020.* `BatchStepper.StepQueued` drives the first vehicle (lowest ID) when the state has
+    vehicles, else the first character, as in 015; `BatchStepper.LoadVehicleConfig` loads the vehicle
+    configuration before a reset (T090).
+  - *FR-022 and US5.* The orientation error is the angle of conj(q1)·q2, 2·atan2(|v|, |w|), which is
+    exactly 0 for q2 = ±q1 whatever the quaternions' scale. Each maximum names the first sample that
+    holds it, by step then vehicle; p99 is the nearest rank; the bounds are inclusive, read as the
+    doubles nearest their decimals. A pair with no sample is refused rather than reported within bounds
+    (T107, T111).
+  - *FR-026.* The tie band travels in the report (`tieBand`, copied from the selection configuration by
+    the selection run), so `vehicles decide` reads only the report. Bepu's NonExact branch also needs,
+    on every required build of the mode, a divergence result for every stream the build compared; a gap
+    makes the mode None. A report the rule cannot decide (two or more qualifiers where one has no cost,
+    a cost-tied candidate with no Brotli bytes, or a value below 0 or outside the decimal range) makes
+    `vehicles decide` exit 1 with `path: problem` lines and write nothing, as a report that fails
+    validation does; a lone qualifier wins without its numbers. With `--fixtures`, the fixture pair
+    takes the candidates' place, the exact-equality order is the pair's, and the NonExact branch does
+    not apply. Divergence maxima are compared as doubles (T101, T113).
+  - *FR-027.* Until slice 2's evidence run, each candidate's parallel-phase evidence is `made: false`
+    with the reason that the run is not built yet, and whether an engine documents thread-count
+    independence follows research R27 (pre-implementation analysis, T095).
+  - *FR-028.* The selection report carries the input fingerprint, computed over the repository when the
+    run starts; the record copies it, and the staleness check recomputes it with the same code. With no
+    record at the default path, `vehicles decision check-stale` prints `decision record: none` and exits
+    0; a named record that is missing, an invalid record, or a repository input the fingerprint cannot
+    read exits 2 (pre-implementation analysis, T102).
+  - *FR-030 and US6.* The criteria run in the order c, b, d, f, a, e. With criterion (c) failed, or with
+    no evidence, (a) and (e) are `fail` with `notEvaluated`, never a pass. A run given no fit-check
+    input records every criterion as `fail` and `notEvaluated` with its reason, so Rapier is NotTested.
+    Criterion (c)'s blocked components are also Rapier's `LicenseNotAllowed` reasons, beside
+    `FitCheckFailed`, so the status stays NotTested and the record lists them as amendment candidates. A
+    fit-check input whose (c) disagrees with its own license scans is refused, and a Rapier its fit
+    check decides has no build outcomes (T119).
+  - *FR-035 and US1 scenario 13.* A fixture fault acts only where its target can see it:
+    `non-finite-velocity`, `drives-out-of-bounds` and `coverage-parked` only in worlds of more than four
+    vehicles (the generated streams and `steady-8`), `vehicles-pass-through` only in worlds of at most
+    four, so each misses exactly its target. `--fault` takes the fault table's model codes and `none`
+    (T073, T092).
+  - *US4 scenario 5.* Until slice 2's measurement phase, the selection run writes the server measurement
+    null and every mode unmeasured with the reason `the measurement phase is not built yet`, or the skip
+    reason when an earlier status decides every mode (T106).

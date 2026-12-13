@@ -2857,3 +2857,16 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
     the margin allows. Counting none of 015's project's speed-up, the whole vehicle project on top of `main`'s job gives 25 min
     55 s, still 19 min 5 s under 45 minutes. The analyzer and WebAssembly test projects, which the slice also changes,
     take 22 s and 3 s in all without coverage and are not part of T133a's measurement.
+- T137: an item moved into spec.md's planned section leaves a one-line pointer at its place, so the acceptance
+  scenarios keep their numbers (a Markdown list renumbers a gap) and slice 2's T196 knows where each item returns; the
+  planned section holds each item's text, a half as the half's own sentence. Two items join the list T137 gave.
+  FR-011's committed-report half, because T186 cites FR-011 for the committed report's verdicts and the index check
+  requires every FR a slice-2 task cites in the planned section; slice 1's run already writes `checks[]`, so FR-011's
+  own sentence stays. And the Quality gates bullet's last sentence now notes that Jolt's allocation and lock tests are
+  planned with US4 scenario 4 and US1 scenario 12. US4's Independent Test named `simcore measure validate-report`,
+  015's command for its own report; the selection report's validator is `simcore vehicles select validate-report`, so
+  the planned text names that. What the implementation settled differently from the spec's text, from this list and
+  the phase records, is one Assumptions bullet, "Settled in slice 1's implementation", each item with its task ID,
+  rather than edits scattered through the requirements, so the text T196 moves back is the text the spec held before
+  slice 1 was built. No test in the Scenario coverage table was renamed: every slice-1 `Class.Method` there is in
+  `dotnet test --list-tests` of its project, and the 27 that are not are slice 2's.

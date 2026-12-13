@@ -145,7 +145,10 @@ as the field that differs.
    state field that differs with both builds' values in exact bit form.
 5. **Given** a stream recorded with a different core format version, **When** the suite loads it,
    **Then** it refuses the stream with a message naming both versions instead of reporting a
-   divergence.
+   divergence. Since feature 016, version 2 is a supported stream version, so the unknown version in
+   this scenario's fixtures is 3, and the message reads
+   `unsupported version 3; this reader supports versions 1 and 2`;
+   `specs/016-vehicle-physics-selection/spec.md` prevails for version 2.
 6. **Given** a frame that queues several input commands, **When** the batched step entry point is
    called once, on the server build (`BatchStepper.StepQueued`) or by the browser through the
    WebAssembly build's `StepQueued` export in a dedicated Worker, **Then** it steps each queued
@@ -303,7 +306,9 @@ Then feed truncated, oversized and wrong-version inputs to each decoder and chec
    bytes are identical to the fixture.
 2. **Given** an input command, a collision data file or a recorded stream with an unknown format
    version, **When** it is decoded, **Then** it is refused with an error naming the version found and
-   the versions supported.
+   the versions supported. Since feature 016, a recorded stream's supported versions are 1 and 2, so
+   its unknown-version fixture is version 3; an input command's and a collision data file's are still
+   version 1 alone. `specs/016-vehicle-physics-selection/spec.md` prevails for version 2.
 3. **Given** a truncated, oversized or internally inconsistent file or message, **When** it is
    decoded, **Then** it is refused with an error naming the offset or field, and no partial result is
    returned.
@@ -432,7 +437,10 @@ validate-report`). Check that the zero-allocation tests pass for every step func
   measured frame time. Supported step lengths are those of 20 to 60 Hz.
 - **FR-016**: The core MUST produce a state hash for each step: a stable 64-bit hash of a canonical
   little-endian serialisation of the character, weapon and projectile state, with negative zero
-  canonicalised to positive zero.
+  canonicalised to positive zero. This is canonical state serialisation version 1. Feature 016 adds
+  version 2, version 1's bytes followed by the vehicles and their events, whose step records also
+  carry the hash of the version 1 part; `specs/016-vehicle-physics-selection/spec.md` (FR-012, FR-015)
+  prevails for vehicle state and for version 2, and version 1 is unchanged.
 - **FR-017**: A step that would produce NaN or infinity in any state field MUST refuse to complete and
   report the field.
 
@@ -451,7 +459,11 @@ validate-report`). Check that the zero-allocation tests pass for every step func
 - **FR-020**: The input command, the collision data file and the recorded stream MUST each have a
   documented binary format that begins with a format identifier and version, and MUST be decoded
   only through a decoder that refuses unknown versions, truncation, oversize and inconsistency
-  without returning a partial result.
+  without returning a partial result. The input command and the collision data file stay at
+  version 1. Since feature 016, the recorded stream decoder accepts versions 1 and 2, running a
+  version 1 stream under state serialisation version 1, and refuses any other version, naming the
+  version found and the versions supported; `specs/016-vehicle-physics-selection/spec.md` (FR-014,
+  FR-015) prevails for vehicle state and for version 2.
 - **FR-021**: Collision data MUST carry a checksum of its contents, and a recorded stream MUST name the
   collision data it was recorded against by that checksum.
 - **FR-022**: A recorded stream MUST hold its format version, the step length, the configurations
@@ -516,7 +528,7 @@ validate-report`). Check that the zero-allocation tests pass for every step func
   hitboxes built from a pose.
 - **Recorded stream**: a header (format version, step length, configurations, collision data checksum,
   seed and match salt, initial state), the input commands in order, and the expected hash after each
-  step.
+  step. This is version 1; feature 016's version 2 adds the vehicles (its spec prevails for it).
 - **Step report**: the result of one step: the new state, its hash, the shots fired and projectile
   hits, and any rejected input with its reason code.
 

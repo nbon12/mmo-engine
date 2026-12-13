@@ -97,6 +97,8 @@ and bound, and exit 0. The fixture engine with no fault passes every check (SC-0
 
 ## Build Jolt
 
+Planned for slice 2, not on main yet.
+
 ```bash
 NATIVE="$(mktemp -d)"
 JOLT_FP="$(dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles identity --engine jolt | cut -d' ' -f3)"
@@ -123,6 +125,8 @@ trace, the resting-offset calibration), and `identity` prints `jolt v5.7.0 <fing
 
 ## Run the lock test
 
+Planned for slice 2, not on main yet.
+
 ```bash
 dotnet build src/MmoEngine.SimCore.Cli -c Release
 LD_PRELOAD="$NATIVE/lockcount/liblockcount.so" MMO_VEHICLE_NATIVE_DIR="$NATIVE" \
@@ -137,6 +141,8 @@ then the lock symbols the engine links, and exits 0 when no lock was taken. With
 Jolt run exits 2, because it cannot find the counter.
 
 ## Run the agreement suite for one candidate and mode
+
+Planned for slice 2, not on main yet.
 
 This is one leg of the `vehicle-agreement` job: Jolt in `interp-prebuilt`.
 
@@ -163,6 +169,8 @@ revision 1`; each runner exits 0; `compare` prints `match` for the three builds 
 ([contracts/vehicles-cli.md](contracts/vehicles-cli.md#build-names)).
 
 ## Run the selection locally
+
+Planned for slice 2, not on main yet.
 
 The `vehicle-selection` job runs every candidate in every mode. A local run with only the prebuilt
 publishes records the other two modes as NotBuilt (`ModeNotProduced`).
@@ -206,6 +214,8 @@ Expected: both exit 0: the fixture report decides to exactly its committed expec
 
 ## Decide from the committed report
 
+Planned for slice 2, not on main yet.
+
 ```bash
 OUT="$(mktemp -d)"
 dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles decide --report simcore/vehicles/selection/report.json --out "$OUT/decision.json"
@@ -219,6 +229,8 @@ Expected: `decide` exits 0 and `cmp` finds the files identical (SC-003); `check-
 `gate-plan` prints the vehicle agreement job's matrix as one JSON line.
 
 ## Check Rapier's fit
+
+Planned for slice 2, not on main yet.
 
 ```bash
 dotnet run --project src/MmoEngine.SimCore.Cli -- vehicles fitcheck --engine rapier
@@ -260,6 +272,8 @@ recorded change to any engine's streams stales the decision record until a new s
 
 ## Benchmarks
 
+Planned for slice 2, not on main yet.
+
 ```bash
 MMO_RUNNER_CLASS=local-dev dotnet run -c Release --project benchmarks/MmoEngine.SimCore.Vehicles.Benchmarks -- --engine fixture --filter '*'
 ```
@@ -269,6 +283,8 @@ vehicles, and an export under `BenchmarkDotNet.Artifacts/results/` labelled `mea
 runner class `local-dev`. Bepu's run needs `DOTNET_PreferredVectorBitWidth=128` and records it.
 
 ## Workflow tests
+
+Planned for slice 2, not on main yet.
 
 ```bash
 python3 -m unittest discover -s tests/workflows -v
