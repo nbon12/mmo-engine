@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using MmoEngine.SimCore.Collision;
 using MmoEngine.SimCore.Config;
 using MmoEngine.SimCore.Formats;
@@ -44,9 +45,20 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Scenarios;
 /// to the row's; the world is the committed <c>simcore/vehicles/content/vehicle-world.mmcd</c>; the engine is the
 /// server's fixture with no fault.
 /// </para>
+/// <para>
+/// Each row's run is stepped once, by the class fixture <see cref="SteadyStateRuns"/> (plan.md, T133a): one
+/// <c>steady-&lt;n&gt;</c> source on its own fixture engine instance, stepped through the warm-up and the ten counted
+/// windows, with every step's commands, state bytes, hash, fault and vehicle events copied out of the world's buffers.
+/// <see cref="CommandsAreValidAndVehiclesStayInTheArena"/> asserts every step of that recording, and
+/// <see cref="SourceIsDeterministic"/> steps only its second source, comparing it with the recording's first 1,300
+/// steps. No row, step count or assertion changed.
+/// </para>
 /// </remarks>
-public sealed class SteadyStateSourceTests
+public sealed class SteadyStateSourceTests(SteadyStateRuns runs) : IClassFixture<SteadyStateRuns>
 {
+    /// <summary>The steps each row's shared run records: the warm-up and the zero-allocation tests' ten counted windows.</summary>
+    internal const int RecordedSteps = WarmupSteps + (Windows * WindowSteps);
+
     /// <summary>The warm-up steps before every counted window (<c>vehicles lockcount --warmup</c>).</summary>
     private const int WarmupSteps = 300;
 
@@ -68,30 +80,29 @@ public sealed class SteadyStateSourceTests
     /// <summary>The failures a run lists in its message; the rest are counted.</summary>
     private const int ListedFailures = 20;
 
-    /// <summary>The committed vehicle world, decoded once.</summary>
-    private static readonly Lazy<CollisionWorld> VehicleWorld = new(() => CollisionFile.Decode(VehicleRuns.ReadVehicleWorld()));
+    /// <summary>The committed vehicle world, decoded once; shared read-only with <see cref="SteadyStateRuns"/>.</summary>
+    internal static readonly Lazy<CollisionWorld> VehicleWorld = new(() => CollisionFile.Decode(VehicleRuns.ReadVehicleWorld()));
 
     /// <summary>Rows <c>(vehicles, hz)</c>: <c>steady-4</c> and <c>steady-8</c>, each at 20, 30 and 60 Hz.</summary>
     public static TheoryData<int, int> Cases => TestRates.WithRateLast(4, 8);
 
     /// <summary>
     /// Given <c>steady-&lt;n&gt;</c> on the fixture engine at the row's rate, When it is stepped for its warm-up and the
-    /// zero-allocation tests' ten counted windows (300 + 10 × 1,000 steps), Then every step commits with no fault and
-    /// no <c>vehicleInputRejections</c> event, so every command is accepted; every step carries exactly one command
-    /// per vehicle, in ascending vehicle index, holding only <c>Forward</c>, <c>Back</c>, <c>Left</c> and
-    /// <c>Right</c>; each vehicle's sequences strictly increase from 1, and its committed <c>lastSequence</c> is the
-    /// sequence it was just given; every vehicle's chassis is inside the arena's extent at every step; and at least
-    /// one vehicle contact begins.
+    /// zero-allocation tests' ten counted windows (300 + 10 × 1,000 steps), the class's recorded run of the row
+    /// (<see cref="SteadyStateRuns"/>), Then every step commits with no fault and no <c>vehicleInputRejections</c>
+    /// event, so every command is accepted; every step carries exactly one command per vehicle, in ascending vehicle
+    /// index, holding only <c>Forward</c>, <c>Back</c>, <c>Left</c> and <c>Right</c>; each vehicle's sequences strictly
+    /// increase from 1, and its committed <c>lastSequence</c> is the sequence it was just given; every vehicle's chassis
+    /// is inside the arena's extent at every step; and at least one vehicle contact begins.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
     public void CommandsAreValidAndVehiclesStayInTheArena(int vehicles, int hz)
     {
-        var (config, vehicleConfig) = Compiled(hz);
-        using var engine = Fixture().Create();
-        var source = new SteadyStateSource(vehicles, config, VehicleWorld.Value, vehicleConfig, engine);
-        Assert.Equal($"steady-{vehicles}", source.Name);
-        Assert.Equal(vehicles, source.VehicleCount);
+        var (_, vehicleConfig) = Compiled(hz);
+        var run = runs.For(vehicles, hz);
+        Assert.Equal($"steady-{vehicles}", run.Name);
+        Assert.Equal(vehicles, run.VehicleCount);
 
         var label = $"steady-{vehicles} at {hz} Hz";
         var lastSequence = new uint[vehicles];
@@ -101,7 +112,8 @@ public sealed class SteadyStateSourceTests
         const int Total = WarmupSteps + (Windows * WindowSteps);
         for (var k = 1; k <= Total; k++)
         {
-            var report = source.Step();
+            Assert.True(k <= run.Steps.Count, $"{label}: the recorded run ends after {run.Steps.Count} steps, before step {k}");
+            var report = run.Steps[k - 1];
             Assert.True(
                 report.Fault.Code == StepFaultCode.None,
                 $"{label}: step {k} faulted with {report.Fault.Code} at {report.Fault.Path}");
@@ -116,15 +128,15 @@ public sealed class SteadyStateSourceTests
                 }
             }
 
-            var rejections = report.Events.VehicleInputRejections;
+            var rejections = report.VehicleInputRejections;
             for (var r = 0; r < rejections.Length; r++)
             {
                 Note($"vehicle {rejections[r].VehicleId}'s command was rejected with {rejections[r].Reason}");
             }
 
-            contactsBegun += report.Events.VehicleContacts.Length;
+            contactsBegun += report.VehicleContacts.Length;
 
-            var commands = source.Commands;
+            var commands = report.Commands;
             if (commands.Length != vehicles)
             {
                 Note($"{commands.Length} commands, not one per vehicle ({vehicles})");
@@ -178,44 +190,41 @@ public sealed class SteadyStateSourceTests
     }
 
     /// <summary>
-    /// Given two <c>steady-&lt;n&gt;</c> sources on two fixture engine instances at the row's rate, When both are
-    /// stepped through the warm-up and the lock test's counted window (300 + 1,000 steps), Then at every step they
-    /// give identical commands, identical canonical state bytes and identical state hashes: the source is a pure
-    /// function of n, the rate and the committed state, so every run of the lock and allocation tests steps the same
-    /// steps.
+    /// Given two <c>steady-&lt;n&gt;</c> sources on two fixture engine instances at the row's rate, the first the
+    /// class's recorded run of the row (<see cref="SteadyStateRuns"/>) and the second a new source on a new instance
+    /// from the same factory, When the second is stepped through the warm-up and the lock test's counted window
+    /// (300 + 1,000 steps) beside the first's recorded steps, Then at every step they give identical commands,
+    /// identical canonical state bytes and identical state hashes: the source is a pure function of n, the rate and the
+    /// committed state, so every run of the lock and allocation tests steps the same steps.
     /// </summary>
     [Theory]
     [MemberData(nameof(Cases))]
     public void SourceIsDeterministic(int vehicles, int hz)
     {
         var (config, vehicleConfig) = Compiled(hz);
-        var factory = Fixture();
-        using var firstEngine = factory.Create();
-        using var secondEngine = factory.Create();
-        var first = new SteadyStateSource(vehicles, config, VehicleWorld.Value, vehicleConfig, firstEngine);
+        var first = runs.For(vehicles, hz);
+        using var secondEngine = runs.Factory.Create();
         var second = new SteadyStateSource(vehicles, config, VehicleWorld.Value, vehicleConfig, secondEngine);
 
         var label = $"steady-{vehicles} at {hz} Hz";
         const int Total = WarmupSteps + WindowSteps;
         for (var k = 1; k <= Total; k++)
         {
-            var a = first.Step();
+            Assert.True(k <= first.Steps.Count, $"{label}: the recorded run ends after {first.Steps.Count} steps, before step {k}");
+            var a = first.Steps[k - 1];
             var b = second.Step();
             Assert.True(a.Fault.Code == StepFaultCode.None && b.Fault.Code == StepFaultCode.None, $"{label}: step {k} faulted ({a.Fault.Code}, {b.Fault.Code})");
             Assert.Equal(a.Step, b.Step);
-            Assert.True(first.Commands.SequenceEqual(second.Commands), $"{label}: the two runs' commands differ at step {k}");
-            Assert.True(a.State.SequenceEqual(b.State), $"{label}: the two runs' states differ at step {k}");
+            Assert.True(a.Commands.AsSpan().SequenceEqual(second.Commands), $"{label}: the two runs' commands differ at step {k}");
+            Assert.True(a.State.AsSpan().SequenceEqual(b.State), $"{label}: the two runs' states differ at step {k}");
             Assert.True(a.Hash == b.Hash, $"{label}: the two runs' hashes differ at step {k}: {a.Hash:x16} and {b.Hash:x16}");
         }
     }
 
     // ---------------------------------------------------------------- helpers
 
-    /// <summary>The server's fixture factory, with no fault.</summary>
-    private static IVehicleEngineFactory Fixture() => EngineCatalog.Create(EngineCatalog.Fixture, RepoPaths.Root);
-
     /// <summary>The committed <c>simcore/vehicles/config/default.json</c>, compiled with its step rate set to <paramref name="hz"/>.</summary>
-    private static (CompiledConfig Config, CompiledVehicleConfig Vehicles) Compiled(int hz)
+    internal static (CompiledConfig Config, CompiledVehicleConfig Vehicles) Compiled(int hz)
     {
         var load = SimConfigJson.Parse(RepoPaths.ReadAllText("simcore", "vehicles", "config", "default.json"));
         Assert.Empty(load.Errors);
@@ -257,3 +266,71 @@ public sealed class SteadyStateSourceTests
         return null;
     }
 }
+
+/// <summary>
+/// <see cref="SteadyStateSourceTests"/>' shared runs (plan.md, T133a): for each row <c>(vehicles, hz)</c>, one run of
+/// <c>steady-&lt;n&gt;</c> at that rate on its own instance of the server's fixture engine with no fault, stepped through
+/// the warm-up and the zero-allocation tests' ten counted windows (<see cref="SteadyStateSourceTests.RecordedSteps"/>,
+/// 300 + 10 × 1,000 steps), or up to and including its first faulted step, after which the original test stepped no
+/// further. Each row is recorded once, on its first use, behind its own <see cref="Lazy{T}"/>, so a failure to build or
+/// step it fails that row's tests and no other. Each step's report and the commands the source gave for it are copied
+/// out of the world's buffers, which the next step overwrites. The fixture writes no file and keeps no engine: each
+/// run disposes its engine once recorded, and only the copies stay, read-only, for the class's tests.
+/// </summary>
+public sealed class SteadyStateRuns
+{
+    private readonly ConcurrentDictionary<(int Vehicles, int Hz), Lazy<SteadyStateRun>> _runs = new();
+
+    /// <summary>The server's fixture factory, with no fault, that makes each run's engine.</summary>
+    public IVehicleEngineFactory Factory { get; } = EngineCatalog.Create(EngineCatalog.Fixture, RepoPaths.Root);
+
+    /// <summary>The row's run, recording it on first use.</summary>
+    public SteadyStateRun For(int vehicles, int hz) =>
+        _runs.GetOrAdd((vehicles, hz), row => new Lazy<SteadyStateRun>(() => Record(row.Vehicles, row.Hz))).Value;
+
+    private SteadyStateRun Record(int vehicles, int hz)
+    {
+        var (config, vehicleConfig) = SteadyStateSourceTests.Compiled(hz);
+        using var engine = Factory.Create();
+        var source = new SteadyStateSource(vehicles, config, SteadyStateSourceTests.VehicleWorld.Value, vehicleConfig, engine);
+        var steps = new List<SteadyStateStep>(SteadyStateSourceTests.RecordedSteps);
+        for (var k = 1; k <= SteadyStateSourceTests.RecordedSteps; k++)
+        {
+            var report = source.Step();
+            steps.Add(new SteadyStateStep(
+                report.Step,
+                report.Fault,
+                report.Hash,
+                report.State.ToArray(),
+                source.Commands.ToArray(),
+                report.Events.VehicleContacts.ToArray(),
+                report.Events.VehicleInputRejections.ToArray()));
+            if (report.Fault.Code != StepFaultCode.None)
+            {
+                break;
+            }
+        }
+
+        return new SteadyStateRun(source.Name, source.VehicleCount, steps);
+    }
+}
+
+/// <summary>
+/// One recorded <c>steady-&lt;n&gt;</c> run: the source's <see cref="SteadyStateSource.Name"/> and
+/// <see cref="SteadyStateSource.VehicleCount"/>, and its steps in order, element k − 1 holding step k.
+/// </summary>
+public sealed record SteadyStateRun(string Name, int VehicleCount, IReadOnlyList<SteadyStateStep> Steps);
+
+/// <summary>
+/// One recorded step: the world's <see cref="StepReport"/> fields the tests read (its step number, fault, hash, canonical
+/// state bytes, the vehicle contacts that began and the vehicle input rejections), copied, and the commands the source
+/// gave for the step, one per vehicle in ascending vehicle index.
+/// </summary>
+public sealed record SteadyStateStep(
+    uint Step,
+    StepFault Fault,
+    ulong Hash,
+    byte[] State,
+    VehicleCommand[] Commands,
+    VehicleContactEvent[] VehicleContacts,
+    VehicleInputRejectionEvent[] VehicleInputRejections);

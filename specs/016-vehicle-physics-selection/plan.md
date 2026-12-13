@@ -2771,3 +2771,47 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
     run. In the whole vehicle project with coverage after the second cut (614 s), `VehicleStepAllocationTests` sums
     132 s and `SelectionRunDivergenceTests` 134 s, the reset test 6 ms. The time the slice adds under coverage is still
     the second cut's, -243 s.
+- T133a (round 1, fourth cut): the profile's cuts for `SteadyStateSourceTests` and
+  `VehicleStreamGeneratorTests.EverySeedOnTheFixtureEngineMeetsItsCoverage`, each cause checked in the code first. No
+  row, step count, seed, assertion or test was dropped: `dotnet test tests/MmoEngine.SimCore.Vehicles.Tests
+  --list-tests` lists the same 1,441 test cases before and after, and no test moved between classes. No production code
+  changed, and `vehicles content generate` (the same 223,612-byte world, checksum 44e663605077e68c), `golden write` (0
+  of 120 written), `streams verify` (19 match), `streams verify --engine fixture` and `--engine bepu` (14 match each)
+  leave `git diff --exit-code simcore/` clean.
+  - **Each row's run shared by the class's two tests (E, with A and F).** Each of
+    `SteadyStateSourceTests.CommandsAreValidAndVehiclesStayInTheArena`'s 6 rows stepped its own `steady-<n>` source
+    10,300 steps on one thread and decoded every committed state, and each of `SourceIsDeterministic`'s 6 rows stepped
+    two more sources of the same row 1,300 steps each, so a row stepped 12,900 steps, all in one class, whose tests run
+    one after another. The class now has an `IClassFixture`, `SteadyStateRuns`, that records each row's run once, on the
+    row's first use, behind its own `Lazy`, so a failure to build or step a row fails that row's tests and no other: one
+    source on its own fixture engine instance, stepped through the warm-up and the ten counted windows (300 + 10 × 1,000
+    steps), or up to and including its first faulted step, where the old test stopped, with each step's number, fault,
+    hash, canonical state bytes, begun vehicle contacts, vehicle input rejections and commands copied out of the world's
+    buffers (`SteadyStateStep`), and the source's name and vehicle count. `CommandsAreValidAndVehiclesStayInTheArena`
+    makes every one of its checks on that recording. `SourceIsDeterministic` steps only its second source, on a new
+    engine instance from the fixture's factory, and compares it with the recording's first 1,300 steps (no fault on
+    either side, the step number, the commands, the state bytes and the hash), so a row now steps 11,600 steps. Each
+    test also asserts that the recording reaches the step it reads. The six recordings hold about 60 MB until the class
+    ends (measured: 22 MB for the three `steady-4` rows and 38 MB for the three `steady-8` rows, whose states are
+    478-494 and 926-950 bytes). Two temporary mutations, both reverted, showed the tests still read the recording:
+    recording the 20 Hz rows at 30 Hz failed both 20 Hz `SourceIsDeterministic` rows (the states differ at step 1), and
+    dropping one vehicle's command from every recorded step after step 5,000 failed both 60 Hz
+    `CommandsAreValidAndVehiclesStayInTheArena` rows. The proposal's A and F, the optimized core and the fixture's
+    segment test, are round 1's first cut and were already in.
+  - **The 50 generated seeds (A, F).** `EverySeedOnTheFixtureEngineMeetsItsCoverage` builds seeds 1 to 50 (8 vehicles
+    for 20 s each) in process with `Parallel.For` and steps each again on a fresh fixture: under coverlet in CI,
+    instrumented stepping of the fixture, the same generation `CoverageCheck` performs. Its cut is A and F, which the
+    first cut made, so the test, its seeds and its assertions did not change.
+  - **Times**, on 4 cores (`taskset -c 0-3`), the two classes run alone with a filter (17 tests), every test passing in
+    every run. Before this cut: 64 s wall with coverage and 19 s without; `SteadyStateSourceTests` summed 56.1 s with
+    coverage (`CommandsAreValidAndVehiclesStayInTheArena` 42.1 s, `SourceIsDeterministic` 14.0 s) and 16.1 s without,
+    and `EverySeedOnTheFixtureEngineMeetsItsCoverage` took 10.1 s and 4.5 s. After it: 59 s and 17 s wall;
+    `SteadyStateSourceTests` summed 51.1 s with coverage and 14.2 s without, the first test of each row,
+    `SourceIsDeterministic` in these runs, taking the recording (50.7 s with coverage) and
+    `CommandsAreValidAndVehiclesStayInTheArena` reading it in 0.5 s; the seed test took 10.3 s and 4.3 s. Before round
+    1, in the whole vehicle project's run with coverage (6,638 s), the class summed 2,900 s (761 s without) and the seed
+    test 487 s (132 s without), so A and F, already in, gave almost all of the saving, as the profile estimated (for the
+    class A 161 s and E and F 4 s, for the seed test A 97 s and F 2 s). In the whole vehicle project with coverage after
+    the second cut (614 s), the class summed 130 s and the seed test 37 s. The whole projects were not rerun for this
+    cut: the time the slice adds under coverage, -243 s after the second cut, falls by about the 5 s this cut takes off
+    the class.
