@@ -811,6 +811,68 @@ public sealed class RapierEngineTests
     /// A fake of Rapier's binding that answers as the shim does (this class's remarks), recording each call's name and a copy
     /// of its input.
     /// </summary>
+    /// <summary>
+    /// Rows of <see cref="TheFactoryTakesOnlyRapiersIdentity"/>: an identity of another engine, and Rapier's without a
+    /// release.
+    /// </summary>
+    public static TheoryData<string> RefusedIdentities => ["another-engine", "no-release"];
+
+    /// <summary>
+    /// contracts/engine-adapter.md#native-abi, Binding choice (<c>RapierEngineFactory(IVehicleEngineCalls calls,
+    /// EngineIdentity identity)</c>): Given a binding and an identity that is not Rapier's, one of the fixture or one of
+    /// Rapier with no release (the default identity given Rapier's code), When the factory is constructed, Then it throws <see cref="ArgumentException"/> for
+    /// <c>identity</c> with the message <c>Rapier's factory takes Rapier's identity: engine Rapier, with a release.</c>; and
+    /// a null binding throws <see cref="ArgumentNullException"/> for <c>calls</c>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RefusedIdentities))]
+    public void TheFactoryTakesOnlyRapiersIdentity(string row)
+    {
+        // EngineIdentity refuses a null release when constructed, so a release-less one is the default value given Rapier's code.
+        var identity = row == "another-engine"
+            ? new EngineIdentity(EngineCode.Fixture, "fixture-1", Fingerprint)
+            : default(EngineIdentity) with { Engine = EngineCode.Rapier };
+
+        var refused = Assert.Throws<ArgumentException>(() => new RapierEngineFactory(new FakeCalls(), identity));
+
+        Assert.Equal("identity", refused.ParamName);
+        Assert.StartsWith("Rapier's factory takes Rapier's identity: engine Rapier, with a release.", refused.Message, StringComparison.Ordinal);
+        Assert.Equal("calls", Assert.Throws<ArgumentNullException>(() => new RapierEngineFactory(null!, Identity)).ParamName);
+    }
+
+    /// <summary>
+    /// The two bindings Rapier's hosts would pass (contracts/engine-adapter.md#native-abi, Binding choice), on this server
+    /// build, where Rapier is not built (its fit check fails criterion (c), research R12): Given
+    /// <see cref="RapierNativeCalls"/>, When each of its five members is called, Then each throws
+    /// <see cref="DllNotFoundException"/>, since <c>libmmo_vehicles_rapier</c> is not built; and Given the browser binding
+    /// <see cref="RapierJsCalls"/>, made by reflection as the browser host would make it, When each member is called on
+    /// this platform, Then each throws <see cref="PlatformNotSupportedException"/>, the JavaScript interop that exists only in
+    /// the browser. No member returns a value.
+    /// </summary>
+    [Fact]
+    public void TheBindingsRefuseOnAServerWhereRapierIsNotBuilt()
+    {
+        var input = new byte[16];
+        var output = new byte[16];
+        var native = new RapierNativeCalls();
+        AssertEveryMemberThrows<DllNotFoundException>(native, input, output);
+
+        // The browser binding is SupportedOSPlatform("browser"); the host is what constructs it, so the test does too,
+        // through the interface it would pass to the factory.
+        var browser = (IVehicleEngineCalls)Activator.CreateInstance(typeof(RapierNativeCalls).Assembly.GetType("MmoEngine.SimCore.Vehicles.Rapier.RapierJsCalls", throwOnError: true)!)!;
+        AssertEveryMemberThrows<PlatformNotSupportedException>(browser, input, output);
+    }
+
+    private static void AssertEveryMemberThrows<TException>(IVehicleEngineCalls calls, byte[] input, byte[] output)
+        where TException : Exception
+    {
+        Assert.Throws<TException>(() => calls.AbiVersion());
+        Assert.Throws<TException>(() => calls.Identity(output));
+        Assert.Throws<TException>(() => calls.Load(input, output));
+        Assert.Throws<TException>(() => calls.Begin(input, output));
+        Assert.Throws<TException>(() => calls.Step(input, output));
+    }
+
     private sealed class FakeCalls : IVehicleEngineCalls
     {
         private uint[] _begun = [];

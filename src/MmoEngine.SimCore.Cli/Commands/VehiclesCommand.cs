@@ -182,7 +182,7 @@ internal static partial class VehiclesCommand
         var output = PathOptions.RequireNonEmpty(new Option<string>("--out")
         {
             Description = "The collision file to write.",
-            DefaultValueFactory = _ => DefaultWorldOut,
+            DefaultValueFactory = _ => CommandContext.InRepository(DefaultWorldOut),
         });
         var generate = new Command("generate", "Writes the deterministic vehicle test world.") { output };
         generate.SetAction(parse => GenerateWorld(parse.GetValue(output)!, stdout, stderr, logger));
@@ -223,7 +223,7 @@ internal static partial class VehiclesCommand
         EngineIdentity identity;
         try
         {
-            identity = EngineCatalog.Identity(engine, Directory.GetCurrentDirectory());
+            identity = EngineCatalog.Identity(engine, CommandContext.RepositoryRoot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
@@ -243,12 +243,12 @@ internal static partial class VehiclesCommand
         var content = PathOptions.RequireNonEmpty(new Option<string>("--content")
         {
             Description = "The folder of collision files.",
-            DefaultValueFactory = _ => StreamsCommand.DefaultVehicleContent,
+            DefaultValueFactory = _ => CommandContext.InRepository(StreamsCommand.DefaultVehicleContent),
         });
         var selection = PathOptions.RequireNonEmpty(new Option<string>("--selection-config")
         {
             Description = "The selection configuration.",
-            DefaultValueFactory = _ => DefaultSelectionConfig,
+            DefaultValueFactory = _ => CommandContext.InRepository(DefaultSelectionConfig),
         });
         var output = PathOptions.RequireNonEmpty(new Option<string>("--out") { Description = "A file that also receives the output." });
         var json = PathOptions.RequireNonEmpty(new Option<string>("--json") { Description = "A file that receives the results as JSON, failures with their details (the selection run reads it)." });
@@ -268,7 +268,7 @@ internal static partial class VehiclesCommand
             return Checks(
                 new ChecksOptions(
                     name,
-                    parse.GetValue(streams) ?? StreamsCommand.VehicleStreams(name),
+                    parse.GetValue(streams) ?? CommandContext.InRepository(StreamsCommand.VehicleStreams(name)),
                     parse.GetValue(content)!,
                     parse.GetValue(selection)!,
                     parse.GetValue(output),
@@ -329,12 +329,14 @@ internal static partial class VehiclesCommand
         {
             results = VehicleChecks.Run(
                 options.Engine,
-                Directory.GetCurrentDirectory(),
+                CommandContext.RepositoryRoot,
                 options.Streams,
                 options.Content,
                 selection,
                 options.Fault,
-                seeds: [.. Enumerable.Range(firstSeed, lastSeed - firstSeed + 1)]);
+                scenarios: null,
+                seeds: [.. Enumerable.Range(firstSeed, lastSeed - firstSeed + 1)],
+                simcore: CommandContext.ChildSimcore);
         }
         catch (VehicleChecksException ex)
         {
@@ -517,7 +519,7 @@ internal static partial class VehiclesCommand
         {
             run = ManagedLockCount.Run(
                 options.Engine,
-                Directory.GetCurrentDirectory(),
+                CommandContext.RepositoryRoot,
                 options.Fault,
                 options.Vehicles,
                 options.Warmup,
@@ -600,7 +602,7 @@ internal static partial class VehiclesCommand
         var boundary = PathOptions.RequireNonEmpty(new Option<string>("--boundary")
         {
             Description = "The license boundary.",
-            DefaultValueFactory = _ => DefaultBoundary,
+            DefaultValueFactory = _ => CommandContext.InRepository(DefaultBoundary),
         });
         var classify = new Command("classify", "Classifies an inventory and prints the license result.") { inventory, boundary };
         classify.SetAction(parse => LicenseClassify(parse.GetValue(inventory)!, parse.GetValue(boundary)!, stdout, stderr, logger));
@@ -611,7 +613,7 @@ internal static partial class VehiclesCommand
     /// Runs <c>vehicles license scan</c>: for <c>server</c> the one <c>*.deps.json</c> directly in <c>--inputs</c> (with the
     /// <c>&lt;app&gt;.runtimeconfig.json</c> beside it, when there is one, for the runtime pack), for <c>browser</c> its
     /// <c>project.assets.json</c> and <c>wwwroot/_framework/dotnet.js</c>; package nuspecs from NuGet's global packages
-    /// folder (<c>NUGET_PACKAGES</c> when set, else <c>~/.nuget/packages</c>); the overrides of
+    /// folder (<c>NUGET_PACKAGES</c> when set, else <c>~/.nuget/packages</c>, <see cref="CommandContext.NuGetPackages"/>); the overrides of
     /// <see cref="DefaultOverrides"/>; paths relative to the repository in the working directory. Returns the exit code.
     /// </summary>
     internal static int LicenseScan(LicenseScanOptions options, TextWriter stdout, TextWriter stderr, ILogger logger)
@@ -634,12 +636,12 @@ internal static partial class VehiclesCommand
             return CliExitCodes.Usage;
         }
 
-        var repository = Directory.GetCurrentDirectory();
-        var packages = BuildScan.DefaultPackages();
+        var repository = CommandContext.RepositoryRoot;
+        var packages = CommandContext.NuGetPackages;
         Inventory inventory;
         try
         {
-            var overrides = LicenseOverrides.Parse(File.ReadAllText(DefaultOverrides));
+            var overrides = LicenseOverrides.Parse(File.ReadAllText(CommandContext.InRepository(DefaultOverrides)));
             inventory = string.Equals(options.Target, "server", StringComparison.Ordinal)
                 ? BuildScan.Server(options.Engine, options.Inputs, packages, repository, overrides)
                 : BuildScan.Browser(options.Engine, options.Inputs, packages, repository, overrides);
@@ -695,7 +697,7 @@ internal static partial class VehiclesCommand
         var statusInputs = PathOptions.RequireNonEmpty(new Option<string>("--status-inputs")
         {
             Description = "The status inputs the fixture engine runs, reported after the fixture pair.",
-            DefaultValueFactory = _ => DefaultStatusInputs,
+            DefaultValueFactory = _ => CommandContext.InRepository(DefaultStatusInputs),
         });
         var run = new Command("run", "Runs the selection over every candidate, the fixture pair and the status inputs, and writes the report.") { work, engines, publish, output, statusInputs };
         run.SetAction(parse => SelectRun(
@@ -722,10 +724,10 @@ internal static partial class VehiclesCommand
     /// </summary>
     internal static int SelectRun(string work, string engines, string publish, string output, string statusInputs, TextWriter stdout, TextWriter stderr, ILogger logger)
     {
-        var launcher = new ChildProcessLauncher();
+        var launcher = new ChildProcessLauncher(CommandContext.ChildSimcore);
         var options = new SelectionRunOptions
         {
-            RepositoryRoot = Directory.GetCurrentDirectory(),
+            RepositoryRoot = CommandContext.RepositoryRoot,
             WorkDirectory = work,
             RunnerClass = Environment.GetEnvironmentVariable(RunnerClassVariable) ?? string.Empty,
             EnginesDirectory = engines,
@@ -869,11 +871,11 @@ internal static partial class VehiclesCommand
     {
         var staleRecord = PathOptions.RequireNonEmpty(new Option<string>("--record") { Description = $"The decision record (default {DecisionRecord.DefaultPath})." });
         var checkStale = new Command("check-stale", "Fails when the decision record's fingerprint no longer matches the repository (FR-028).") { staleRecord };
-        checkStale.SetAction(parse => CheckStale(parse.GetValue(staleRecord), Directory.GetCurrentDirectory(), InputFingerprint.Compute, stdout, stderr, logger));
+        checkStale.SetAction(parse => CheckStale(parse.GetValue(staleRecord), CommandContext.RepositoryRoot, InputFingerprint.Compute, stdout, stderr, logger));
 
         var planRecord = PathOptions.RequireNonEmpty(new Option<string>("--record") { Description = $"The decision record (default {DecisionRecord.DefaultPath})." });
         var gatePlan = new Command("gate-plan", "Prints the vehicle agreement job's plan as one JSON line (FR-029).") { planRecord };
-        gatePlan.SetAction(parse => GatePlanCommand(parse.GetValue(planRecord), Directory.GetCurrentDirectory(), stdout, stderr, logger));
+        gatePlan.SetAction(parse => GatePlanCommand(parse.GetValue(planRecord), CommandContext.RepositoryRoot, stdout, stderr, logger));
         return new Command("decision", "The committed decision record's staleness check and gate plan.") { checkStale, gatePlan };
     }
 
@@ -1123,7 +1125,7 @@ internal static partial class VehiclesCommand
         var selection = PathOptions.RequireNonEmpty(new Option<string>("--selection-config")
         {
             Description = "The selection configuration, whose divergence bounds are applied.",
-            DefaultValueFactory = _ => DefaultSelectionConfig,
+            DefaultValueFactory = _ => CommandContext.InRepository(DefaultSelectionConfig),
         });
         var summary = PathOptions.RequireNonEmpty(new Option<string>("--summary") { Description = "A Markdown file to append the summary section to." });
         var divergence = new Command("divergence", "Measures every required build's windowed errors against the server's (US5) and writes report/divergence.json.")
@@ -1512,12 +1514,12 @@ internal static partial class VehiclesCommand
         {
             Description = $"The selection configuration to check (default {DefaultSelectionConfig}).",
             Arity = ArgumentArity.ZeroOrOne,
-            DefaultValueFactory = _ => DefaultSelectionConfig,
+            DefaultValueFactory = _ => CommandContext.InRepository(DefaultSelectionConfig),
         });
         var profiles = PathOptions.RequireNonEmpty(new Option<string>("--profiles")
         {
             Description = "The folder of network profiles whose reconciliation spans the window must cover.",
-            DefaultValueFactory = _ => DefaultProfiles,
+            DefaultValueFactory = _ => CommandContext.InRepository(DefaultProfiles),
         });
         var check = new Command("check", "Validates the selection configuration and runs the window check over every network profile.") { file, profiles };
         check.SetAction(parse => SelectionConfigCheck(parse.GetValue(file)!, parse.GetValue(profiles)!, stdout, stderr, logger));

@@ -215,6 +215,44 @@ public sealed class SimConfigJsonVehicleTests
         Assert.Equal(ConfigGuard.Check(config), SimConfigValidator.Errors(config));
     }
 
+    /// <summary>
+    /// Rows <c>(case, the error's path)</c> of <see cref="AVehiclesSectionThatDoesNotBindIsNamedInTheSection"/>: a field the
+    /// section does not have, and a leaf of the wrong JSON type, one at the section's top and one in a wheel.
+    /// </summary>
+    public static TheoryData<string, string> UnboundVehicleSections => new()
+    {
+        { "unknown-field", "vehicles.noSuchField" },
+        { "string-top-speed", "vehicles.topSpeed" },
+        { "string-wheel-attach", "vehicles.wheels[1].attach.y" },
+    };
+
+    /// <summary>
+    /// contracts/vehicle-config.md (the <c>vehicles</c> section binds as 015's sections do, its error paths under the
+    /// section): Given the committed file with the row's edit to its <c>vehicles</c> section, When it is bound, Then it
+    /// does not bind: no configuration, and exactly one error whose path is the row's, under <c>vehicles</c>, and whose
+    /// message starts <c>has an invalid value or is not a known field (</c>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UnboundVehicleSections))]
+    public void AVehiclesSectionThatDoesNotBindIsNamedInTheSection(string caseName, string path)
+    {
+        Action<JsonObject> edit = caseName switch
+        {
+            "unknown-field" => static vehicles => vehicles["noSuchField"] = 1,
+            "string-top-speed" => static vehicles => vehicles["topSpeed"] = "fast",
+            "string-wheel-attach" => static vehicles => vehicles["wheels"]![1]!["attach"]!["y"] = "low",
+            _ => throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown case."),
+        };
+
+        var load = SimConfigJson.Parse(VehicleDefaultWith(root => edit(root["vehicles"]!.AsObject())));
+
+        Assert.Null(load.Config);
+        Assert.Null(load.VehicleConfig);
+        var error = Assert.Single(load.Errors);
+        Assert.Equal(path, error.Path);
+        Assert.StartsWith("has an invalid value or is not a known field (", error.Message, StringComparison.Ordinal);
+    }
+
     /// <summary><c>simcore/vehicles/config/default.json</c>, read-only, with <paramref name="edit"/> applied to its JSON.</summary>
     private static string VehicleDefaultWith(Action<JsonObject> edit)
     {

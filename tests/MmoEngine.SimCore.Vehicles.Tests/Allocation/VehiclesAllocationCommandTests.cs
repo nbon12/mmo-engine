@@ -24,6 +24,11 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Allocation;
 /// engine's count is recorded whichever it is (tasks.md, "Real engines' verdicts"), and the fixture's, the harness's own
 /// engine, must be 0.
 /// </summary>
+/// <remarks>
+/// The command reads the committed vehicle configuration and world, and the engine's pin file, from the repository it
+/// runs in. The fixture's rows run it in process with <see cref="RepoPaths.Root"/> as that repository
+/// (<see cref="SimcoreCli.RunInProcess(string[])"/>, tasks.md T134), Bepu's in a child process given Bepu's vector pin.
+/// </remarks>
 public sealed partial class VehiclesAllocationCommandTests
 {
     /// <summary>Bepu's server vector pin.</summary>
@@ -44,7 +49,7 @@ public sealed partial class VehiclesAllocationCommandTests
 
     /// <summary>
     /// The fixture's evidence: Given the fixture engine with no fault, When <c>simcore vehicles allocation --engine
-    /// fixture</c> runs in a child process, Then it exits 0 and prints exactly <c>fixture: 0 bytes over 1000 steps of
+    /// fixture</c> runs, Then it exits 0 and prints exactly <c>fixture: 0 bytes over 1000 steps of
     /// steady-8 after 300 warm-up steps, 0 rejections</c>. A window that is not 0 is run once more, 015's one rerun, and
     /// the rerun must be.
     /// </summary>
@@ -52,10 +57,10 @@ public sealed partial class VehiclesAllocationCommandTests
     public void TheFixturesCountedWindowAllocatesNothing()
     {
         const string Expected = "fixture: 0 bytes over 1000 steps of steady-8 after 300 warm-up steps, 0 rejections";
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("vehicles", "allocation", "--engine", "fixture");
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("vehicles", "allocation", "--engine", "fixture");
         if (exit != 0 || Lines(stdout) is not [Expected])
         {
-            (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("vehicles", "allocation", "--engine", "fixture");
+            (exit, stdout, stderr) = SimcoreCli.RunInProcess("vehicles", "allocation", "--engine", "fixture");
         }
 
         Assert.True(exit == 0, $"vehicles allocation --engine fixture exited {exit}, not 0, twice; stdout: {stdout}; stderr: {stderr}");
@@ -84,13 +89,13 @@ public sealed partial class VehiclesAllocationCommandTests
     /// <summary>
     /// A step fault ends the run: Given the fixture with <c>--fault non-finite-velocity</c>, whose first step of a world of
     /// more than four vehicles faults, When <c>simcore vehicles allocation --engine fixture --fault non-finite-velocity</c>
-    /// runs in a child process, Then it exits 1 and prints exactly <c>fixture: steady-8 step 1 faulted: NonFinite at
+    /// runs, Then it exits 1 and prints exactly <c>fixture: steady-8 step 1 faulted: NonFinite at
     /// vehicles[0].linearVelocity.y</c> and no count.
     /// </summary>
     [Fact]
     public void AStepFaultPrintsTheFaultedStepAndExitsOne()
     {
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("vehicles", "allocation", "--engine", "fixture", "--fault", "non-finite-velocity");
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("vehicles", "allocation", "--engine", "fixture", "--fault", "non-finite-velocity");
 
         Assert.True(exit == 1, $"vehicles allocation --fault non-finite-velocity exited {exit}, not 1; stdout: {stdout}; stderr: {stderr}");
         Assert.Equal("fixture: steady-8 step 1 faulted: NonFinite at vehicles[0].linearVelocity.y", Assert.Single(Lines(stdout)));
@@ -98,7 +103,7 @@ public sealed partial class VehiclesAllocationCommandTests
 
     /// <summary>
     /// A count that cannot run: Given a counted window under 1 step, a negative warm-up, no vehicle, or more vehicles than
-    /// the committed <c>vehicles.maxVehicles</c> (64), When <c>simcore vehicles allocation</c> runs in a child process, Then
+    /// the committed <c>vehicles.maxVehicles</c> (64), When <c>simcore vehicles allocation</c> runs, Then
     /// it exits 2, prints nothing on stdout, and stderr has a <c>vehicles allocation: </c> line naming the problem and no
     /// exception.
     /// </summary>
@@ -108,7 +113,7 @@ public sealed partial class VehiclesAllocationCommandTests
     {
         string[] args = ["vehicles", "allocation", .. options];
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(args);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(args);
 
         var label = $"simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
@@ -118,14 +123,70 @@ public sealed partial class VehiclesAllocationCommandTests
     }
 
     /// <summary>
-    /// An engine the catalog does not name: Given <c>--engine no-such-engine</c>, When <c>simcore vehicles allocation</c> runs
-    /// in a child process, Then it exits 2 and prints nothing on stdout, and stderr has the parse error every
+    /// Rows of <see cref="ASteadyStateInputThatCannotBeReadExitsTwo"/>: what the repository copy lacks, and the stderr line,
+    /// exactly, or as the line's start when it ends with <c>…</c> (<c>&lt;copy&gt;</c> standing for the copy).
+    /// </summary>
+    public static TheoryData<string, string> UnreadableSteadyStateInputs => new()
+    {
+        { "config-invalid", "vehicles allocation: the configuration simcore/vehicles/config/default.json is invalid or has no vehicles section" },
+        { "content-missing", "vehicles allocation: content <copy>/simcore/vehicles/content: …" },
+        { "vehicle-world-missing", "vehicles allocation: the collision file simcore/vehicles/content/vehicle-world.mmcd does not exist" },
+    };
+
+    /// <summary>
+    /// The steady-state source's inputs, which <c>vehicles allocation</c> and <c>vehicles lockcount</c> read from the
+    /// repository (tasks.md T134, in process with a copy of the repository as the one it reads): Given a copy whose vehicle
+    /// configuration is an empty JSON object, whose vehicle content folder is gone, or whose content folder holds 015's test
+    /// world in place of the vehicle world, When <c>vehicles allocation --engine fixture</c> runs, Then it exits 2, prints
+    /// nothing on stdout and prints the row's line on stderr.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UnreadableSteadyStateInputs))]
+    public void ASteadyStateInputThatCannotBeReadExitsTwo(string caseName, string line)
+    {
+        using var copy = RepositoryCopies.Create("allocation-" + caseName);
+        var content = copy.Combine("simcore", "vehicles", "content");
+        switch (caseName)
+        {
+            case "config-invalid":
+                File.WriteAllText(copy.Combine("simcore", "vehicles", "config", "default.json"), "{}\n");
+                break;
+            case "content-missing":
+                Directory.Delete(content, recursive: true);
+                break;
+            case "vehicle-world-missing":
+                File.Delete(Path.Combine(content, "vehicle-world.mmcd"));
+                File.WriteAllBytes(Path.Combine(content, "test-world.mmcd"), RepoPaths.ReadAllBytes("simcore", "content", "test-world.mmcd"));
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown row.");
+        }
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(copy.Path, "vehicles", "allocation", "--engine", "fixture");
+
+        var label = $"{caseName}: vehicles allocation (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.Equal(string.Empty, stdout);
+        var expected = line.Replace("<copy>", copy.Path, StringComparison.Ordinal);
+        if (expected.EndsWith('…'))
+        {
+            Assert.Contains(stderr.Split('\n'), l => l.StartsWith(expected[..^1], StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Contains(expected, stderr.Split('\n'));
+        }
+    }
+
+    /// <summary>
+    /// An engine the catalog does not name: Given <c>--engine no-such-engine</c>, When <c>simcore vehicles allocation</c> runs,
+    /// Then it exits 2 and prints nothing on stdout, and stderr has the parse error every
     /// <c>vehicles</c> command's <c>--engine</c> gives, naming the value and the catalog's engines, and no exception.
     /// </summary>
     [Fact]
     public void AnEngineTheCatalogDoesNotNameExitsTwo()
     {
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("vehicles", "allocation", "--engine", "no-such-engine");
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("vehicles", "allocation", "--engine", "no-such-engine");
 
         Assert.True(exit == 2, $"vehicles allocation --engine no-such-engine exited {exit}, not 2; stdout: {stdout}; stderr: {stderr}");
         Assert.Equal(string.Empty, stdout);

@@ -287,6 +287,86 @@ public sealed partial class ManagedLockCheckTests
     }
 
     /// <summary>
+    /// Rows of <see cref="LockcountRunsInProcess"/>: the arguments after <c>vehicles lockcount</c>, the exit code, the
+    /// exact stdout lines, and the one stderr line the row's refusal prints (empty for none).
+    /// </summary>
+    public static TheoryData<string[], int, string[], string> InProcessRuns => new()
+    {
+        {
+            ["--engine", "fixture", "--steps", "10", "--warmup", "5", "--vehicles", "1"],
+            0, ["fixture: 0 lock calls over 10 steps of steady-1 after 5 warm-up steps, 0 rejections"], string.Empty
+        },
+        {
+            ["--engine", "fixture", "--fault", "non-finite-velocity", "--steps", "10", "--warmup", "5"],
+            1, ["fixture: steady-8 step 1 faulted: NonFinite at vehicles[0].linearVelocity.y"], string.Empty
+        },
+        {
+            ["--engine", "fixture", "--fault", "non-finite-velocity", "--steps", "10", "--warmup", "0"],
+            1, ["fixture: steady-8 step 1 faulted: NonFinite at vehicles[0].linearVelocity.y"], string.Empty
+        },
+        {
+            ["--engine", "fixture", "--steps", "0"],
+            2, [], "vehicles lockcount: --steps 0, --warmup 300, --vehicles 8: the counted steps and the vehicles must be at least 1 and the warm-up steps at least 0"
+        },
+        {
+            ["--engine", "fixture", "--vehicles", "65"],
+            2, [], "vehicles lockcount: --vehicles 65: more than vehicles.maxVehicles (64)"
+        },
+        { ["--engine", "rapier"], 2, [], EngineCatalog.RapierNotBuilt },
+        { ["--engine", "jolt"], 2, [], EngineCatalog.JoltNotBuilt },
+    };
+
+    /// <summary>
+    /// <c>simcore vehicles lockcount</c> run in process with the repository root as its repository (tasks.md T134), the
+    /// window <see cref="TheFixtureEngineTakesNoLockOver1000Steps"/> counts in a child process, here short: Given the
+    /// fixture, When the command runs with the row's arguments, Then it exits with the row's code and prints exactly the
+    /// row's lines: a window of 10 counted steps of <c>steady-1</c> after 5 warm-up steps with no lock (exit 0); with
+    /// <c>--fault non-finite-velocity</c>, whose first step of <c>steady-8</c> faults, the faulted step's line and no count,
+    /// whether the fault comes in the warm-up or, with no warm-up, in the counted window (exit 1); and, with nothing on
+    /// stdout, the refusal of a counted window under 1 step, of more vehicles than the committed
+    /// <c>vehicles.maxVehicles</c>, and of an engine that is not built (exit 2).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(InProcessRuns))]
+    public void LockcountRunsInProcess(string[] options, int expectedExit, string[] expectedStdout, string expectedStderr)
+    {
+        string[] args = ["vehicles", "lockcount", .. options];
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(args);
+
+        var label = $"simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == expectedExit, $"{label}: exit {exit}, not {expectedExit}");
+        Assert.Equal(expectedStdout, Lines(stdout));
+        if (expectedStderr.Length > 0)
+        {
+            Assert.Contains(expectedStderr, stderr.Split('\n'));
+        }
+
+        Assert.DoesNotContain("Exception", stderr, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// A pin file the command cannot read (tasks.md T134): Given a copy of the repository without
+    /// <c>simcore/vehicles/engines/fixture.json</c>, When <c>simcore vehicles lockcount --engine fixture</c> runs in process
+    /// in that copy, Then it exits 2, prints nothing on stdout, and stderr has one <c>vehicles lockcount: fixture: </c> line
+    /// naming the pin file's path.
+    /// </summary>
+    [Fact]
+    public void LockcountWithoutAPinFileExitsTwo()
+    {
+        using var copy = RepositoryCopies.Create("lockcount-no-pin");
+        var pin = copy.Combine("simcore", "vehicles", "engines", "fixture.json");
+        File.Delete(pin);
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(copy.Path, "vehicles", "lockcount", "--engine", "fixture");
+
+        Assert.True(exit == 2, $"vehicles lockcount --engine fixture without a pin file exited {exit}, not 2; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(string.Empty, stdout);
+        var line = Assert.Single(stderr.Split('\n'), l => l.StartsWith("vehicles lockcount: fixture: ", StringComparison.Ordinal));
+        Assert.Contains(pin, line, StringComparison.Ordinal);
+    }
+
+    /// <summary>
     /// The static site list, the evidence beside Bepu's counted window: Given Bepu's pinned <c>BepuPhysics.dll</c> and
     /// <c>BepuUtilities.dll</c>, When <c>BepuLockSites</c> scans them, Then the list names the <c>lock</c> in
     /// <c>ConstraintRemover.RemoveConstraintsFromTypeBatch</c> (<c>System.Threading.Monitor.Enter</c>, in

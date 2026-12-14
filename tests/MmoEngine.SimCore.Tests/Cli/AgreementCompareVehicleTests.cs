@@ -28,9 +28,8 @@ namespace MmoEngine.SimCore.Tests.Cli;
 /// <c>simcore/vehicles/</c> streams, content, configuration and selection configuration read-only, so the tests are
 /// parallel-safe and rerun-safe. The <c>--engine</c> commands, and <c>agreement compare</c> on a version 2 work
 /// directory, read the engine's pin file and identity inputs from the repository in their working directory
-/// (plan.md, the T044 decision), so every command runs in a child process through
-/// <see cref="SimcoreCli.RunInFreshProcess(string[])"/>, whose working directory is <see cref="RepoPaths.Root"/>,
-/// which it only reads: every path it is given is absolute, and it writes only under the temporary directory. With <c>--modes aot</c> the required builds are <c>node-aot</c> and
+/// (plan.md, the T044 decision), so every command runs in process with <see cref="RepoPaths.Root"/> as the
+/// repository it reads (<see cref="SimcoreCli.RunInProcess(string[])"/>, tasks.md T134), which it only reads: every path it is given is absolute, and it writes only under the temporary directory. With <c>--modes aot</c> the required builds are <c>node-aot</c> and
 /// <c>chromium-worker-aot</c>; each stands in for a WebAssembly build as a folder holding a copy of every file of
 /// <c>server/</c> (records, windows and table results), with the files a test replaces. A perturbed build's records
 /// are <c>StreamRunner.Run(stream, collision, fixture factory, perturbStep)</c>, and a reset fault's window is
@@ -127,7 +126,7 @@ public sealed class AgreementCompareVehicleTests
         Assert.True(buildBits == oneUlpUp, $"the perturbed {VehiclePositionX} of {stream} is 0x{buildBits:X8}, not 0x{oneUlpUp:X8}, one ulp up from the server's 0x{serverBits:X8}");
         var report = ExpectedReport(work, NodeAot, stream);
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
         Assert.True(exit == 1, $"simcore agreement compare exited {exit}, expected 1; stdout: {stdout}; stderr: {stderr}");
         var lines = Lines(stdout);
@@ -191,7 +190,7 @@ public sealed class AgreementCompareVehicleTests
         WriteBuild(work, NodeAot, records: new() { [FlatAccel30] = Replaced(serverFile, server, at, changed) });
         WriteBuild(work, ChromiumWorkerAot);
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
         Assert.True(exit == 1, $"simcore agreement compare exited {exit}, expected 1; stdout: {stdout}; stderr: {stderr}");
         string[] expected =
@@ -252,7 +251,7 @@ public sealed class AgreementCompareVehicleTests
         WriteBuild(work, ChromiumWorkerAot);
         var streamCount = Totals(work).Streams;
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
         Assert.True(exit == 1, $"simcore agreement compare exited {exit}, expected 1; stdout: {stdout}; stderr: {stderr}");
         var lines = Lines(stdout);
@@ -268,6 +267,92 @@ public sealed class AgreementCompareVehicleTests
         var nodeAot = BuildEntry(ReadJson(work.Combine("report", "agreement.json")), NodeAot);
         Assert.Equal("Diverged", Text(nodeAot, "status", NodeAot));
         Assert.Empty(Entries(nodeAot, "diverged", NodeAot));
+    }
+
+    /// <summary>
+    /// Rows of <see cref="EachMalformedBuildWindowsFileIsResetDivergedAtItsWindow"/>: how <c>node-aot</c>'s
+    /// <c>flat-accel-30hz.windows</c> differs from the server's.
+    /// </summary>
+    public static TheoryData<string> MalformedBuildWindows => ["missing", "error-file", "last-window-missing", "last-window-longer", "extra-window"];
+
+    /// <summary>
+    /// US2 scenario 4 (a browser restart that does not equal the server is <c>ResetDiverged</c>; a malformed windows file is
+    /// never a match; tasks.md T134): Given a version 2 work directory whose <c>node-aot</c> build equals the server except
+    /// for its <c>flat-accel-30hz.windows</c>, which is the row's: missing; present beside its error file; the server's
+    /// without its last window; the server's with one more record in its last window, a copy of its last record; or the
+    /// server's with its last window repeated; and whose <c>chromium-worker-aot</c> equals the server, When <c>agreement
+    /// compare</c> runs, Then it exits 1 and its one reset line is exactly <c>RESET DIVERGED stream flat-accel-30hz, build
+    /// node-aot, restart step &lt;r&gt;, first differing step &lt;s&gt;</c>: for a missing file or one beside its error file,
+    /// the first window's start and first record's step; for a missing last window, the last window's start and its first
+    /// record's step; for a longer last window, its start and the step after its last record; and for a repeated window,
+    /// the repeat's start and the step after it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(MalformedBuildWindows))]
+    public void EachMalformedBuildWindowsFileIsResetDivergedAtItsWindow(string row)
+    {
+        using var work = PrepareAot();
+        var serverWindowsFile = File.ReadAllBytes(work.Combine("server", FlatAccel30 + ".windows"));
+        var server = Windows(serverWindowsFile, "server/" + FlatAccel30 + ".windows");
+        var first = server[0];
+        var last = server[^1];
+        var lastBytes = WindowBytes(last.StartStep, last.Records.Select(r => r.Bytes).ToList());
+        var withoutLast = serverWindowsFile.AsSpan(0, serverWindowsFile.Length - lastBytes.Length).ToArray();
+        Assert.Equal(lastBytes, serverWindowsFile.AsSpan(withoutLast.Length).ToArray());
+        (byte[]? Windows, uint RestartStep, uint FirstDiffering) expected = row switch
+        {
+            "missing" or "error-file" => (null, first.StartStep, first.Records[0].Step),
+            "last-window-missing" => (withoutLast, last.StartStep, last.Records[0].Step),
+            "last-window-longer" => (
+                [.. withoutLast, .. WindowBytes(last.StartStep, [.. last.Records.Select(r => r.Bytes), last.Records[^1].Bytes])],
+                last.StartStep,
+                last.Records[^1].Step + 1u),
+            "extra-window" => ([.. serverWindowsFile, .. lastBytes], last.StartStep, last.StartStep + 1u),
+            _ => throw new ArgumentOutOfRangeException(nameof(row), row, "Unknown row."),
+        };
+        if (expected.Windows is { } windows)
+        {
+            WriteBuild(work, NodeAot, windows: new() { [FlatAccel30] = windows });
+        }
+        else
+        {
+            WriteBuild(work, NodeAot);
+            var built = work.Combine(NodeAot, FlatAccel30 + ".windows");
+            if (row == "missing")
+            {
+                File.Delete(built);
+            }
+            else
+            {
+                File.WriteAllText(work.Combine(NodeAot, FlatAccel30 + ".windows.error.txt"), "the runner stopped\n");
+            }
+        }
+
+        WriteBuild(work, ChromiumWorkerAot);
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
+
+        Assert.True(exit == 1, $"{row}: simcore agreement compare exited {exit}, expected 1; stdout: {stdout}; stderr: {stderr}");
+        var reset = Assert.Single(Lines(stdout), line => line.StartsWith("RESET DIVERGED ", StringComparison.Ordinal));
+        Assert.Equal(
+            $"RESET DIVERGED stream {FlatAccel30}, build {NodeAot}, restart step {expected.RestartStep}, first differing step {expected.FirstDiffering}",
+            reset);
+    }
+
+    /// <summary>One window's bytes: <c>u32 startStep | u32 recordCount | records</c>.</summary>
+    private static byte[] WindowBytes(uint startStep, IReadOnlyList<byte[]> records)
+    {
+        var bytes = new byte[8 + records.Sum(r => r.Length)];
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes, startStep);
+        BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(4), (uint)records.Count);
+        var offset = 8;
+        foreach (var record in records)
+        {
+            record.CopyTo(bytes, offset);
+            offset += record.Length;
+        }
+
+        return bytes;
     }
 
     /// <summary>
@@ -297,7 +382,7 @@ public sealed class AgreementCompareVehicleTests
         WriteBuild(work, ChromiumWorkerAot);
         var streamCount = Totals(work).Streams;
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
         var label = $"{strayBytes} stray bytes";
         Assert.True(exit == 1, $"{label}: simcore agreement compare exited {exit}, expected 1; stdout: {stdout}; stderr: {stderr}");
@@ -369,7 +454,7 @@ public sealed class AgreementCompareVehicleTests
         WriteBuild(work, NodeAot, records: new() { [CharactersAndVehicles] = records });
         WriteBuild(work, ChromiumWorkerAot);
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path, "--compare", "v1-part");
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path, "--compare", "v1-part");
 
         var lines = Lines(stdout);
         if (caseName == "vehicle-only")
@@ -378,7 +463,7 @@ public sealed class AgreementCompareVehicleTests
             Assert.DoesNotContain(lines, line => line.StartsWith("DIVERGED ", StringComparison.Ordinal));
             Assert.Equal("agreement: match", lines[^1]);
 
-            var (fullExit, fullStdout, fullStderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+            var (fullExit, fullStdout, fullStderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
             Assert.True(fullExit == 1, $"{caseName}: agreement compare (full) exited {fullExit}, expected 1; stdout: {fullStdout}; stderr: {fullStderr}");
             var fullLines = Lines(fullStdout);
@@ -405,7 +490,7 @@ public sealed class AgreementCompareVehicleTests
         try
         {
             var work = root.Combine("work");
-            var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
+            var (exit, stdout, stderr) = SimcoreCli.RunInProcess(
                 "agreement", "prepare",
                 "--engine", EngineCatalog.Fixture,
                 "--modes", "aot",

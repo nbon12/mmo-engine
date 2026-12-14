@@ -8,7 +8,8 @@ using MmoEngine.SimCore.Vehicles.Server;
 namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 
 /// <summary>
-/// The in-process agreement runner and <c>simcore agreement run-build</c>, which is that runner in a child process, on a
+/// The in-process agreement runner and <c>simcore agreement run-build</c>, the command that runs that runner (the
+/// selection run starts it as a child process), on a
 /// work directory that cannot run (FR-021: a failure is recorded with its reason and the selection run continues;
 /// contracts/selection-report.md, phase 7: "A child that fails makes the builds of its work directory <c>NotRun</c> with
 /// its last message"; contracts/vehicles-cli.md#vehicles-select-run, <c>agreement run-build</c>'s exit 2). A work
@@ -20,9 +21,10 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Selection;
 /// </summary>
 /// <remarks>
 /// Each row prepares its own fixture work directory of <c>flat-accel-30hz</c> alone, <c>agreement prepare --engine
-/// fixture --seeds none</c> in a fresh process whose working directory is the repository, which it only reads, into a
-/// unique <see cref="TempDirectories"/> directory, then breaks one file of it, or plants an earlier run's files in a
-/// build folder. The fixture needs no vector pin.
+/// fixture --seeds none</c> run in process with the repository as the one it reads (<see cref="SimcoreCli.RunInProcess(string[])"/>,
+/// tasks.md T134), which it only reads, into a unique <see cref="TempDirectories"/> directory, then breaks one file of
+/// it, or plants an earlier run's files in a build folder; the commands the rows run, run in process the same way. The
+/// fixture needs no vector pin.
 /// </remarks>
 public sealed class InProcessAgreementRunnerTests
 {
@@ -62,7 +64,7 @@ public sealed class InProcessAgreementRunnerTests
     /// then <c>node-aot</c> of it, Then no exception escapes, both builds are not run with the same reason, which starts
     /// <c>the in-process runner could not run the work directory: </c> and names the missing file (<c>flat-accel-30hz.mmrs</c>)
     /// or is <c>server/flat-accel-30hz.windows: the window restarted at step &lt;s&gt; does not hold &lt;n&gt; whole
-    /// records</c> for the last window's start and count; and When <c>simcore agreement run-build --work &lt;it&gt; --build node-interp</c> runs in a fresh process, Then it
+    /// records</c> for the last window's start and count; and When <c>simcore agreement run-build --work &lt;it&gt; --build node-interp</c> runs, Then it
     /// exits 2 with nothing on stdout and one <c>agreement run-build: node-interp: </c> line on stderr holding the same
     /// message, and no unhandled exception.
     /// </summary>
@@ -106,7 +108,7 @@ public sealed class InProcessAgreementRunnerTests
 
         Assert.Equal(first.Reason, second.Reason);
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "run-build", "--work", work, "--build", "node-interp");
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "run-build", "--work", work, "--build", "node-interp");
 
         Assert.True(exit == 2, $"{caseName}: agreement run-build exited {exit}, not 2; stdout: {stdout}; stderr: {stderr}");
         Assert.Equal(string.Empty, stdout);
@@ -129,8 +131,8 @@ public sealed class InProcessAgreementRunnerTests
     /// folder holds exactly <c>flat-accel-30hz.records</c>, <c>flat-accel-30hz.windows</c> and <c>tables.bin</c>, no error
     /// file and no <c>.tmp</c> file, each byte for byte a clean run's; the reader opened before the run still reads the
     /// truncated bytes, so the records were renamed into place, never written over in place; and <c>simcore agreement
-    /// compare --work &lt;it&gt; --require &lt;the build&gt;</c>, in a fresh process whose working directory is the
-    /// repository (it computes the fixture's identity from there), exits 0 printing <c>agreement: match</c>.
+    /// compare --work &lt;it&gt; --require &lt;the build&gt;</c>, run in the repository (it computes the fixture's identity
+    /// from there), exits 0 printing <c>agreement: match</c>.
     /// </summary>
     [Theory]
     [MemberData(nameof(RerunPaths))]
@@ -178,7 +180,7 @@ public sealed class InProcessAgreementRunnerTests
             Assert.True(bytes.AsSpan().SequenceEqual(after[name]), $"{path}: {build}/{name} is not a clean run's bytes");
         }
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work, "--require", build);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work, "--require", build);
         Assert.True(exit == 0, $"{path}: agreement compare --require {build} exited {exit}; stdout: {stdout}; stderr: {stderr}");
         Assert.Contains("agreement: match", stdout.Split('\n'));
     }
@@ -279,7 +281,7 @@ public sealed class InProcessAgreementRunnerTests
         }
 
         var work = directory.Combine("work");
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(
             "agreement", "prepare", "--engine", EngineCatalog.Fixture, "--work", work, "--streams", streams, "--seeds", "none");
         Assert.True(exit == 0, $"agreement prepare --engine fixture --seeds none exited {exit}; stdout: {stdout}; stderr: {stderr}");
         return work;

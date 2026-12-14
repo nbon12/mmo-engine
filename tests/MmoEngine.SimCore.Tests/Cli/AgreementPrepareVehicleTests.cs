@@ -28,9 +28,9 @@ namespace MmoEngine.SimCore.Tests.Cli;
 /// <c>simcore/</c> files, through <see cref="WorkDirectories"/>), which the CLI opens read-only, so the tests are
 /// parallel-safe and rerun-safe and never write under <c>simcore/</c>. The <c>--engine</c> commands, and
 /// <c>agreement compare</c> on a version 2 work directory, read the engine's pin file and identity inputs from the
-/// repository in their working directory (plan.md, the T044 decision), so they run in child processes through
-/// <see cref="SimcoreCli.RunInFreshProcess(string[])"/>, whose working directory is <see cref="RepoPaths.Root"/>,
-/// which they only read: every path they are given is absolute. 015's own work directory is prepared and compared
+/// repository they run in (plan.md, the T044 decision), so they run in process with <see cref="RepoPaths.Root"/> as
+/// that repository (<see cref="SimcoreCli.RunInProcess(string[])"/>, tasks.md T134), which they only read: every path
+/// they are given is absolute. 015's own work directory is prepared and compared
 /// in process, as 015's tests do. A build is stood in for by a folder holding a
 /// copy of every file of <c>server/</c>. The fixture engine's identity and server factory come from the engine
 /// catalog over the committed pin file. Output is split on <c>\n</c>; one trailing line break ends the last line.
@@ -155,7 +155,7 @@ public sealed class AgreementPrepareVehicleTests
         using var directory = TempDirectories.Create("agreement-prepare-vehicles");
         var work = directory.Combine("work");
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(PrepareArgs(work, "1-50"));
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(PrepareArgs(work, "1-50"));
 
         Assert.True(exit == 0, $"agreement prepare --engine fixture --seeds 1-50 exited {exit}, expected 0; stdout: {stdout}; stderr: {stderr}");
         var manifest = ReadJson(Path.Combine(work, ManifestFile));
@@ -231,7 +231,7 @@ public sealed class AgreementPrepareVehicleTests
         using var directory = TempDirectories.Create("agreement-prepare-fault");
         var work = directory.Combine("work");
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(PrepareArgs(work, "1", fault: fault, engine: engine));
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(PrepareArgs(work, "1", fault: fault, engine: engine));
 
         var label = $"--engine {engine} --fault {fault}";
         if (step < 0)
@@ -302,7 +302,7 @@ public sealed class AgreementPrepareVehicleTests
         using var directory = TempDirectories.Create("agreement-prepare-modes");
         var work = directory.Combine("work");
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(PrepareArgs(work, "1", modes: modes));
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(PrepareArgs(work, "1", modes: modes));
 
         if (expected.Length == 0)
         {
@@ -342,7 +342,7 @@ public sealed class AgreementPrepareVehicleTests
 
         var (streams, steps) = Totals(work);
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
         Assert.True(exit == 0, $"--modes {modes}: agreement compare exited {exit}, expected 0; stdout: {stdout}; stderr: {stderr}");
         var lines = Lines(stdout);
@@ -357,14 +357,14 @@ public sealed class AgreementPrepareVehicleTests
         Assert.Equal(builds, Entries(agreement, "builds", "agreement.json").Select(entry => Text(entry, "build", "a build")));
 
         Directory.Delete(work.Combine(builds[^1]), recursive: true);
-        var (missingExit, missingStdout, missingStderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+        var (missingExit, missingStdout, missingStderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
         Assert.True(missingExit == 2, $"--modes {modes} without {builds[^1]}: compare exited {missingExit}, expected 2; stdout: {missingStdout}; stderr: {missingStderr}");
         var missingLines = Lines(missingStdout);
         Assert.Contains($"{builds[^1]}: not run", missingLines);
         Assert.Equal($"agreement: cannot run: required build {builds[^1]} did not run", missingLines[^1]);
 
-        var (requireExit, requireStdout, requireStderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path, "--require", "node-interp");
+        var (requireExit, requireStdout, requireStderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path, "--require", "node-interp");
 
         Assert.True(requireExit == 2, $"--modes {modes} --require node-interp: compare exited {requireExit}, expected 2; stdout: {requireStdout}; stderr: {requireStderr}");
         Assert.Equal(
@@ -459,7 +459,7 @@ public sealed class AgreementPrepareVehicleTests
 
         File.WriteAllText(manifestPath, manifest.ToJsonString());
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
         if (detail.Length == 0)
         {
@@ -585,7 +585,7 @@ public sealed class AgreementPrepareVehicleTests
                 throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown row.");
         }
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(PrepareArgs(work, "1", streams: streams, content: content));
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(PrepareArgs(work, "1", streams: streams, content: content));
 
         Assert.True(exit == 2, $"{caseName}: agreement prepare exited {exit}, expected 2; stdout: {stdout}; stderr: {stderr}");
         Assert.Equal([expected], Lines(stderr).Where(line => line.StartsWith(PrepareLine, StringComparison.Ordinal)));
@@ -615,7 +615,7 @@ public sealed class AgreementPrepareVehicleTests
         File.WriteAllBytes(Path.Combine(content, "vehicle-world.mmcd"), VehicleWorldFile());
         File.WriteAllBytes(Path.Combine(content, "test-world.mmcd"), RepoPaths.ReadAllBytes("simcore", "content", "test-world.mmcd"));
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(PrepareArgs(work, "none", streams: streams, content: content));
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(PrepareArgs(work, "none", streams: streams, content: content));
 
         Assert.True(exit == 2, $"agreement prepare exited {exit}, expected 2; stdout: {stdout}; stderr: {stderr}");
         Assert.DoesNotContain("Unhandled exception", stderr, StringComparison.Ordinal);
@@ -828,6 +828,142 @@ public sealed class AgreementPrepareVehicleTests
     }
 
     /// <summary>
+    /// Rows of <see cref="APrepareThatCannotRunExitsTwoAndWritesNothing"/>: the case, and the stderr line it must print
+    /// (<c>&lt;dir&gt;</c> standing for the row's temporary directory), exactly, or as the line's start when it ends with
+    /// <c>…</c>.
+    /// </summary>
+    public static TheoryData<string, string> RefusedPrepares => new()
+    {
+        { "work-is-a-file", "agreement prepare: --work <dir>/work: the path is a file, not a directory" },
+        { "seeds-not-a-range", "agreement prepare: --seeds abc: give <first>-<last>, one number or none, with 1 <= first <= last <= 999" },
+        { "engine-not-built", EngineCatalog.RapierNotBuilt },
+        { "streams-missing", "agreement prepare: --streams <dir>/no-streams: the directory does not exist" },
+        { "content-missing", "agreement prepare: content <dir>/no-content: …" },
+        { "config-invalid", "agreement prepare: the configuration <dir>/config.json is invalid" },
+        { "selection-config-invalid", "agreement prepare: <dir>/selection.json: …" },
+        { "stream-named-as-generated", "agreement prepare: --streams <dir>/streams: vseed-001.mmrs: the stream name vseed-001 is also the name of a stream --seeds 1 generates" },
+        { "modes-without-engine", "agreement prepare: --modes aot: --modes takes --engine; a work directory prepared without --engine has 015's builds" },
+        { "selection-config-without-engine", "agreement prepare: --selection-config <dir>/selection.json: --selection-config takes --engine" },
+    };
+
+    /// <summary>
+    /// contracts/vehicles-cli.md#changed-015-commands (<c>agreement prepare --engine</c> refuses before anything is written,
+    /// exit 2; tasks.md T134, run in process with the repository as the one it reads): Given the row's input, a
+    /// <c>--work</c> that is a file, a <c>--seeds</c> that is not a range, an engine that is not built, a <c>--streams</c> or
+    /// <c>--content</c> folder that does not exist, a configuration or selection configuration that is not valid (an empty
+    /// JSON object), a committed stream named as a stream <c>--seeds 1</c> generates, or, without <c>--engine</c>, a
+    /// <c>--modes</c> or <c>--selection-config</c>, which only <c>--engine</c> takes, When <c>agreement prepare</c> runs,
+    /// Then it exits 2, prints nothing on stdout, prints the row's line on stderr, and the work directory does not exist
+    /// (or, for the row whose <c>--work</c> is a file, is still that file).
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RefusedPrepares))]
+    public void APrepareThatCannotRunExitsTwoAndWritesNothing(string caseName, string line)
+    {
+        using var directory = TempDirectories.Create("agreement-prepare-refused");
+        var work = directory.Combine("work");
+        var streams = RepoPaths.Combine("simcore", "vehicles", "streams", EngineCatalog.Fixture);
+        string? content = null;
+        string[] extra = [];
+        var seeds = "none";
+        var engine = EngineCatalog.Fixture;
+        var withEngine = true;
+        switch (caseName)
+        {
+            case "work-is-a-file":
+                File.WriteAllText(work, "a file in the way\n");
+                break;
+            case "seeds-not-a-range":
+                seeds = "abc";
+                break;
+            case "engine-not-built":
+                engine = EngineCatalog.Rapier;
+                break;
+            case "streams-missing":
+                streams = directory.Combine("no-streams");
+                break;
+            case "content-missing":
+                content = directory.Combine("no-content");
+                break;
+            case "config-invalid":
+                File.WriteAllText(directory.Combine("config.json"), "{}\n");
+                extra = ["--config", directory.Combine("config.json")];
+                break;
+            case "selection-config-invalid":
+                File.WriteAllText(directory.Combine("selection.json"), "{}\n");
+                extra = ["--selection-config", directory.Combine("selection.json")];
+                break;
+            case "stream-named-as-generated":
+                streams = directory.Combine("streams");
+                Directory.CreateDirectory(streams);
+                var committed = RepoPaths.ReadAllBytes("simcore", "vehicles", "streams", EngineCatalog.Fixture, FlatAccel30 + ".mmrs");
+                File.WriteAllBytes(Path.Combine(streams, FlatAccel30 + ".mmrs"), committed);
+                File.WriteAllBytes(Path.Combine(streams, "vseed-001.mmrs"), committed);
+                seeds = "1";
+                break;
+            case "modes-without-engine":
+                withEngine = false;
+                extra = ["--modes", "aot"];
+                break;
+            case "selection-config-without-engine":
+                withEngine = false;
+                extra = ["--selection-config", directory.Combine("selection.json")];
+                break;
+            default:
+                throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown row.");
+        }
+
+        // An option the row gives replaces PrepareArgs' value of it, so the row's value is the only one.
+        string[] args = withEngine
+            ? Replace(PrepareArgs(work, seeds, engine: engine, streams: streams, content: content), extra)
+            : ["agreement", "prepare", "--work", work, .. extra];
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(args);
+
+        var label = $"{caseName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.Equal(string.Empty, stdout);
+        var expected = line.Replace("<dir>", directory.Path, StringComparison.Ordinal);
+        if (expected.EndsWith('…'))
+        {
+            Assert.Contains(stderr.Split('\n'), l => l.StartsWith(expected[..^1], StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Contains(expected, stderr.Split('\n'));
+        }
+
+        if (caseName == "work-is-a-file")
+        {
+            Assert.Equal("a file in the way\n", File.ReadAllText(work));
+        }
+        else
+        {
+            Assert.False(Directory.Exists(work) || File.Exists(work), $"{label}: {work} was written");
+        }
+    }
+
+    /// <summary><paramref name="args"/> with each option of <paramref name="options"/> (pairs of name and value) replacing its value.</summary>
+    private static string[] Replace(string[] args, string[] options)
+    {
+        var replaced = args.ToArray();
+        for (var o = 0; o < options.Length; o += 2)
+        {
+            var at = Array.IndexOf(replaced, options[o]);
+            if (at < 0)
+            {
+                replaced = [.. replaced, options[o], options[o + 1]];
+            }
+            else
+            {
+                replaced[at + 1] = options[o + 1];
+            }
+        }
+
+        return replaced;
+    }
+
+    /// <summary>
     /// The arguments of <c>simcore agreement prepare --engine &lt;engine&gt;</c>: <c>--work</c>, <c>--seeds</c>, then
     /// <c>--streams</c>, <c>--content</c>, <c>--config</c> and <c>--selection-config</c>, each the committed
     /// <c>simcore/vehicles/</c> path unless given, then <c>--modes</c> and <c>--fault</c> when given.
@@ -866,7 +1002,7 @@ public sealed class AgreementPrepareVehicleTests
         try
         {
             var work = root.Combine("work");
-            var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(PrepareArgs(work, seeds, modes: modes));
+            var (exit, stdout, stderr) = SimcoreCli.RunInProcess(PrepareArgs(work, seeds, modes: modes));
             Assert.True(exit == 0, $"agreement prepare --engine fixture --seeds {seeds} --modes {modes ?? "(default)"} exited {exit}, expected 0; stdout: {stdout}; stderr: {stderr}");
             return new PreparedWork(root, work);
         }

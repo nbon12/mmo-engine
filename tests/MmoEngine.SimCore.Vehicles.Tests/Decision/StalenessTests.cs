@@ -35,8 +35,8 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Decision;
 /// The record is written two-space indented with LF and a final newline, every other member as committed.
 /// </para>
 /// <para>
-/// The command recomputes the fingerprint from the repository it runs in, so it runs in a fresh child process whose
-/// working directory is the copy (<see cref="SimcoreCli.RunInFreshProcess(string, IReadOnlyDictionary{string, string}, string[])"/>).
+/// The command recomputes the fingerprint from the repository it runs in, so it runs in process with the copy as that
+/// repository (<see cref="SimcoreCli.RunInProcessAt"/>, tasks.md T134).
 /// <c>SimCoreVersion.VehicleRulesRevision</c> is a constant no file holds, so its row goes through the recomputation
 /// seam, the one API these tests call beyond the contracts, settled here (tasks.md T098, T102): in
 /// <c>MmoEngine.SimCore.Cli.Commands</c>, <c>internal static int VehiclesCommand.CheckStale(string? record, string
@@ -124,8 +124,6 @@ public sealed partial class StalenessTests
 
     private static readonly string[] CheckStaleCommand = ["vehicles", "decision", "check-stale"];
     private static readonly string[] GatePlanCommand = ["vehicles", "decision", "gate-plan"];
-
-    private static readonly IReadOnlyDictionary<string, string?> NoEnvironment = new Dictionary<string, string?>(StringComparer.Ordinal);
 
     /// <summary>The record as the copy holds it: two-space indentation, LF, strings with only the escapes JSON requires.</summary>
     private static readonly JsonSerializerOptions Indented = new()
@@ -718,9 +716,9 @@ public sealed partial class StalenessTests
         File.WriteAllText(path, text, Utf8);
     }
 
-    /// <summary><c>simcore &lt;args&gt;</c> in a fresh child process whose working directory is the copy.</summary>
+    /// <summary><c>simcore &lt;args&gt;</c> in process, with the copy as the repository it reads.</summary>
     private static (int Exit, string Stdout, string Stderr) RunInCopy(TempDirectory copy, string[] args) =>
-        SimcoreCli.RunInFreshProcess(copy.Path, NoEnvironment, args);
+        SimcoreCli.RunInProcessAt(copy.Path, args);
 
     /// <summary><c>check-stale</c> through <c>VehiclesCommand.CheckStale</c>, the recomputation seam, in process.</summary>
     private static (int Exit, string Stdout, string Stderr) CheckStaleThroughSeam(string record, string repositoryRoot, Func<string, InputFingerprint> recompute)

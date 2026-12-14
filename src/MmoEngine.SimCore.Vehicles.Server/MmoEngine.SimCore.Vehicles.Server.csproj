@@ -14,5 +14,8 @@
     <!-- SelectionConfigValidator builds the SelectionConfig record, which lives here so the checks can read it,
          through its internal SelectionConfig.FromLeaves (plan.md, the T071 decision). -->
     <InternalsVisibleTo Include="MmoEngine.SimCore.Vehicles.Selection" />
+    <!-- simcore, the CLI: vehicles checks runs US1 scenario 8's children from CommandContext.ChildSimcore through the internal
+         VehicleChecks.Run overload, which defaults to ReproducibilityCheck.RunningSimcore (tasks.md T134). -->
+    <InternalsVisibleTo Include="simcore" />
   </ItemGroup>
 </Project>

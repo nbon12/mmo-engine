@@ -124,7 +124,7 @@ internal static partial class VehiclesCommand
     /// <summary>
     /// The steady-state source's inputs that <c>vehicles lockcount</c> and <c>vehicles allocation</c> share: the committed
     /// vehicle configuration (valid, with a <c>vehicles</c> section whose <c>maxVehicles</c> holds <paramref name="vehicles"/>)
-    /// and the committed vehicle world. Each refusal prints a <c>&lt;<paramref name="command"/>&gt;: </c> line on
+    /// and the committed vehicle world, each under the repository root (<see cref="CommandContext.InRepository"/>). Each refusal prints a <c>&lt;<paramref name="command"/>&gt;: </c> line on
     /// <paramref name="stderr"/> and returns false.
     /// </summary>
     private static bool TryLoadSteadyStateInputs(
@@ -138,7 +138,7 @@ internal static partial class VehiclesCommand
         config = null;
         vehicleConfig = null;
         world = null;
-        var load = SimConfigJson.Load(StreamsCommand.DefaultVehicleConfig);
+        var load = SimConfigJson.Load(CommandContext.InRepository(StreamsCommand.DefaultVehicleConfig));
         var configErrors = load.Config is null ? load.Errors : SimConfigValidator.Errors(load.Config, load.VehicleConfig);
         if (configErrors.Count > 0 || load.Config is null || load.VehicleConfig is null)
         {
@@ -152,7 +152,7 @@ internal static partial class VehiclesCommand
             return false;
         }
 
-        if (!ContentFiles.TryLoadAll(StreamsCommand.DefaultVehicleContent, command, stderr, out var names, out var worlds))
+        if (!ContentFiles.TryLoadAll(CommandContext.InRepository(StreamsCommand.DefaultVehicleContent), command, stderr, out var names, out var worlds))
         {
             return false;
         }

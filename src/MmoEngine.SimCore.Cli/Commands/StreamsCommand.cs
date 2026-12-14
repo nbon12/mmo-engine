@@ -128,9 +128,9 @@ internal static class StreamsCommand
                     parse.GetValue(scenario),
                     parse.GetValue(all),
                     parse.GetValue(reason),
-                    parse.GetValue(output) ?? (engine is null ? DefaultStreams : VehicleStreams(engine)),
-                    parse.GetValue(recordContent) ?? (engine is null ? DefaultContent : DefaultVehicleContent),
-                    parse.GetValue(config) ?? (engine is null ? DefaultConfig : DefaultVehicleConfig),
+                    parse.GetValue(output) ?? (engine is null ? DefaultStreams : CommandContext.InRepository(VehicleStreams(engine))),
+                    parse.GetValue(recordContent) ?? (engine is null ? DefaultContent : CommandContext.InRepository(DefaultVehicleContent)),
+                    parse.GetValue(config) ?? (engine is null ? DefaultConfig : CommandContext.InRepository(DefaultVehicleConfig)),
                     engine,
                     parse.GetValue(recordFault)),
                 stdout,
@@ -154,8 +154,8 @@ internal static class StreamsCommand
         {
             var engine = parse.GetValue(verifyEngine);
             return Verify(
-                parse.GetValue(directory) ?? (engine is null ? DefaultStreams : VehicleStreams(engine)),
-                parse.GetValue(verifyContent) ?? (engine is null ? DefaultContent : DefaultVehicleContent),
+                parse.GetValue(directory) ?? (engine is null ? DefaultStreams : CommandContext.InRepository(VehicleStreams(engine))),
+                parse.GetValue(verifyContent) ?? (engine is null ? DefaultContent : CommandContext.InRepository(DefaultVehicleContent)),
                 engine,
                 parse.GetValue(verifyFault),
                 stdout,
@@ -853,7 +853,7 @@ internal static class StreamsCommand
         EngineIdentity committed;
         try
         {
-            committed = EngineCatalog.Identity(options.Engine!, Directory.GetCurrentDirectory());
+            committed = EngineCatalog.Identity(options.Engine!, CommandContext.RepositoryRoot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {
@@ -868,7 +868,7 @@ internal static class StreamsCommand
     /// <summary>
     /// The real paths <c>record</c>'s folder guards compare (<see cref="RealPath"/>): <c>--out</c>'s, 015's catalog
     /// <see cref="DefaultStreams"/>, the vehicle catalog <see cref="VehicleStreamsRoot"/> and each engine's folder of it,
-    /// the last three under the working directory. Resolved once, before anything is recorded or written.
+    /// the last three under the repository root (<see cref="CommandContext.InRepository"/>). Resolved once, before anything is recorded or written.
     /// </summary>
     private sealed record GuardedPaths(string Out, string DefaultStreams, string VehicleStreamsRoot, IReadOnlyDictionary<string, string> EngineFolders)
     {
@@ -877,9 +877,9 @@ internal static class StreamsCommand
         /// <exception cref="UnauthorizedAccessException">A component may not be read.</exception>
         public static GuardedPaths Resolve(string output) => new(
             RealPath(output),
-            RealPath(StreamsCommand.DefaultStreams),
-            RealPath(StreamsCommand.VehicleStreamsRoot),
-            EngineCatalog.Names.ToDictionary(engine => engine, engine => RealPath(VehicleStreams(engine)), StringComparer.Ordinal));
+            RealPath(CommandContext.InRepository(StreamsCommand.DefaultStreams)),
+            RealPath(CommandContext.InRepository(StreamsCommand.VehicleStreamsRoot)),
+            EngineCatalog.Names.ToDictionary(engine => engine, engine => RealPath(CommandContext.InRepository(VehicleStreams(engine))), StringComparer.Ordinal));
     }
 
     /// <summary>The most symbolic links <see cref="RealPath"/> follows for one path, the Linux kernel's own limit.</summary>
@@ -996,7 +996,7 @@ internal static class StreamsCommand
     {
         try
         {
-            engines = EngineCatalog.Create(engine, Directory.GetCurrentDirectory(), fault);
+            engines = EngineCatalog.Create(engine, CommandContext.RepositoryRoot, fault);
             return true;
         }
         catch (InvalidOperationException ex)

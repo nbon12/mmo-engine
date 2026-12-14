@@ -35,13 +35,17 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// &lt;p&gt; pass, &lt;f&gt; fail</c>, counting the lines above it, in the shape of 015's totals.
 /// </para>
 /// <para>
-/// Every command reads the repository in its working directory (the pin files and their identity inputs, as
-/// <c>vehicles identity</c> does; the default <c>simcore/vehicles/</c> paths), so each runs in a fresh child process
-/// (T012's <see cref="SimcoreCli.RunInFreshProcess(string, IReadOnlyDictionary{string, string}, string[])"/>) whose
-/// working directory is a temporary directory laid out as the repository: a copy of <c>simcore/</c> and of every
-/// committed pin file's identity inputs, read from the repository read-only, checked to give the repository's
-/// identities. Faulted streams are recorded into their own temporary directory, never committed. The unfaulted run
-/// over the fixture's committed streams (tasks.md T074) runs once for the class.
+/// Every command reads the repository it runs in (the pin files and their identity inputs, as <c>vehicles identity</c>
+/// does; the default <c>simcore/vehicles/</c> paths), so each runs in a temporary directory laid out as the repository: a
+/// copy of <c>simcore/</c> and of every committed pin file's identity inputs, read from the repository read-only, checked
+/// to give the repository's identities. A command runs in process with that layout as its repository
+/// (<see cref="SimcoreCli.RunInProcessAt"/>, tasks.md T134; US1 scenario 8's two children still run the shipped
+/// <c>simcore</c>), except where the row needs its own process: the faulted streams a row records with
+/// <c>streams record --all</c> and the checks over them, and a run given its own <c>TMPDIR</c>, run in a fresh child
+/// process whose working directory is the layout (T012's
+/// <see cref="SimcoreCli.RunInFreshProcess(string, IReadOnlyDictionary{string, string}, string[])"/>). Faulted streams
+/// are recorded into their own temporary directory, never committed. The unfaulted run over the fixture's committed
+/// streams (tasks.md T074) runs once for the class.
 /// </para>
 /// </remarks>
 public sealed partial class VehiclesChecksCommandTests
@@ -113,14 +117,14 @@ public sealed partial class VehiclesChecksCommandTests
     private static readonly Lazy<byte[]> WorldFile = new(VehicleRuns.ReadVehicleWorld);
 
     /// <summary>
-    /// <c>simcore vehicles checks --engine fixture</c> with every default, over the fixture's committed streams, in a
-    /// fresh process whose working directory is laid out as the repository: run once for the class, its layout
-    /// deleted once it exits.
+    /// <c>simcore vehicles checks --engine fixture</c> with every default, over the fixture's committed streams, in process
+    /// with a directory laid out as the repository as its repository: run once for the class, its layout deleted once it
+    /// returns.
     /// </summary>
     private static readonly Lazy<(int Exit, string Stdout, string Stderr)> Unfaulted = new(() =>
     {
         using var layout = RepositoryLayout("vehicles-checks");
-        return SimcoreCli.RunInFreshProcess(layout.Path, NoEnvironment, "vehicles", "checks", "--engine", Fixture);
+        return SimcoreCli.RunInProcessAt(layout.Path, "vehicles", "checks", "--engine", Fixture);
     });
 
     /// <summary>
@@ -274,7 +278,7 @@ public sealed partial class VehiclesChecksCommandTests
         var layoutBefore = Snapshot(layout.Path);
         var outputBefore = Snapshot(output.Path);
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(layout.Path, NoEnvironment, args);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(layout.Path, args);
 
         var label = $"simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
@@ -328,8 +332,8 @@ public sealed partial class VehiclesChecksCommandTests
 
         var report = parent.Combine("checks.txt");
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
-            layout.Path, NoEnvironment, "vehicles", "checks", "--engine", Fixture, "--streams", streams, "--out", report);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(
+            layout.Path, "vehicles", "checks", "--engine", Fixture, "--streams", streams, "--out", report);
 
         var label = $"{caseName}: simcore vehicles checks --streams {streams} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
@@ -421,8 +425,8 @@ public sealed partial class VehiclesChecksCommandTests
         var report = unwritable == "--out" ? missing : output.Combine("checks.txt");
         var json = unwritable == "--json" ? missing : output.Combine("checks.json");
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
-            layout.Path, NoEnvironment, "vehicles", "checks", "--engine", Fixture, "--out", report, "--json", json);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(
+            layout.Path, "vehicles", "checks", "--engine", Fixture, "--out", report, "--json", json);
 
         var label = $"simcore vehicles checks --engine fixture with {unwritable} in a missing directory (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
@@ -449,8 +453,8 @@ public sealed partial class VehiclesChecksCommandTests
         var report = output.Combine("checks.txt");
         var json = output.Combine(new string('a', 250) + ".json");
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
-            layout.Path, NoEnvironment, "vehicles", "checks", "--engine", Fixture, "--out", report, "--json", json);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(
+            layout.Path, "vehicles", "checks", "--engine", Fixture, "--out", report, "--json", json);
 
         var label = $"simcore vehicles checks --engine fixture with a --json whose temporary file name is too long (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
@@ -471,7 +475,7 @@ public sealed partial class VehiclesChecksCommandTests
     {
         using var layout = RepositoryLayout("vehicles-fault-none");
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(layout.Path, NoEnvironment, "streams", "verify", "--engine", Fixture, "--fault", "none");
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(layout.Path, "streams", "verify", "--engine", Fixture, "--fault", "none");
 
         var label = $"simcore streams verify --engine fixture --fault none (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 0, $"{label}: exit {exit}, not 0");
@@ -501,8 +505,8 @@ public sealed partial class VehiclesChecksCommandTests
         using var output = TempDirectories.Create("vehicles-checks-not-comparable-out");
         var json = output.Combine("checks.json");
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
-            layout.Path, NoEnvironment, "vehicles", "checks", "--engine", Fixture, "--fault", WeakBrake, "--json", json);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(
+            layout.Path, "vehicles", "checks", "--engine", Fixture, "--fault", WeakBrake, "--json", json);
 
         var label = $"simcore vehicles checks --engine fixture --fault {WeakBrake} on the committed streams (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 1, $"{label}: exit {exit}, not 1");

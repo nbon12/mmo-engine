@@ -32,9 +32,9 @@ namespace MmoEngine.SimCore.Tests.Agreement;
 /// <para>
 /// The <c>--engine</c> commands (<c>streams verify --engine</c>, <c>agreement prepare --engine</c>,
 /// <c>agreement compare</c> on a version 2 work directory, <c>vehicles identity</c>) read the engine's pin file and
-/// identity inputs from the repository in their working directory (plan.md, the T044 decision), so they run in
-/// child processes through <see cref="SimcoreCli.RunInFreshProcess(string[])"/>, whose working directory is
-/// <see cref="RepoPaths.Root"/>; they only read it. Every path they are given is absolute: the committed
+/// identity inputs from the repository they run in (plan.md, the T044 decision), so they run in process with
+/// <see cref="RepoPaths.Root"/> as that repository (<see cref="SimcoreCli.RunInProcess(string[])"/>, tasks.md T134);
+/// they only read it. Every path they are given is absolute: the committed
 /// <c>simcore/vehicles/</c> folders, or a <see cref="TempDirectories"/> directory. The fixture's identity the
 /// expected lines name as "this build" is the one line <c>simcore vehicles identity --engine fixture</c> prints
 /// (<c>fixture fixture-1 &lt;fingerprint&gt;</c>), read once per test run.
@@ -234,7 +234,7 @@ public sealed class NotComparableVehicleTests(NotComparableVehicleWork vehicleWo
         {
             File.WriteAllBytes(directory.Combine(FlatAccel30 + StreamExtension), modified);
 
-            var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
+            var (exit, stdout, stderr) = SimcoreCli.RunInProcess(
                 "streams", "verify", "--engine", Fixture, "--dir", directory.Path, "--content", VehicleContent);
 
             var label = $"{caseName}: simcore streams verify --engine {Fixture}";
@@ -251,7 +251,7 @@ public sealed class NotComparableVehicleTests(NotComparableVehicleWork vehicleWo
         Assert.True(File.Exists(workStream), $"the prepared work directory has no streams/{FlatAccel30}{StreamExtension} to replace");
         File.WriteAllBytes(workStream, modified);
 
-        var (compareExit, compareStdout, compareStderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+        var (compareExit, compareStdout, compareStderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
         var compareLabel = $"{caseName}: simcore agreement compare";
         Assert.True(compareExit == 2, $"{compareLabel} exited {compareExit}, expected 2; stdout: {compareStdout}; stderr: {compareStderr}");
@@ -285,7 +285,7 @@ public sealed class NotComparableVehicleTests(NotComparableVehicleWork vehicleWo
         Assert.True(File.Exists(workStream), $"the prepared work directory has no streams/{FlatAccel30}{StreamExtension} to replace");
         File.WriteAllBytes(workStream, version1);
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
         Assert.True(exit == 2, $"simcore agreement compare exited {exit}, expected 2; stdout: {stdout}; stderr: {stderr}");
         Assert.Equal(
@@ -417,7 +417,7 @@ public sealed class NotComparableVehicleTests(NotComparableVehicleWork vehicleWo
 
         File.WriteAllText(manifestPath, manifest.ToJsonString());
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("agreement", "compare", "--work", work.Path);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("agreement", "compare", "--work", work.Path);
 
         var label = $"{caseName}: simcore agreement compare";
         Assert.True(exit == 2, $"{label} exited {exit}, expected 2; stdout: {stdout}; stderr: {stderr}");
@@ -548,12 +548,11 @@ public sealed class NotComparableVehicleTests(NotComparableVehicleWork vehicleWo
     }
 
     /// <summary>
-    /// The one line <c>simcore vehicles identity --engine fixture</c> prints, run in a child process whose working
-    /// directory is the repository: <c>fixture fixture-1 &lt;fingerprint&gt;</c>, 16 lowercase hex digits.
+    /// The one line <c>simcore vehicles identity --engine fixture</c> prints, run in process in the repository: <c>fixture fixture-1 &lt;fingerprint&gt;</c>, 16 lowercase hex digits.
     /// </summary>
     private static string ReadPrintedIdentity()
     {
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("vehicles", "identity", "--engine", Fixture);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("vehicles", "identity", "--engine", Fixture);
         Assert.True(exit == 0, $"simcore vehicles identity --engine {Fixture} exited {exit}; stdout: {stdout}; stderr: {stderr}");
         var lines = Lines(stdout);
         var parts = lines.Length == 1 ? lines[0].Split(' ') : Array.Empty<string>();
@@ -584,9 +583,8 @@ public sealed class NotComparableVehicleTests(NotComparableVehicleWork vehicleWo
 
 /// <summary>
 /// The class fixture of <see cref="NotComparableVehicleTests"/>: one version 2 work directory, prepared on first
-/// use and deleted when the class's tests end. <c>simcore agreement prepare --engine fixture --seeds 1</c> runs in a
-/// child process whose working directory is the repository (the fixture's pin file and identity inputs are read
-/// from it), with <c>--streams</c>, <c>--content</c> and <c>--config</c> on the committed
+/// use and deleted when the class's tests end. <c>simcore agreement prepare --engine fixture --seeds 1</c> runs in
+/// process in the repository (the fixture's pin file and identity inputs are read from it), with <c>--streams</c>, <c>--content</c> and <c>--config</c> on the committed
 /// <c>simcore/vehicles/streams/fixture</c>, <c>simcore/vehicles/content</c> and
 /// <c>simcore/vehicles/config/default.json</c>, into a new empty <see cref="TempDirectories"/> directory. Then each of
 /// the eight required builds of the default modes gets a folder holding a copy of every file of <c>server/</c>,
@@ -623,7 +621,7 @@ public sealed class NotComparableVehicleWork : IDisposable
         var work = TempDirectories.Create("not-comparable-vehicle-work");
         try
         {
-            var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
+            var (exit, stdout, stderr) = SimcoreCli.RunInProcess(
                 "agreement", "prepare",
                 "--engine", NotComparableVehicleTests.Fixture,
                 "--work", work.Path,

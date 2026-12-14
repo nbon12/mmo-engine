@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text;
 using System.Text.RegularExpressions;
 using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Tests.Support;
@@ -258,6 +259,54 @@ public sealed partial class StreamsVerifyEngineTests
         Assert.Equal(ServerNotReproducible, failure.Reason);
         Assert.Equal(StaleStream, failure.Stream);
         Assert.Equal(StaleStep, failure.Step);
+    }
+
+    /// <summary>Rows of <see cref="AnEditedExpectedHashDivergesNamingIt"/>: which expected hash of one step is edited.</summary>
+    public static TheoryData<string> EditedHashes => ["hash", "v1-part", "both"];
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, <c>streams verify --engine</c> (a version 2 stream verified against its expected hashes,
+    /// each step's full hash and version 1 part hash; tasks.md T134, run in process with the repository as the one it
+    /// reads): Given a folder holding only the fixture's committed <c>flat-accel-30hz</c> with the 10th step's expected
+    /// full hash, or its version 1 part hash, or both, flipped in the lowest bit, When <c>streams verify --engine fixture</c>
+    /// runs on it, Then it exits 1 and prints exactly <c>DIVERGED stream flat-accel-30hz, build server, first divergent
+    /// step &lt;s&gt;, against the expected hashes</c>, then the line of each edited hash, <c>  hash  expected &lt;e&gt;
+    /// server &lt;a&gt;</c> and <c>  v1PartHash  expected &lt;e&gt;  server &lt;a&gt;</c>, in that order, each as 16 hex
+    /// digits, and the total <c>streams verify: 1 streams, 0 match, 1 diverged, 0 not comparable, 0 refused</c>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(EditedHashes))]
+    public void AnEditedExpectedHashDivergesNamingIt(string edit)
+    {
+        const string Stream = "flat-accel-30hz";
+        const int Index = 9;
+        var committed = VehicleRuns.ReadCommittedStream(Fixture, Stream);
+        var step = VehicleStreamBytes.StepNumber(committed, Index);
+        var hash = VehicleStreamBytes.ExpectedHash(committed, Index);
+        var v1Part = VehicleStreamBytes.ExpectedV1PartHash(committed, Index);
+        var edited = edit is "hash" or "both" ? VehicleStreamBytes.WithExpectedHash(committed, Index, hash ^ 1UL) : committed;
+        edited = edit is "v1-part" or "both" ? VehicleStreamBytes.WithExpectedV1PartHash(edited, Index, v1Part ^ 1UL) : edited;
+        using var directory = TempDirectories.Create("verify-edited-" + edit);
+        File.WriteAllBytes(directory.Combine(Stream + ".mmrs"), edited);
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("streams", "verify", "--engine", Fixture, "--dir", directory.Path, "--content", Content);
+
+        var expected = new StringBuilder(string.Create(
+            CultureInfo.InvariantCulture,
+            $"DIVERGED stream {Stream}, build server, first divergent step {step}, against the expected hashes"));
+        if (edit is "hash" or "both")
+        {
+            expected.Append(CultureInfo.InvariantCulture, $"\n  hash  expected {hash ^ 1UL:x16}  server {hash:x16}");
+        }
+
+        if (edit is "v1-part" or "both")
+        {
+            expected.Append(CultureInfo.InvariantCulture, $"\n  v1PartHash  expected {v1Part ^ 1UL:x16}  server {v1Part:x16}");
+        }
+
+        expected.Append("\nstreams verify: 1 streams, 0 match, 1 diverged, 0 not comparable, 0 refused\n");
+        Assert.True(exit == 1, $"{edit}: streams verify exited {exit}, not 1; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(expected.ToString(), stdout);
     }
 
     // ---------------------------------------------------------------- helpers

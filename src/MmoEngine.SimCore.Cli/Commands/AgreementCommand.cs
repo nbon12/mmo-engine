@@ -133,9 +133,9 @@ internal static class AgreementCommand
                 new PrepareOptions(
                     parse.GetValue(prepareWork)!,
                     parse.GetValue(seeds)!,
-                    parse.GetValue(streams) ?? (name is null ? StreamsCommand.DefaultStreams : StreamsCommand.VehicleStreams(name)),
-                    parse.GetValue(content) ?? (name is null ? StreamsCommand.DefaultContent : StreamsCommand.DefaultVehicleContent),
-                    parse.GetValue(config) ?? (name is null ? StreamsCommand.DefaultConfig : StreamsCommand.DefaultVehicleConfig))
+                    parse.GetValue(streams) ?? (name is null ? StreamsCommand.DefaultStreams : CommandContext.InRepository(StreamsCommand.VehicleStreams(name))),
+                    parse.GetValue(content) ?? (name is null ? StreamsCommand.DefaultContent : CommandContext.InRepository(StreamsCommand.DefaultVehicleContent)),
+                    parse.GetValue(config) ?? (name is null ? StreamsCommand.DefaultConfig : CommandContext.InRepository(StreamsCommand.DefaultVehicleConfig)))
                 {
                     Engine = name,
                     Modes = parse.GetValue(modes),
@@ -243,7 +243,7 @@ internal static class AgreementCommand
 
         try
         {
-            Vehicles.Selection.Orchestration.InProcessAgreementRunner.RunBuild(work, build, Directory.GetCurrentDirectory());
+            Vehicles.Selection.Orchestration.InProcessAgreementRunner.RunBuild(work, build, CommandContext.RepositoryRoot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or JsonException or KeyNotFoundException or InvalidOperationException or ArgumentException)
         {
@@ -747,7 +747,7 @@ internal static class AgreementCommand
             return CliExitCodes.Usage;
         }
 
-        var selectionPath = options.SelectionConfig ?? VehiclesCommand.DefaultSelectionConfig;
+        var selectionPath = options.SelectionConfig ?? CommandContext.InRepository(VehiclesCommand.DefaultSelectionConfig);
         var selection = SelectionConfigValidator.Load(selectionPath);
         if (selection.Config is not { } selectionConfig)
         {
@@ -1251,7 +1251,7 @@ internal static class AgreementCommand
 
         try
         {
-            return EngineCatalog.Identity(engine, Directory.GetCurrentDirectory());
+            return EngineCatalog.Identity(engine, CommandContext.RepositoryRoot);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
         {

@@ -80,9 +80,11 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// per result (contracts/vehicles-cli.md, the <c>vehicles divergence</c> row).
 /// </para>
 /// <para>
-/// The command reads its default <c>--selection-config</c>, <c>simcore/vehicles/selection.json</c>, from the working
-/// directory, so it runs in a fresh process whose working directory is <see cref="RepoPaths.Root"/>, which it only reads.
-/// Committed files are opened read-only; everything else is in unique <see cref="TempDirectories"/> directories.
+/// The command reads its default <c>--selection-config</c>, <c>simcore/vehicles/selection.json</c>, from the repository it
+/// runs in, so it runs in process with <see cref="RepoPaths.Root"/> as that repository
+/// (<see cref="SimcoreCli.RunInProcess(string[])"/>, tasks.md T134), which it only reads, as does the
+/// <c>agreement prepare --engine fixture</c> that lays out the work directory. Committed files are opened read-only;
+/// everything else is in unique <see cref="TempDirectories"/> directories.
 /// </para>
 /// </remarks>
 public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) : IClassFixture<VehiclesDivergenceWork>
@@ -290,7 +292,7 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
         var workDirectory = copy.Path;
         string[] args = ["vehicles", "divergence", "--work", workDirectory, "--require", $"{ServerCopyBuild},{OffsetBuild}", .. configOption, .. summaryOption];
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(args);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(args);
 
         var label = $"{rowName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == expectedExit, $"{label}: exit {exit}, not {expectedExit}");
@@ -406,7 +408,7 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
 
         string[] args = ["vehicles", "divergence", "--work", workDirectory, .. requireOption];
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(args);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(args);
 
         var label = $"{caseName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
@@ -461,7 +463,7 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
 
         string[] args = ["vehicles", "divergence", "--work", workDirectory, "--require", $"{ServerCopyBuild},{OffsetBuild}"];
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(args);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(args);
 
         var label = $"{caseName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
@@ -622,7 +624,7 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
 
         string[] args = ["vehicles", "divergence", "--work", workDirectory, .. requireOption, .. configOption];
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(args);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(args);
 
         var label = $"{caseName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
@@ -664,7 +666,7 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
         Assert.False(Directory.Exists(Path.GetDirectoryName(summaryPath)), "the summary's folder exists");
         string[] args = ["vehicles", "divergence", "--work", workDirectory, "--require", $"{ServerCopyBuild},{OffsetBuild}", "--summary", summaryPath];
 
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(args);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess(args);
 
         var label = $"simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
@@ -943,7 +945,7 @@ public sealed class VehiclesDivergenceWork : IDisposable
             }
 
             var work = directory.Path;
-            var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(
+            var (exit, stdout, stderr) = SimcoreCli.RunInProcess(
                 "agreement", "prepare",
                 "--engine", EngineCatalog.Fixture,
                 "--modes", VehiclesDivergenceCommandTests.Mode,

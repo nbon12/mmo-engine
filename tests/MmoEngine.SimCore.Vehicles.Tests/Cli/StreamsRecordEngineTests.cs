@@ -25,10 +25,14 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// <para>
 /// The command reads the engine's pin file <c>simcore/vehicles/engines/&lt;engine&gt;.json</c> and its identity inputs
 /// from the repository in its working directory, as <c>vehicles identity</c> does (plan.md, the T044 decision), and
-/// its default paths are relative to it. So every run is a fresh child process (T012's
-/// <see cref="SimcoreCli.RunInFreshProcess(string, IReadOnlyDictionary{string, string}, string[])"/>) whose working
-/// directory is a temporary directory laid out as the repository: a copy of <c>simcore/</c> and of every committed pin
-/// file's identity inputs, each read from the repository read-only and checked to give the repository's identities.
+/// its default paths are relative to it. So every run uses a temporary directory laid out as the repository: a copy of
+/// <c>simcore/</c> and of every committed pin file's identity inputs, each read from the repository read-only and checked
+/// to give the repository's identities. The rows whose <c>--out</c> is relative to the working directory, goes through a
+/// symbolic link, or whose working directory is reached through one, and the row that takes every default, run in a
+/// fresh child process whose working directory is the layout (T012's
+/// <see cref="SimcoreCli.RunInFreshProcess(string, IReadOnlyDictionary{string, string}, string[])"/>); the recordings
+/// with absolute paths (<see cref="Sandbox.Record"/>) and the identity they are compared with run in process with the
+/// layout as the repository (<see cref="SimcoreCli.RunInProcessAt"/>, tasks.md T134).
 /// The tests that record pass <c>--out</c> a separate, empty temporary directory and <c>--content</c> and
 /// <c>--config</c> the layout's copies of <c>simcore/vehicles/content</c> and
 /// <c>simcore/vehicles/config/default.json</c>, except <see cref="WithoutOutItWritesOnlyUnderItsEnginesFolder"/>, which
@@ -710,7 +714,7 @@ public sealed partial class StreamsRecordEngineTests
     /// </summary>
     private static EngineIdentity PrintedIdentity(TempDirectory layout)
     {
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(layout.Path, NoEnvironment, "vehicles", "identity", "--engine", Fixture);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(layout.Path, "vehicles", "identity", "--engine", Fixture);
         Assert.True(exit == 0, $"simcore vehicles identity --engine fixture exited {exit}; stdout: {stdout}; stderr: {stderr}");
         var match = IdentityPattern().Match(stdout);
         Assert.True(match.Success, $"simcore vehicles identity --engine fixture printed '{stdout}', not one identity line");
@@ -742,6 +746,119 @@ public sealed partial class StreamsRecordEngineTests
         var names = Directory.GetFileSystemEntries(directory).Select(p => Path.GetFileName(p)).ToArray();
         Array.Sort(names, StringComparer.Ordinal);
         return names;
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, "Regenerations with <c>--engine</c>" (the entry's command names <c>--fault</c> when it was
+    /// given; tasks.md T134, in process with the layout as the repository): Given a directory laid out as the repository and
+    /// an empty output directory, When <c>streams record --engine fixture --fault none --scenario flat-accel-30hz</c> records
+    /// into it, Then it exits 0, the output holds the stream and the regeneration log, and the log's entry names the command
+    /// exactly as <c>- Command: `simcore streams record --engine fixture --fault none --scenario flat-accel-30hz`</c>.
+    /// </summary>
+    [Fact]
+    public void TheEntryOfARecordingWithAFaultNamesTheFault()
+    {
+        using var sandbox = Sandbox.Create("record-fault-none");
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(
+            sandbox.Layout.Path,
+            "streams", "record", "--engine", Fixture, "--fault", "none", "--scenario", Scenario, "--reason", Reason, "--out", sandbox.Out,
+            "--content", sandbox.Layout.Combine("simcore", "vehicles", "content"),
+            "--config", sandbox.Layout.Combine("simcore", "vehicles", "config", "default.json"));
+
+        Assert.True(exit == 0, $"streams record --fault none exited {exit}; stdout: {stdout}; stderr: {stderr}");
+        Assert.True(File.Exists(sandbox.Stream), $"streams record --fault none wrote no {sandbox.Stream}");
+        Assert.Contains($"- Command: `simcore streams record --engine fixture --fault none --scenario {Scenario}`", File.ReadAllText(sandbox.LogPath).Split('\n'));
+    }
+
+    /// <summary>
+    /// Rows of <see cref="ARecordingThatCannotRunExitsTwoAndWritesNothing"/>: the case, the options after <c>streams record
+    /// --engine fixture --reason test</c> (<c>&lt;layout&gt;</c> standing for the layout and <c>&lt;out&gt;</c> for the
+    /// output directory), and the stderr line, exactly, or as the line's start when it ends with <c>…</c>.
+    /// </summary>
+    public static TheoryData<string, string[], string> RefusedRecordings => new()
+    {
+        {
+            "model-fault-into-the-committed-folder",
+            ["--fault", "weak-brake", "--scenario", Scenario, "--out", "<layout>/simcore/vehicles/streams/fixture"],
+            "streams record: --fault weak-brake: it gives the fixture engine another identity than its pin file's, so its streams cannot go in simcore/vehicles/streams/fixture, which holds the streams of the pin file's identity; record them into another folder with --out"
+        },
+        {
+            "out-in-015s-catalog",
+            ["--scenario", Scenario, "--out", "<layout>/simcore/streams"],
+            "streams record: --out <layout>/simcore/streams: it is in simcore/streams, 015's streams' folder, which --engine never records into"
+        },
+        {
+            "out-under-another-engines-folder",
+            ["--scenario", Scenario, "--out", "<layout>/simcore/vehicles/streams/bepu/new-folder"],
+            "streams record: --out <layout>/simcore/vehicles/streams/bepu/new-folder: it is in simcore/vehicles/streams/bepu, the bepu engine's streams, not the fixture engine's"
+        },
+        {
+            "unknown-scenario",
+            ["--scenario", "no-such-scenario", "--out", "<out>"],
+            "streams record: --scenario no-such-scenario: there is no such scenario; the known scenarios are " + string.Join(", ", VehicleScenarioCatalog.Names)
+        },
+        {
+            "every-scenario-with-a-config-that-does-not-validate",
+            ["--all", "--out", "<out>", "--config", "<out>/config.json"],
+            "streams record: the configuration <out>/config.json is invalid"
+        },
+        {
+            "config-without-vehicles",
+            ["--scenario", Scenario, "--out", "<out>", "--config", "<layout>/simcore/config/default.json"],
+            "streams record: the configuration <layout>/simcore/config/default.json has no vehicles section, which --engine records with"
+        },
+        {
+            "content-missing",
+            ["--scenario", Scenario, "--out", "<out>", "--content", "<out>/no-content"],
+            "streams record: content <out>/no-content: …"
+        },
+        {
+            "content-without-the-vehicle-world",
+            ["--scenario", Scenario, "--out", "<out>", "--content", "<layout>/simcore/content"],
+            "streams record: flat-accel-30hz: the collision file <layout>/simcore/content/vehicle-world.mmcd does not exist"
+        },
+    };
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, "Regenerations with <c>--engine</c>" (a refused input is exit 2 with nothing written;
+    /// tasks.md T134, run in process with the layout as the repository): Given a directory laid out as the repository and an
+    /// empty output directory, When <c>streams record --engine fixture</c> runs with the row's options, a model fault into
+    /// the committed folder, an <c>--out</c> in 015's catalog or under another engine's folder (in a folder that does not
+    /// exist yet, which the guard resolves as the file system would create it), a scenario the catalog does not have, <c>--all</c> with a
+    /// configuration that does not validate (an empty JSON object), 015's configuration (no <c>vehicles</c> section), a
+    /// content folder that does not exist, and 015's content (no vehicle world), Then it exits 2, prints nothing on stdout,
+    /// prints the row's line on stderr, and no file under the layout or the output directory is added or changed.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RefusedRecordings))]
+    public void ARecordingThatCannotRunExitsTwoAndWritesNothing(string caseName, string[] options, string line)
+    {
+        using var layout = RepositoryLayout("record-refused-" + caseName);
+        using var output = TempDirectories.Create("record-refused-out");
+        File.WriteAllText(output.Combine("config.json"), "{}\n");
+        string Resolve(string text) => text.Replace("<layout>", layout.Path, StringComparison.Ordinal).Replace("<out>", output.Path, StringComparison.Ordinal);
+        var layoutBefore = Snapshot(layout.Path);
+        var outputBefore = Snapshot(output.Path);
+        string[] args = ["streams", "record", "--engine", Fixture, "--reason", Reason, .. options.Select(Resolve)];
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(layout.Path, args);
+
+        var label = $"{caseName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.Equal(string.Empty, stdout);
+        var expected = Resolve(line);
+        if (expected.EndsWith('…'))
+        {
+            Assert.Contains(stderr.Split('\n'), l => l.StartsWith(expected[..^1], StringComparison.Ordinal));
+        }
+        else
+        {
+            Assert.Contains(expected, stderr.Split('\n'));
+        }
+
+        Assert.Equal(layoutBefore, Snapshot(layout.Path));
+        Assert.Equal(outputBefore, Snapshot(output.Path));
     }
 
     /// <summary>
@@ -910,13 +1027,12 @@ public sealed partial class StreamsRecordEngineTests
 
         /// <summary>
         /// <c>streams record --engine fixture --scenario flat-accel-30hz --reason "test" --out &lt;out&gt; --content
-        /// &lt;layout&gt;/simcore/vehicles/content --config &lt;layout&gt;/simcore/vehicles/config/default.json</c>, in a fresh
-        /// process whose working directory is the layout.
+        /// &lt;layout&gt;/simcore/vehicles/content --config &lt;layout&gt;/simcore/vehicles/config/default.json</c>, in process
+        /// with the layout as the repository.
         /// </summary>
         public (int Exit, string Stdout, string Stderr) Record() =>
-            SimcoreCli.RunInFreshProcess(
+            SimcoreCli.RunInProcessAt(
                 Layout.Path,
-                NoEnvironment,
                 "streams",
                 "record",
                 "--engine",

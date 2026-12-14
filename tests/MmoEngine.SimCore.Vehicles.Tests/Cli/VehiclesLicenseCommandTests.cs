@@ -13,10 +13,10 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Every row runs <c>simcore</c> in a fresh child process whose working directory is the repository root
-/// (<see cref="SimcoreCli.RunInFreshProcess(string, IReadOnlyDictionary{string, string}, string[])"/>), so the default
-/// <c>--boundary</c> and the committed relative paths resolve there; the committed files are only read, and every file a
-/// row writes goes in its own temporary directory. The classified inventories are tasks.md T093's committed fixtures,
+/// Every row runs <c>simcore</c> in process with the repository root as the repository it reads
+/// (<see cref="SimcoreCli.RunInProcess(string[])"/>, tasks.md T134), so the default <c>--boundary</c> and the overrides
+/// resolve there; every path a row passes is absolute, the committed files are only read, and every file a row writes
+/// goes in its own temporary directory. The classified inventories are tasks.md T093's committed fixtures,
 /// <c>all-allowed</c>, <c>gpl-transitive</c> and <c>os-toolchain-boundary</c> (the cases of <c>ClassifierGoldenTests</c>),
 /// read here a second time as plain JSON so that the names a row expects come from the input, not from the command.
 /// </para>
@@ -25,8 +25,9 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// target the one <c>*.deps.json</c> directly in it, for the browser target its <c>project.assets.json</c> and the boot
 /// manifest <c>wwwroot/_framework/dotnet.js</c>; package <c>.nuspec</c> files come from NuGet's global packages folder,
 /// <c>NUGET_PACKAGES</c> when it is set, as NuGet itself reads it, and the overrides from
-/// <c>simcore/vehicles/license/overrides.json</c>. The scan row sets <c>NUGET_PACKAGES</c> to the committed tree's
-/// <c>packages/</c> (<c>NuGetCollectorTests</c>), so it reads no package of the machine it runs on. Its server inventory's
+/// <c>simcore/vehicles/license/overrides.json</c>. The scan rows give the command the committed tree's <c>packages/</c>
+/// (<c>NuGetCollectorTests</c>) as that folder, where the executable reads <c>NUGET_PACKAGES</c>
+/// (<see cref="SimcoreCli.RunInProcessWithNuGetPackages"/>), so they read no package of the machine they run on. Its server inventory's
 /// <c>nuget</c> components are therefore the tree's four packages; the scan may add the server target's
 /// <c>runtime-pack</c> components, which are boundary components, and nothing else. Two of the four packages declare no
 /// expression (a file license and a bare URL), so <c>classify</c> reads the written inventory as Blocked and exits 1.
@@ -53,7 +54,10 @@ public sealed class VehiclesLicenseCommandTests
     private const string Fixtures = "simcore/vehicles/fixtures/license";
 
     /// <summary>The committed NuGet tree of <c>NuGetCollectorTests</c>, relative to the repository root.</summary>
-    private const string NuGetTree = Fixtures + "/nuget";
+    private const string NuGetTreeRelative = Fixtures + "/nuget";
+
+    /// <summary>The committed NuGet tree's absolute path.</summary>
+    private static readonly string NuGetTree = RepoPaths.Combine([.. NuGetTreeRelative.Split('/')]);
 
     /// <summary>The tree's packages, by name and version, that a server scan of it lists as <c>nuget</c> components.</summary>
     private static readonly string[] TreeServerPackages = ["Fixture.Alpha 1.0.0", "Fixture.Beta 2.1.0", "Fixture.FileLicense 1.0.0", "Fixture.UrlLicense 3.0.0"];
@@ -211,7 +215,7 @@ public sealed class VehiclesLicenseCommandTests
             case "scan-server-outside-repository" or "scan-browser-outside-repository":
                 {
                     var target = row.StartsWith("scan-server", StringComparison.Ordinal) ? "server" : "browser";
-                    using var copy = TempDirectories.CopyOf(RepoPaths.Combine([.. NuGetTree.Split('/')]), "license-command-outside");
+                    using var copy = TempDirectories.CopyOf(NuGetTree, "license-command-outside");
                     Assert.True(
                         Path.GetRelativePath(RepoPaths.Root, copy.Path).StartsWith("..", StringComparison.Ordinal),
                         $"{row}: the copy {copy.Path} must lie outside the repository {RepoPaths.Root}");
@@ -248,25 +252,21 @@ public sealed class VehiclesLicenseCommandTests
         }
     }
 
-    /// <summary>A committed fixture inventory's path, relative to the repository root, as a user types it.</summary>
-    private static string Inventory(string name) => $"{Fixtures}/{name}.inventory.json";
+    /// <summary>A committed fixture inventory's absolute path.</summary>
+    private static string Inventory(string name) => RepoPaths.Combine([.. $"{Fixtures}/{name}.inventory.json".Split('/')]);
 
-    /// <summary>Runs <c>simcore vehicles license classify &lt;arguments&gt;</c> from the repository root.</summary>
+    /// <summary>Runs <c>simcore vehicles license classify &lt;arguments&gt;</c> in process, in the repository.</summary>
     private static (int Exit, string Stdout, string Stderr) Classify(params string[] arguments) =>
-        SimcoreCli.RunInFreshProcess(RepoPaths.Root, new Dictionary<string, string?>(StringComparer.Ordinal), ["vehicles", "license", "classify", .. arguments]);
+        SimcoreCli.RunInProcess(["vehicles", "license", "classify", .. arguments]);
 
     /// <summary>
-    /// Runs <c>simcore vehicles license scan &lt;arguments&gt;</c> from the repository root, with NuGet's global packages
-    /// folder set to the committed tree's <c>packages/</c>.
+    /// Runs <c>simcore vehicles license scan &lt;arguments&gt;</c> in process, in the repository, with NuGet's global
+    /// packages folder the committed tree's <c>packages/</c>.
     /// </summary>
-    private static (int Exit, string Stdout, string Stderr) Scan(params string[] arguments)
-    {
-        var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
-        {
-            ["NUGET_PACKAGES"] = RepoPaths.Combine("simcore", "vehicles", "fixtures", "license", "nuget", "packages"),
-        };
-        return SimcoreCli.RunInFreshProcess(RepoPaths.Root, environment, ["vehicles", "license", "scan", .. arguments]);
-    }
+    private static (int Exit, string Stdout, string Stderr) Scan(params string[] arguments) =>
+        SimcoreCli.RunInProcessWithNuGetPackages(
+            RepoPaths.Combine("simcore", "vehicles", "fixtures", "license", "nuget", "packages"),
+            ["vehicles", "license", "scan", .. arguments]);
 
     /// <summary>Exit 2, a <c>vehicles license classify: </c> line on stderr, no parse error and nothing on stdout.</summary>
     private static void AssertClassifyRefused(string row, (int Exit, string Stdout, string Stderr) run)

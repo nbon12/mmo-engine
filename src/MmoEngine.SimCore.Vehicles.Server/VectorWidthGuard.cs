@@ -41,11 +41,18 @@ public static class VectorWidthGuard
     /// Vector256 is hardware-accelerated and Vector128 is hardware-accelerated</c>.
     /// </summary>
     /// <exception cref="InvalidOperationException">The process is not in the pinned vector state.</exception>
-    public static void Require128()
+    public static void Require128() =>
+        Require128(Vector<float>.Count, Vector256.IsHardwareAccelerated, Vector128.IsHardwareAccelerated);
+
+    /// <summary>
+    /// <see cref="Require128()"/> on the given process properties: <paramref name="lanes"/>, <c>Vector&lt;float&gt;.Count</c>;
+    /// <paramref name="wide"/>, whether <c>Vector256</c> is hardware-accelerated; and <paramref name="narrow"/>, whether
+    /// <c>Vector128</c> is. The tests run in a process with the pin, so they pass the properties of a process without it
+    /// (tasks.md T134).
+    /// </summary>
+    /// <exception cref="InvalidOperationException">The properties are not the pinned ones; the message names the variable and each property.</exception>
+    internal static void Require128(int lanes, bool wide, bool narrow)
     {
-        var lanes = Vector<float>.Count;
-        var wide = Vector256.IsHardwareAccelerated;
-        var narrow = Vector128.IsHardwareAccelerated;
         if (lanes == PinnedFloatLanes && !wide && narrow)
         {
             return;

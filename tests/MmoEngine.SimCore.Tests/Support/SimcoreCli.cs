@@ -27,6 +27,49 @@ public static class SimcoreCli
     }
 
     /// <summary>
+    /// Runs the CLI in process, as <see cref="Run(string[])"/> does, with the repository at <see cref="RepoPaths.Root"/>
+    /// and every child process the command itself starts running <see cref="ShippedSimcore"/>: the overload below with
+    /// that root.
+    /// </summary>
+    /// <returns>The exit code and everything written to stdout and stderr.</returns>
+    public static (int Exit, string Stdout, string Stderr) RunInProcess(params string[] args) =>
+        RunInProcessAt(RepoPaths.Root, args);
+
+    /// <summary>
+    /// Runs the CLI in process, as <see cref="Run(string[])"/> does, for a command that reads the repository it runs in:
+    /// <c>CommandContext.Use</c> gives that one call <paramref name="repositoryRoot"/> as the repository (the checkout, or
+    /// a copy a test made) and <see cref="ShippedSimcore"/> as the <c>simcore.dll</c> of every child process the command
+    /// starts, where a run of the executable reads its working directory and starts children from its own build
+    /// (specs/016-vehicle-physics-selection/tasks.md T134). Code the tests reach only through a child process records no
+    /// coverage, since every child runs the uninstrumented <see cref="ShippedSimcore"/>; this runs the command where
+    /// coverage records it. Every path argument is absolute: the process's working directory is not the repository.
+    /// </summary>
+    /// <returns>The exit code and everything written to stdout and stderr.</returns>
+    public static (int Exit, string Stdout, string Stderr) RunInProcessAt(string repositoryRoot, params string[] args)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(repositoryRoot);
+        using (CommandContext.Use(repositoryRoot, ShippedSimcore))
+        {
+            return Run(args);
+        }
+    }
+
+    /// <summary>
+    /// <see cref="RunInProcess(string[])"/> with <paramref name="nugetPackages"/> as the NuGet global packages folder
+    /// <c>vehicles license scan</c> reads, where a run of the executable reads <c>NUGET_PACKAGES</c>, which a test may not
+    /// set for the tests running beside it.
+    /// </summary>
+    /// <returns>The exit code and everything written to stdout and stderr.</returns>
+    public static (int Exit, string Stdout, string Stderr) RunInProcessWithNuGetPackages(string nugetPackages, params string[] args)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(nugetPackages);
+        using (CommandContext.Use(RepoPaths.Root, ShippedSimcore, nugetPackages))
+        {
+            return Run(args);
+        }
+    }
+
+    /// <summary>
     /// The <c>simcore.dll</c> that ships: the CLI project's own build output for the tests' configuration and target
     /// framework (<c>src/MmoEngine.SimCore.Cli/bin/&lt;configuration&gt;/&lt;framework&gt;/simcore.dll</c>, beside every
     /// assembly it loads, the vehicle adapters among them), which every child process of the tests runs. Not the copy

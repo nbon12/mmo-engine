@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.RegularExpressions;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Server;
+using MmoEngine.SimCore.Vehicles.Tests.Support;
 
 namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 
@@ -13,8 +14,9 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Cli;
 /// </summary>
 /// <remarks>
 /// The command reads <c>simcore/vehicles/engines/&lt;engine&gt;.json</c> and its identity inputs from the
-/// repository it runs in, so it runs in a fresh child process whose working directory is
-/// <see cref="RepoPaths.Root"/> (<see cref="SimcoreCli.RunInFreshProcess(string[])"/>); the files are only read.
+/// repository it runs in, so it runs in process with <see cref="RepoPaths.Root"/> as that repository
+/// (<see cref="SimcoreCli.RunInProcess(string[])"/>, tasks.md T134); the files are only read. A pin file that cannot be
+/// read is a usage error, which a copy of the repository without the pin file shows.
 /// The fingerprint it prints is compared with <c>EngineIdentityFingerprint.Compute</c> over the same committed
 /// files, the computation <c>EngineIdentityFingerprintTests</c> pins byte for byte.
 /// </remarks>
@@ -51,7 +53,7 @@ public sealed partial class VehiclesIdentityCommandTests
     [MemberData(nameof(Engines))]
     public void IdentityPrintsEngineReleaseAndFingerprint(string engine, string release)
     {
-        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess("vehicles", "identity", "--engine", engine);
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcess("vehicles", "identity", "--engine", engine);
 
         Assert.True(exit == 0, $"simcore vehicles identity --engine {engine} exited {exit}; stdout: {stdout}; stderr: {stderr}");
         Assert.Matches(IdentityLine(), stdout);
@@ -81,6 +83,48 @@ public sealed partial class VehiclesIdentityCommandTests
         Assert.Equal(string.Empty, stdout);
         Assert.False(string.IsNullOrWhiteSpace(stderr), $"simcore {command} gave no reason on stderr");
         Assert.Contains(named, stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("Exception", stderr, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md (exit 2 for a usage error, which the command gives when it cannot read the engine's pin
+    /// file). Given a copy of the repository whose <c>simcore/vehicles/engines/fixture.json</c> is Bepu's pin file, or is
+    /// deleted, When <c>simcore vehicles identity --engine fixture</c> runs in that copy, Then it exits 2, prints nothing on
+    /// stdout, and its stderr's one line is <c>vehicles identity: fixture: </c> and the reason: exactly
+    /// <c>&lt;pin file&gt;: engine: "bepu" is not fixture, the engine the file is named for</c> for Bepu's pin file, and a
+    /// reason naming the pin file's path for the deleted one; no exception.
+    /// </summary>
+    [Theory]
+    [InlineData("another-engine")]
+    [InlineData("deleted")]
+    public void APinFileThatCannotBeReadIsAUsageError(string caseName)
+    {
+        using var copy = RepositoryCopies.Create("identity-" + caseName);
+        var pin = copy.Combine("simcore", "vehicles", "engines", "fixture.json");
+        if (caseName == "another-engine")
+        {
+            File.Copy(copy.Combine("simcore", "vehicles", "engines", "bepu.json"), pin, overwrite: true);
+        }
+        else
+        {
+            File.Delete(pin);
+        }
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInProcessAt(copy.Path, "vehicles", "identity", "--engine", "fixture");
+
+        Assert.True(exit == 2, $"{caseName}: simcore vehicles identity --engine fixture exited {exit}, not 2; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(string.Empty, stdout);
+        var line = Assert.Single(stderr.Split('\n'), l => l.StartsWith("vehicles identity: ", StringComparison.Ordinal));
+        if (caseName == "another-engine")
+        {
+            Assert.Equal($"vehicles identity: fixture: {pin}: engine: \"bepu\" is not fixture, the engine the file is named for", line);
+        }
+        else
+        {
+            Assert.StartsWith("vehicles identity: fixture: ", line, StringComparison.Ordinal);
+            Assert.Contains(pin, line, StringComparison.Ordinal);
+        }
+
         Assert.DoesNotContain("Exception", stderr, StringComparison.Ordinal);
     }
 

@@ -42,8 +42,9 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Decision;
 /// <c>mixed-mode</c> (None in the two interpreted modes, Bepu NonExact in <c>aot</c>). Each row first checks that its record is what the row's Given says (its outcomes per mode as
 /// <c>&lt;outcome&gt; &lt;winner|-&gt;</c>, its <c>conditional</c> and its provisional flag); the contract leaves
 /// <c>one-qualified</c>'s candidate to the fixture, so that row reads it from the record, as <c>{winner}</c>, and requires
-/// one real candidate in every mode. The no-record row runs <c>gate-plan</c> with no <c>--record</c> in a fresh child
-/// process whose working directory is an empty temporary directory, so the default path holds no record. No committed
+/// one real candidate in every mode. The no-record row runs <c>gate-plan</c> with no <c>--record</c> in process with an
+/// empty temporary directory as the repository it reads (<see cref="SimcoreCli.RunInProcessAt"/>, tasks.md T134), so the
+/// default path holds no record. No committed
 /// fixture record mixes BitExact and NonExact modes, so <see cref="EachModeIsGatedByItsOwnOutcome"/> writes one, a copy of
 /// <c>partial-bitexact.expected.json</c> with Bepu NonExact in <c>aot</c>, in its own temporary directory.
 /// </para>
@@ -60,8 +61,6 @@ public sealed class GatePlanTests
 
     /// <summary>The real candidates, the only possible winners (the fixtures never take part in the decision).</summary>
     private static readonly string[] RealCandidates = ["bepu", "jolt", "rapier"];
-
-    private static readonly IReadOnlyDictionary<string, string?> NoEnvironment = new Dictionary<string, string?>(StringComparer.Ordinal);
 
     /// <summary>The changed record as a committed record is written: two-space indentation, LF, only the escapes JSON requires.</summary>
     private static readonly JsonSerializerOptions Indented = new()
@@ -332,11 +331,11 @@ public sealed class GatePlanTests
     private static string ResolveWinner(string plan, string? winner) =>
         winner is null ? plan : plan.Replace(Winner, winner, StringComparison.Ordinal);
 
-    /// <summary><c>gate-plan</c> with no <c>--record</c> in a fresh child process whose working directory is empty.</summary>
+    /// <summary><c>gate-plan</c> with no <c>--record</c>, in process, with an empty directory as the repository it reads.</summary>
     private static (int Exit, string Stdout, string Stderr) GatePlanWithNoRecord()
     {
         using var empty = TempDirectories.Create("gate-plan-no-record");
-        return SimcoreCli.RunInFreshProcess(empty.Path, NoEnvironment, "vehicles", "decision", "gate-plan");
+        return SimcoreCli.RunInProcessAt(empty.Path, "vehicles", "decision", "gate-plan");
     }
 
     /// <summary>The committed fixture record's absolute path.</summary>

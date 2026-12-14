@@ -664,4 +664,63 @@ public sealed class SelectionConfigValidatorTests
 
     /// <summary>A row of <see cref="EachRuleAcceptsItsBoundsAndRefusesOnePastThem"/>: the leaves it changes, the lines it expects, and whether the members are reversed.</summary>
     private sealed record RuleCase(string Name, (string Path, string Value)[] Overrides, string[] Expected, bool Reversed);
+
+    /// <summary>
+    /// Rows <c>(text, the one error's path, its message, exactly or as its start when it ends with <c>…</c>)</c> of
+    /// <see cref="TextThatDoesNotBindIsOneErrorAtItsPath"/>.
+    /// </summary>
+    public static TheoryData<string, string, string> UnboundTexts => new()
+    {
+        { "[1]", "config", "must be a JSON object" },
+        { "{\"formatVersion\": 1, \"formatVersion\": 1}", "formatVersion", "appears more than once" },
+        { "{\"acceleration\": 5}", "acceleration", "must be a JSON object" },
+        { "{\"braking\": {\"restSpeed\": 0.1, \"restSpeed\": 0.2}}", "braking.restSpeed", "appears more than once" },
+        { "{\"braking\": {\"restSpeed\": \"slow\"}}", "braking.restSpeed", "must be a number" },
+        { "{\"braking\": {\"restSpeed\": 1e40}}", "braking.restSpeed", "must be a number within the decimal range" },
+        { "{\"braking\": ", "config", "…" },
+    };
+
+    /// <summary>
+    /// contracts/selection-report.md#selection-configuration (the file is one JSON object of groups, each member once, each
+    /// leaf a decimal number; tasks.md T134): Given the row's text, When it is checked, Then it does not bind, and among its
+    /// errors is the row's path with the row's message.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(UnboundTexts))]
+    public void TextThatDoesNotBindIsOneErrorAtItsPath(string text, string path, string message)
+    {
+        var load = SelectionConfigValidator.Check(text);
+
+        Assert.Null(load.Config);
+        if (message == "…")
+        {
+            Assert.Equal(path, Assert.Single(load.Errors).Path);
+        }
+        else
+        {
+            Assert.Contains(load.Errors, error => error.Path == path && error.Message == message);
+        }
+    }
+
+    /// <summary>
+    /// <c>SelectionConfigValidator.Load</c> (a file that cannot be read is one <c>config</c> error): Given a path that does
+    /// not exist, and a file of 1 MiB and one byte, When each is loaded, Then the one error is <c>config: file '&lt;path&gt;'
+    /// does not exist</c> and <c>config: the file holds more than 1048576 bytes; the limit is 1048576</c>.
+    /// </summary>
+    [Fact]
+    public void AFileThatCannotBeReadIsOneConfigError()
+    {
+        using var directory = TempDirectories.Create("selection-config-load");
+        var missing = directory.Combine("missing.json");
+        var large = directory.Combine("large.json");
+        File.WriteAllBytes(large, new byte[SelectionConfigValidator.MaxFileLength + 1]);
+
+        var notThere = SelectionConfigValidator.Load(missing);
+        var tooLarge = SelectionConfigValidator.Load(large);
+
+        Assert.Null(notThere.Config);
+        Assert.Equal(new ConfigError("config", $"file '{missing}' does not exist"), Assert.Single(notThere.Errors));
+        Assert.Null(tooLarge.Config);
+        Assert.Equal(new ConfigError("config", "the file holds more than 1048576 bytes; the limit is 1048576"), Assert.Single(tooLarge.Errors));
+    }
 }

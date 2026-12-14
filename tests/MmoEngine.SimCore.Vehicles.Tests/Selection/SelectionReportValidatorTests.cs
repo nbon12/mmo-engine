@@ -535,6 +535,64 @@ public sealed partial class SelectionReportValidatorTests
     };
 
     /// <summary>
+    /// One defect per shape rule of the report the rule rows leave out (tasks.md T134), by row name: a member that is not
+    /// the JSON type the contract gives it, an entry or item that is not an object, a required member missing or null, a
+    /// list that holds a mode or build twice or out of order, and a value of the wrong kind; each the change made to
+    /// <see cref="ValidReport"/> and the <c>path: problem</c> line it must give.
+    /// </summary>
+    private static readonly Dictionary<string, Defect> ShapeDefects = new(StringComparer.Ordinal)
+    {
+        ["modes-not-the-three"] = new(r => Set(r, "modes", new JsonArray("aot")), "modes: is [\"aot\"]; must be [\"interp-prebuilt\",\"interp-relinked\",\"aot\"]"),
+        ["candidates-not-an-array"] = new(r => Set(r, "candidates", new JsonObject()), "candidates: must be an array"),
+        ["candidate-not-an-object"] = new(r => Set(r, "candidates[0]", 5), "candidates[0]: must be an object"),
+        ["candidate-beyond-the-three"] = new(
+            r => Node(r, "candidates").AsArray().Add(Node(r, "candidates[1]").DeepClone()),
+            "candidates[3].candidate: is \"jolt\"; candidates holds exactly bepu, jolt and rapier"),
+        ["fit-check-missing-for-rapier"] = new(r => Remove(r, "candidates[2].fitCheck"), "candidates[2].fitCheck: is required for rapier"),
+        ["fit-check-for-bepu"] = new(r => Set(r, "candidates[0].fitCheck", new JsonObject()), "candidates[0].fitCheck: must be null for bepu"),
+        ["fit-check-not-an-object"] = new(r => Set(r, "candidates[2].fitCheck", 5), "candidates[2].fitCheck: must be an object"),
+        ["fit-check-order-not-the-criteria"] = new(r => Set(r, "candidates[2].fitCheck.order", new JsonArray("a")), "candidates[2].fitCheck.order: is [\"a\"]; must be [\"c\",\"b\",\"d\",\"f\",\"a\",\"e\"]"),
+        ["fit-check-criteria-missing"] = new(r => Remove(r, "candidates[2].fitCheck.criteria"), "candidates[2].fitCheck.criteria: is required"),
+        ["fit-check-criterion-not-an-object"] = new(r => Set(r, "candidates[2].fitCheck.criteria.c", 5), "candidates[2].fitCheck.criteria.c: must be an object"),
+        ["builds-not-an-array"] = new(r => Set(r, "candidates[0].builds", new JsonObject()), "candidates[0].builds: must be an array"),
+        ["build-not-an-object"] = new(r => Set(r, "candidates[0].builds[0]", 5), "candidates[0].builds[0]: must be an object"),
+        ["build-mode-unknown"] = new(r => Set(r, "candidates[0].builds[0].mode", "wasm"), "candidates[0].builds[0].mode: is \"wasm\"; must be interp-prebuilt, interp-relinked or aot or null"),
+        ["build-seconds-not-a-number"] = new(r => Set(r, "candidates[0].builds[0].seconds", "fast"), "candidates[0].builds[0].seconds: is \"fast\"; must be a number"),
+        ["build-seconds-missing"] = new(r => Remove(r, "candidates[0].builds[0].seconds"), "candidates[0].builds[0].seconds: is required for a build that ran"),
+        ["license-missing"] = new(r => Remove(r, "candidates[0].license"), "candidates[0].license: is required"),
+        ["license-target-not-an-object"] = new(r => Set(r, "candidates[0].license.server", 5), "candidates[0].license.server: must be an object"),
+        ["license-component-count-negative"] = new(r => Set(r, "candidates[0].license.server.componentCount", -1), "candidates[0].license.server.componentCount: is -1; must be a whole number of at least 0"),
+        ["license-blocked-not-an-array"] = new(r => Set(r, "candidates[0].license.server.blocked", new JsonObject()), "candidates[0].license.server.blocked: must be an array"),
+        ["license-blocked-item-not-an-object"] = new(r => Set(r, "candidates[0].license.server.blocked", new JsonArray(5)), "candidates[0].license.server.blocked[0]: must be an object"),
+        ["checks-missing"] = new(r => Remove(r, "candidates[0].checks"), "candidates[0].checks: is required"),
+        ["check-not-an-object"] = new(r => Set(r, "candidates[0].checks[0]", 5), "candidates[0].checks[0]: must be an object"),
+        ["check-measured-not-a-number"] = new(r => Set(r, "candidates[0].checks[0].measured.fractionOfTopSpeed", "fast"), "candidates[0].checks[0].measured.fractionOfTopSpeed: is \"fast\"; must be a number"),
+        ["statuses-missing"] = new(r => Remove(r, "candidates[0].statuses"), "candidates[0].statuses: is required"),
+        ["status-not-an-object"] = new(r => Set(r, "candidates[1].statuses[0]", 5), "candidates[1].statuses[0]: must be an object"),
+        ["status-mode-twice"] = new(r => Set(r, "candidates[1].statuses[2].mode", "interp-relinked"), "candidates[1].statuses: holds interp-relinked twice"),
+        ["status-modes-out-of-order"] = new(r => Swap(r, "candidates[1].statuses", 0, 1), "candidates[1].statuses: interp-relinked comes before interp-prebuilt"),
+        ["reasons-not-an-array"] = new(r => Set(r, "candidates[0].statuses[0].reasons", new JsonObject()), "candidates[0].statuses[0].reasons: must be an array"),
+        ["reason-not-an-object"] = new(r => Set(r, "candidates[0].statuses[0].reasons[0]", 5), "candidates[0].statuses[0].reasons[0]: must be an object"),
+        ["status-builds-not-an-array"] = new(r => Set(r, "candidates[1].statuses[0].builds", new JsonObject()), "candidates[1].statuses[0].builds: must be an array"),
+        ["status-build-not-an-object"] = new(r => Set(r, "candidates[1].statuses[0].builds[0]", 5), "candidates[1].statuses[0].builds[0]: must be an object"),
+        ["status-build-twice"] = new(r => Set(r, "candidates[1].statuses[0].builds[1].build", "node-interp"), "candidates[1].statuses[0].builds: holds node-interp twice"),
+        ["parallel-evidence-not-an-object"] = new(r => Set(r, "candidates[0].parallelEvidence", 5), "candidates[0].parallelEvidence: must be an object"),
+        ["vector-pin-blank"] = new(r => Set(r, "candidates[0].vectorPin", " "), "candidates[0].vectorPin: is \" \"; must be the pin and its server-wide effect"),
+        ["vector-pin-missing-for-bepu"] = new(r => Remove(r, "candidates[0].vectorPin"), "candidates[0].vectorPin: is required for bepu"),
+        ["fingerprint-engine-not-an-object"] = new(r => Set(r, "fingerprint.engines[0]", 5), "fingerprint.engines[0]: must be an object"),
+        ["fingerprint-engines-out-of-order"] = new(r => Swap(r, "fingerprint.engines", 0, 1), "fingerprint.engines: must be bepu, jolt and rapier, in that order"),
+        ["fingerprint-streams-not-an-array"] = new(r => Set(r, "fingerprint.streams", new JsonObject()), "fingerprint.streams: must be an array"),
+        ["fingerprint-stream-not-an-object"] = new(r => Set(r, "fingerprint.streams[0]", 5), "fingerprint.streams[0]: must be an object"),
+        ["fingerprint-selection-config-missing"] = new(r => Remove(r, "fingerprint.selectionConfig"), "fingerprint.selectionConfig: is required"),
+        ["fixture-inputs-not-an-array"] = new(r => Set(r, "fixtureInputs", new JsonObject()), "fixtureInputs: must be an array"),
+        ["fixture-input-not-an-object"] = new(r => Set(r, "fixtureInputs[0]", 5), "fixtureInputs[0]: must be an object"),
+        ["runner-class-not-a-string"] = new(r => Set(r, "runnerClass", 5), "runnerClass: is 5; must be a string"),
+        ["made-not-a-boolean"] = new(r => Set(r, "candidates[0].parallelEvidence.made", "no"), "candidates[0].parallelEvidence.made: is \"no\"; must be true or false"),
+        ["divergence-entry-not-an-object"] = new(r => Set(r, "candidates[0].divergence[0]", 5), "candidates[0].divergence[0]: must be an object"),
+        ["server-not-an-object"] = new(r => Set(r, "candidates[1].server", 5), "candidates[1].server: must be an object or null"),
+    };
+
+    /// <summary>
     /// One defect per rule of contracts/selection-report.md's "What <c>validate-report</c> checks" that tasks.md T089 lists,
     /// by row name: the change made to <see cref="ValidReport"/> and the <c>path: problem</c> line it must give.
     /// </summary>
@@ -792,6 +850,9 @@ public sealed partial class SelectionReportValidatorTests
     /// <summary>One row per defect, by name.</summary>
     public static TheoryData<string> DefectRows => [.. Defects.Keys];
 
+    /// <summary>The rows of <see cref="EachShapeDefectFailsWithItsPathAndProblem"/>.</summary>
+    public static TheoryData<string> ShapeDefectRows => [.. ShapeDefects.Keys];
+
     /// <summary>One row per missing measurement, by name.</summary>
     public static TheoryData<string> MissingMeasurementRows => [.. MissingMeasurements.Keys];
 
@@ -900,6 +961,66 @@ public sealed partial class SelectionReportValidatorTests
             Array.IndexOf(lines, defect.Line) >= 0,
             $"{row}: the problems do not include{Environment.NewLine}  {defect.Line}{Environment.NewLine}they are:{Environment.NewLine}  {string.Join(Environment.NewLine + "  ", lines)}");
         Assert.Equal(lines, problems);
+    }
+
+    /// <summary>
+    /// contracts/selection-report.md, What <c>validate-report</c> checks (every member the contract types, each problem one
+    /// <c>path: problem</c> line; tasks.md T134): Given the valid report with the row's shape defect, When it is validated,
+    /// Then the problems include the row's line exactly, and the command prints exactly the validator's lines and exits 1.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ShapeDefectRows))]
+    public void EachShapeDefectFailsWithItsPathAndProblem(string row)
+    {
+        var defect = ShapeDefects[row];
+        var report = ValidReport();
+        defect.Mutate(report);
+        using var directory = TempDirectories.Create("selection-report-shape");
+        var path = Write(directory, report);
+
+        var (exit, stdout, stderr) = SimcoreCli.Run("vehicles", "select", "validate-report", path);
+        var problems = SelectionReportValidator.ValidateUtf8(File.ReadAllBytes(path));
+
+        Assert.True(exit == 1, $"{row}: validate-report exited {exit}, not 1; stdout: {stdout}; stderr: {stderr}");
+        var lines = Lines(stdout);
+        Assert.True(
+            Array.IndexOf(lines, defect.Line) >= 0,
+            $"{row}: the problems do not include{Environment.NewLine}  {defect.Line}{Environment.NewLine}they are:{Environment.NewLine}  {string.Join(Environment.NewLine + "  ", lines)}");
+        Assert.Equal(lines, problems);
+    }
+
+    /// <summary>
+    /// Rows of <see cref="ABodyThatIsNotAReportIsOneProblem"/>: the bytes, and the one problem, exactly, or its start when it
+    /// ends with <c>…</c>.
+    /// </summary>
+    public static TheoryData<byte[], string> NotAReport => new()
+    {
+        { "[]"u8.ToArray(), "$: must be an object" },
+        { [0x7B, 0xFF, 0x7D], "$: is not valid JSON (…" },
+        { "{\"runnerClass\": \"\\ud800\"}"u8.ToArray(), "$: is not valid JSON (…" },
+    };
+
+    /// <summary>
+    /// contracts/selection-report.md (a report is one UTF-8 JSON object): Given a top-level array, bytes that are not UTF-8,
+    /// or a string whose escape leaves an unpaired surrogate, When validated, Then the one problem is the row's; and Given the
+    /// valid report after a UTF-8 byte order mark, Then there is no problem.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(NotAReport))]
+    public void ABodyThatIsNotAReportIsOneProblem(byte[] bytes, string problem)
+    {
+        var only = Assert.Single(SelectionReportValidator.ValidateUtf8(bytes));
+
+        if (problem.EndsWith('…'))
+        {
+            Assert.StartsWith(problem[..^1], only, StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Equal(problem, only);
+        }
+
+        Assert.Empty(SelectionReportValidator.ValidateUtf8([0xEF, 0xBB, 0xBF, .. Encoding.UTF8.GetBytes(ValidReport().ToJsonString())]));
     }
 
     /// <summary>

@@ -119,4 +119,40 @@ public sealed class VectorWidthGuardTests
                 $"a host without AVX2 is already in the pinned state, so the child must run past the guard to its total line: {label}");
         }
     }
+
+    /// <summary>
+    /// Rows <c>(Vector&lt;float&gt;.Count, Vector256 accelerated, Vector128 accelerated, the refusal)</c>: an unpinned x64
+    /// process with AVX2, a process with hardware intrinsics off, and 4 lanes with Vector256 accelerated.
+    /// </summary>
+    public static TheoryData<int, bool, bool, string> GuardStates => new()
+    {
+        {
+            8, true, true,
+            "Bepu needs DOTNET_PreferredVectorBitWidth=128 with hardware intrinsics on: Vector<float>.Count is 8, Vector256 is hardware-accelerated and Vector128 is hardware-accelerated"
+        },
+        {
+            4, false, false,
+            "Bepu needs DOTNET_PreferredVectorBitWidth=128 with hardware intrinsics on: Vector<float>.Count is 4, Vector256 is not hardware-accelerated and Vector128 is not hardware-accelerated"
+        },
+        {
+            4, true, true,
+            "Bepu needs DOTNET_PreferredVectorBitWidth=128 with hardware intrinsics on: Vector<float>.Count is 4, Vector256 is hardware-accelerated and Vector128 is hardware-accelerated"
+        },
+    };
+
+    /// <summary>
+    /// research R8 (the guard's refusal, which only a process without the pin reaches, run here on that process's
+    /// properties, tasks.md T134): Given a process's <c>Vector&lt;float&gt;.Count</c> and whether <c>Vector256</c> and
+    /// <c>Vector128</c> are hardware-accelerated, other than the pinned 4 lanes with only <c>Vector128</c> accelerated
+    /// (which <see cref="TheTestProcessRunsWithTheVectorPin"/> shows admitted), When the guard checks them, Then it throws
+    /// <see cref="InvalidOperationException"/> whose message is exactly the row's, naming the variable and each property.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(GuardStates))]
+    public void TheGuardRefusesEveryOtherState(int lanes, bool wide, bool narrow, string refusal)
+    {
+        var refused = Assert.Throws<InvalidOperationException>(() => VectorWidthGuard.Require128(lanes, wide, narrow));
+
+        Assert.Equal(refusal, refused.Message);
+    }
 }

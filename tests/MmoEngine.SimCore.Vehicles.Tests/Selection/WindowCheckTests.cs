@@ -209,7 +209,7 @@ public sealed class WindowCheckTests
     /// contracts/vehicles-cli.md, <c>vehicles selection-config check [&lt;file&gt;] [--profiles harness/profiles]</c>
     /// ("validates the selection configuration and runs the window check | 0 valid; 1 invalid or a profile not covered;
     /// 2"): Given the row's configuration and profiles, When the command runs (in process with absolute paths; the
-    /// <c>defaults</c> row in a fresh process whose working directory is the repository root, with no file and no
+    /// <c>defaults</c> row in process with the repository root as the repository it reads, with no file and no
     /// <c>--profiles</c>), Then <c>committed</c> and <c>defaults</c> exit 0 with nothing on stdout; <c>invalid-config</c>
     /// exits 1 and stdout is exactly <c>divergence.windowSeconds: must be greater than 0 and at most 10</c>;
     /// <c>profile-not-covered</c> exits 1 and stdout is exactly <c>profile Over at 20 Hz: reconciliation span 11 steps,
@@ -312,7 +312,7 @@ public sealed class WindowCheckTests
 
         string[] args = ["vehicles", "selection-config", "check", .. options];
         var (exit, stdout, stderr) = caseName == "defaults"
-            ? SimcoreCli.RunInFreshProcess(args)
+            ? SimcoreCli.RunInProcess(args)
             : SimcoreCli.Run(args);
 
         var label = $"{caseName}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";

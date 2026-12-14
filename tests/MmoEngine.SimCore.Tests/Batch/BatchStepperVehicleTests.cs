@@ -291,6 +291,46 @@ public sealed class BatchStepperVehicleTests
     }
 
     /// <summary>
+    /// <c>LoadVehicleConfig</c>'s other results (contracts/wasm-api.md, the vehicle guard; tasks.md T134): Given a stepper
+    /// with no engine factory, and one with a factory but no configuration loaded (the guard needs its step rate), When
+    /// each is given the placeholder vehicle config block, Then each returns <c>NotReady</c> with a report text of length 0;
+    /// Given a loaded stepper, When it is given a block of 1 byte, Then it returns <c>FormatRefused</c> (code 1) with the
+    /// decode error as its report, exactly <c>vehicleconfig count at offset 1: 2 bytes expected, got 1</c>, and its world
+    /// is discarded (<c>StepQueued(1)</c> returns <c>NotReady</c>); and a stepper disposed twice is disposed once, then
+    /// refuses with <see cref="ObjectDisposedException"/>.
+    /// </summary>
+    [Fact]
+    public void LoadVehicleConfigIsNotReadyOrFormatRefusedAndADisposedStepperRefuses()
+    {
+        const int Hz = 30;
+        var stream = VehicleBatchStream.Create(Hz, FakeVehicleEngine.DefaultIdentity);
+        using (var withoutEngines = new BatchStepper(HostCapacity))
+        {
+            AssertOk(withoutEngines.LoadConfig(stream.ConfigBlock), "LoadConfig without an engine factory");
+            Assert.Equal(LoadResult.NotReady, withoutEngines.LoadVehicleConfig(stream.VehicleConfigBlock));
+            AssertReportText(withoutEngines, string.Empty, "LoadVehicleConfig without an engine factory");
+        }
+
+        using (var withoutConfig = new BatchStepper(HostCapacity, new FakeVehicleEngineFactory()))
+        {
+            Assert.Equal(LoadResult.NotReady, withoutConfig.LoadVehicleConfig(stream.VehicleConfigBlock));
+            AssertReportText(withoutConfig, string.Empty, "LoadVehicleConfig before LoadConfig");
+        }
+
+        var stepper = LoadedWithVehicles(stream, new FakeVehicleEngineFactory());
+        var result = stepper.LoadVehicleConfig(stream.VehicleConfigBlock.AsSpan(0, 1));
+        Assert.Equal(LoadResult.FormatRefused, result);
+        Assert.Equal(1, (int)result);
+        AssertReportText(stepper, "vehicleconfig count at offset 1: 2 bytes expected, got 1", "LoadVehicleConfig of a 1-byte block");
+        Queue(stepper, stream.Commands.AsSpan(0, 1));
+        Assert.Equal((int)StepError.NotReady, stepper.StepQueued(1));
+
+        stepper.Dispose();
+        stepper.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => stepper.LoadVehicleConfig(stream.VehicleConfigBlock));
+    }
+
+    /// <summary>
     /// A stepper of capacity 32 with <paramref name="factory"/>, loaded with the vehicle stream's collision file,
     /// its config block, its vehicle config block and its version 2 initial state and salt, each returning <c>Ok</c>.
     /// </summary>
