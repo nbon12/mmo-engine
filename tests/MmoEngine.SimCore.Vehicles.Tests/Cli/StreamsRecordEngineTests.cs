@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.IO.Hashing;
 using System.Text.RegularExpressions;
+using MmoEngine.SimCore.Cli.Commands;
 using MmoEngine.SimCore.Formats;
 using MmoEngine.SimCore.Tests.Support;
 using MmoEngine.SimCore.Vehicles.Server;
@@ -105,6 +106,53 @@ public sealed partial class StreamsRecordEngineTests
         { "simcore/Streams", Fixture },
         { "simcore/vehicles/streams/Bepu", Fixture },
     };
+
+    /// <summary>
+    /// Rows <c>(row, engine, linkTo, below, folder)</c> of <see cref="AnOutLinkedIntoAGuardedFolderIsRefused"/>: a
+    /// symbolic link outside the working directory to <c>linkTo</c> (relative to the working directory, empty for its
+    /// root), <c>--out</c> the link with <c>below</c> appended, and the guarded folder the refusal names. <c>015</c>: a
+    /// link to 015's catalog with <c>--engine fixture</c>; <c>other-engine</c>: a link to Bepu's folder with
+    /// <c>--engine fixture</c>; <c>no-engine</c>: a link to Bepu's folder without <c>--engine</c>; <c>relative</c>: a
+    /// link whose target is relative (<c>../…/simcore</c>, from a nested folder), with <c>--out &lt;link&gt;/streams</c>;
+    /// <c>linked-root</c>: a link to the working directory itself, with <c>--out &lt;link&gt;/simcore/streams</c>, an
+    /// absolute path through a symlinked repository root.
+    /// </summary>
+    public static TheoryData<string, string?, string, string, string> LinkedOuts => new()
+    {
+        { "015", Fixture, "simcore/streams", string.Empty, "simcore/streams" },
+        { "other-engine", Fixture, "simcore/vehicles/streams/bepu", string.Empty, "simcore/vehicles/streams/bepu" },
+        { "no-engine", null, "simcore/vehicles/streams/bepu", string.Empty, "simcore/vehicles/streams" },
+        { "relative", Fixture, "simcore", "streams", "simcore/streams" },
+        { "linked-root", Fixture, string.Empty, "simcore/streams", "simcore/streams" },
+    };
+
+    /// <summary>
+    /// Rows <c>(row, path, expected)</c> of <see cref="RealPathFollowsEachLinkAsTheFileSystemDoes"/>, both relative to a
+    /// temporary directory holding <c>real/sub/inner/</c> and the links its rows name: <c>plain</c>, a folder with no
+    /// link; <c>missing-tail</c>, components that do not exist yet, appended as given; <c>absolute-link</c>, a link to an
+    /// absolute target; <c>relative-link</c>, a link whose target is relative to the link's folder
+    /// (<c>nest/up -&gt; ../real/sub</c>); <c>link-dot-dot</c>, a relative target with <c>..</c> resolved from the link's
+    /// real folder, not from the path as typed (<c>hop -&gt; real/sub/inner</c>, then
+    /// <c>real/sub/inner/back -&gt; ../../sib</c>, so <c>hop/back</c> is <c>real/sib</c>, where <c>hop/../../sib</c>
+    /// read as text would leave the directory); <c>chained</c>, a link to a link; and <c>dangling</c>, a link to a target
+    /// that does not exist, whose remaining <c>.</c> and <c>..</c> fold as text.
+    /// </summary>
+    public static TheoryData<string, string, string> RealPaths => new()
+    {
+        { "plain", "real/sub", "real/sub" },
+        { "missing-tail", "real/sub/new/deeper", "real/sub/new/deeper" },
+        { "absolute-link", "abs/sub/new", "real/sub/new" },
+        { "relative-link", "nest/up", "real/sub" },
+        { "link-dot-dot", "hop/back", "real/sib" },
+        { "chained", "c1/sub", "real/sub" },
+        { "dangling", "dangle/tail", "missing/end/tail" },
+    };
+
+    /// <summary>
+    /// Rows of <see cref="AModelFaultThroughALinkedRootIsNotRecordedIntoTheCommittedFolder"/>: the child's working
+    /// directory is the layout itself, or the symbolic link to it.
+    /// </summary>
+    public static TheoryData<bool> ThroughTheLink => [false, true];
 
     /// <summary>
     /// Rows of <see cref="AModelFaultIsNotRecordedIntoTheCommittedFolder"/>: <see cref="NoOut"/>, no <c>--out</c> (the
@@ -354,6 +402,153 @@ public sealed partial class StreamsRecordEngineTests
             stderr.Split('\n').Any(line => line.StartsWith("streams record: ", StringComparison.Ordinal) && line.Contains(output, StringComparison.Ordinal)),
             $"{label}: no 'streams record: ' line on stderr names {output}");
         Assert.Empty(Differences(before, Snapshot(layout.Path)));
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, "Regenerations with <c>--engine</c>": "<c>--out</c> and the guarded folders are compared
+    /// by their real paths, every symbolic link followed, the working directory's included, so an <c>--out</c> reached
+    /// through a link is refused like the folder it resolves to". Given a working directory laid out as the repository
+    /// and, in a separate temporary directory outside it, a symbolic link to the row's folder of the layout (absolute, or
+    /// relative from a nested folder for <c>relative</c>), When <c>streams record [--engine fixture] --all --reason
+    /// "test" --out &lt;link&gt;[/&lt;below&gt;]</c> runs in the layout, Then it exits 2, prints
+    /// <c>streams record: --out &lt;that path&gt;: it is in &lt;folder&gt;, …</c> on stderr, the guarded folder the link
+    /// resolves into, and no file under the layout is added, changed or removed: <c>--all</c> deleted none of 015's,
+    /// another engine's or the vehicle catalog's streams.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(LinkedOuts))]
+    public void AnOutLinkedIntoAGuardedFolderIsRefused(string row, string? engine, string linkTo, string below, string folder)
+    {
+        using var layout = RepositoryLayout("streams-record-linked-out");
+        using var links = TempDirectories.Create("streams-record-links");
+        var target = linkTo.Length == 0 ? layout.Path : layout.Combine(linkTo.Split('/'));
+        string link;
+        if (row == "relative")
+        {
+            var nest = links.Combine("nest");
+            Directory.CreateDirectory(nest);
+            link = Path.Combine(nest, "up");
+            var relative = Path.GetRelativePath(nest, target);
+            Assert.False(Path.IsPathRooted(relative), $"{row}: the link target {relative} is not relative");
+            Directory.CreateSymbolicLink(link, relative);
+        }
+        else
+        {
+            link = links.Combine("link");
+            Directory.CreateSymbolicLink(link, target);
+        }
+
+        var output = below.Length == 0 ? link : Path.Combine([link, .. below.Split('/')]);
+        string[] args = engine is null
+            ? ["streams", "record", "--all", "--reason", Reason, "--out", output]
+            : ["streams", "record", "--engine", engine, "--all", "--reason", Reason, "--out", output];
+        var before = Snapshot(layout.Path);
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(layout.Path, NoEnvironment, args);
+
+        var label = $"{row}: simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.True(
+            stderr.Split('\n').Any(line => line.StartsWith($"streams record: --out {output}: it is in {folder}, ", StringComparison.Ordinal)),
+            $"{label}: no 'streams record: --out {output}: it is in {folder}, ' line on stderr");
+        Assert.Equal(string.Empty, stdout);
+        Assert.Empty(Differences(before, Snapshot(layout.Path)));
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, Faults, with "<c>--out</c> and the guarded folders compared by their real paths": Given
+    /// a working directory laid out as the repository, whose <c>fixture.json</c> commits <c>fault</c> <c>none</c>, and a
+    /// symbolic link to it in a separate temporary directory, When <c>streams record --engine fixture --fault weak-brake
+    /// --all --reason "test" --out &lt;link&gt;/simcore/vehicles/streams/fixture</c>, an absolute path through the
+    /// linked repository root, runs with the row's working directory (the layout, or the link, as a shell that entered
+    /// the repository through it), Then it exits 2, prints a <c>streams record: --fault weak-brake: </c> line on stderr
+    /// naming <c>simcore/vehicles/streams/fixture</c> and nothing on stdout, and no file under the layout is added,
+    /// changed or removed: the committed fixture streams and their <c>REGENERATIONS.md</c> stay byte for byte.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(ThroughTheLink))]
+    public void AModelFaultThroughALinkedRootIsNotRecordedIntoTheCommittedFolder(bool workInTheLink)
+    {
+        using var layout = RepositoryLayout("streams-record-linked-fault");
+        using var links = TempDirectories.Create("streams-record-links");
+        var link = links.Combine("repolink");
+        Directory.CreateSymbolicLink(link, layout.Path);
+        var output = Path.Combine(link, "simcore", "vehicles", "streams", Fixture);
+        string[] args = ["streams", "record", "--engine", Fixture, "--fault", "weak-brake", "--all", "--reason", Reason, "--out", output];
+        var before = Snapshot(layout.Path);
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(workInTheLink ? link : layout.Path, NoEnvironment, args);
+
+        var label = $"simcore {string.Join(' ', args)} in {(workInTheLink ? "the link" : "the layout")} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
+        Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
+        Assert.True(
+            stderr.Split('\n').Any(line => line.StartsWith("streams record: --fault weak-brake: ", StringComparison.Ordinal)
+                && line.Contains("simcore/vehicles/streams/fixture", StringComparison.Ordinal)),
+            $"{label}: no 'streams record: --fault weak-brake: ' line on stderr names simcore/vehicles/streams/fixture");
+        Assert.Equal(string.Empty, stdout);
+        Assert.Empty(Differences(before, Snapshot(layout.Path)));
+    }
+
+    /// <summary>
+    /// <c>StreamsCommand.RealPath</c>, the real path <c>streams record</c>'s folder guards compare (contracts/vehicles-cli.md,
+    /// "Regenerations with <c>--engine</c>": "every symbolic link followed"): Given a temporary directory holding
+    /// <c>real/sub/inner/</c>, <c>real/sib/</c> and the links of <see cref="RealPaths"/>, When the row's path under it is
+    /// resolved, Then the result is exactly the row's expected path under the directory's own real path, with no trailing
+    /// separator, as the file system resolves it.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(RealPaths))]
+    public void RealPathFollowsEachLinkAsTheFileSystemDoes(string row, string path, string expected)
+    {
+        using var directory = TempDirectories.Create("streams-record-real-path");
+        Directory.CreateDirectory(directory.Combine("real", "sub", "inner"));
+        Directory.CreateDirectory(directory.Combine("real", "sib"));
+        Directory.CreateDirectory(directory.Combine("nest"));
+        Directory.CreateSymbolicLink(directory.Combine("abs"), directory.Combine("real"));
+        Directory.CreateSymbolicLink(directory.Combine("nest", "up"), Path.Combine("..", "real", "sub"));
+        Directory.CreateSymbolicLink(directory.Combine("hop"), Path.Combine("real", "sub", "inner"));
+        Directory.CreateSymbolicLink(directory.Combine("real", "sub", "inner", "back"), Path.Combine("..", "..", "sib"));
+        Directory.CreateSymbolicLink(directory.Combine("c2"), directory.Combine("real"));
+        Directory.CreateSymbolicLink(directory.Combine("c1"), directory.Combine("c2"));
+        Directory.CreateSymbolicLink(directory.Combine("dangle"), string.Join(Path.DirectorySeparatorChar, "missing", ".", "more", "..", "end"));
+        var root = StreamsCommand.RealPath(directory.Path);
+        Assert.True(Directory.Exists(Path.Combine(root, "real", "sub", "inner")), $"{row}: {root} is not the directory's real path");
+
+        var resolved = StreamsCommand.RealPath(directory.Combine(path.Split('/')));
+
+        Assert.Equal(Path.Combine([root, .. expected.Split('/')]), resolved);
+    }
+
+    /// <summary>
+    /// contracts/vehicles-cli.md, "Regenerations with <c>--engine</c>" ("an <c>--out</c> that cannot be resolved (a link
+    /// loop, …) is refused with exit 2 too, before anything is written"): Given two symbolic links that point at each
+    /// other, When <c>streams record [--engine fixture] --all --reason "test" --out &lt;first link&gt;/streams</c> runs in
+    /// process, Then <c>StreamsCommand.RealPath</c> gives up after 40 links with an <see cref="IOException"/> naming the
+    /// path, and the command exits 2 with nothing on stdout and the one stderr line <c>streams record: --out
+    /// &lt;path&gt;: it cannot be resolved to a real path (&lt;path&gt;: more than 40 symbolic links to follow)</c>, and
+    /// the directory holds the two links alone.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(Fixture)]
+    public void AnOutThatCannotBeResolvedIsRefused(string? engine)
+    {
+        using var directory = TempDirectories.Create("streams-record-link-loop");
+        Directory.CreateSymbolicLink(directory.Combine("a"), directory.Combine("b"));
+        Directory.CreateSymbolicLink(directory.Combine("b"), directory.Combine("a"));
+        var output = directory.Combine("a", "streams");
+        var loop = $"{output}: more than 40 symbolic links to follow";
+        Assert.Equal(loop, Assert.Throws<IOException>(() => StreamsCommand.RealPath(output)).Message);
+        string[] args = engine is null
+            ? ["streams", "record", "--all", "--reason", Reason, "--out", output]
+            : ["streams", "record", "--engine", engine, "--all", "--reason", Reason, "--out", output];
+
+        var (exit, stdout, stderr) = SimcoreCli.Run(args);
+
+        Assert.True(exit == 2, $"simcore {string.Join(' ', args)} exited {exit}; stdout: {stdout}; stderr: {stderr}");
+        Assert.Equal(string.Empty, stdout);
+        Assert.Equal($"streams record: --out {output}: it cannot be resolved to a real path ({loop})\n", stderr);
+        Assert.Equal(new[] { "a", "b" }, Names(directory.Path));
     }
 
     /// <summary>

@@ -2880,3 +2880,45 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `NuGetCollectorTests.InventoryIsCanonical` still holds the inventory to never naming the system's temporary
   folder, which it now reads from `TempDirectories.SystemTemp`, a new member of 015's helper that `Create` also
   uses, so every temporary path of both test projects goes through that one file.
+- T121 (slice 1 review): the version 2 golden open cases are opened with a `FixtureEngineFactory` of the golden
+  cases' own identity (`fixture`, `fixture-1`, `0123456789abcdef`, as in `v2-one-vehicle`'s header), not
+  `EngineCatalog`'s fixture. The catalog fingerprint is computed from the fixture's pin file and identity inputs
+  (currently `73bca96019d4618c`), so it follows the build and committed golden bytes cannot carry it; a
+  catalog-built engine would refuse `v2-collision-missing` and `v2-vehicle-config-invalid` at open check 4
+  (`EngineIdentityMismatch`) before checks 5 and 7. The test already did this; vehicle-formats.md#golden-fixtures
+  and T121 now state the identity.
+- T070 (slice 1 review): the `streams record` `--out` refusals compare real paths. They compared
+  `Path.GetFullPath` forms, which follow no symbolic link, so an `--out` reached through a link (a link to
+  `simcore/streams`, or an absolute path typed through a symlinked repository root, a shell's logical `$PWD`) was
+  accepted, and `--all` would then have deleted committed streams of 015's catalog or another engine. Both sides now
+  go through `StreamsCommand.RealPath`: `Path.GetFullPath` first, because .NET's file APIs fold `..` lexically the
+  same way before they open, so that is where the command writes; then every existing component's link followed as
+  the kernel follows it (an absolute target restarts at its root, a relative one and its `..` continue from the
+  link's real parent), at most 40 links, and the components that do not exist yet appended as given. The real paths
+  of `--out` and of every guarded folder are resolved once, before any engine is built, so a path that cannot be
+  resolved is refused at that one place with exit 2 (`streams record: --out <out>: it cannot be resolved to a real
+  path (…)`) before anything is written. The letter-case rule is unchanged.
+- T075 (slice 1 review): the vector guard also requires `Vector128.IsHardwareAccelerated`. R8's
+  `DOTNET_EnableHWIntrinsic=0` gives the same `Vector<float>.Count` (4) and `Vector256` state (not accelerated) as
+  the pin, so it passed the old two-condition check with or without the pin, and Bepu then runs its software paths:
+  measured on this branch without the pin, `streams verify --engine bepu` diverged `ramp-jump` at step 199 against
+  the committed stream (13 of 14 match), while the fixture and 015's 19 streams stayed bit-exact. The guard now admits
+  exactly the pinned vector state with hardware intrinsics on, and its message names all three facts
+  (`… with hardware intrinsics on: Vector<float>.Count is <n>, Vector256 is … and Vector128 is …`); its start
+  `Bepu needs DOTNET_PreferredVectorBitWidth=128` is unchanged, so the callers that match it do too. The guard still
+  reads the vector state rather than the variable itself: on a host without AVX2 the unpinned state is the pinned
+  one, and the pin with `DOTNET_EnableAVX2=0`, which it admits, matched all 14 committed Bepu streams.
+- T095 (slice 1 review): `agreement run-build`'s in-process runner wrote `<build>/<stream>.records`, `.windows`,
+  their `.error.txt` files and `tables.bin` with plain `File.WriteAllBytes`, and never removed an output's other
+  form, against 015's settings (every file written atomically) and its runners' rule that an error file never sits
+  beside the output it stands in place of. A rerun into an existing build folder then left an earlier
+  `<stream>.error.txt` beside fresh records, so `agreement compare` reported the build diverged, and a stale
+  `.windows` beside a fresh `.windows.error.txt` was measured by `vehicles divergence` while `compare` counted the
+  error. Each output is now written through `<file>.<guid>.tmp`, flushed and renamed into place, and its other form
+  then deleted (`InProcessAgreementRunner.WriteReplacing`); `CopyBuild`, which both runners use for a work
+  directory's later builds, copies through a temporary file and then removes every output file the source build
+  does not hold. `vehicles divergence` also refuses a `.windows` file with a `.windows.error.txt` beside it, with
+  `<build>/<stream>.windows: the build wrote <error> instead, so the file is an earlier run's`, the rule
+  `AgreementComparison.CompareWindows` already applied. And `InProcessAgreementRunner.Run` now returns `NotRun`
+  (`the files of <build> cannot be copied to <build>: …`) when `CopyBuild` fails, as `ChildProcessAgreementRunner`
+  already did, instead of letting the `IOException` escape the agreement phase.

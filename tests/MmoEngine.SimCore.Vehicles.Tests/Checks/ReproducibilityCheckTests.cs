@@ -31,8 +31,23 @@ public sealed class ReproducibilityCheckTests
     /// <summary>The total a <c>streams verify</c> child prints when every committed fixture stream matches.</summary>
     private const string EveryStreamMatches = "streams verify: 14 streams, 14 match, 0 diverged, 0 not comparable, 0 refused\n";
 
+    /// <summary>The stream the disagreeing children of <see cref="ChildrenThatDisagreeAreServerNotReproducible"/> report.</summary>
+    private const string DivergedStream = "flat-accel-30hz";
+
     /// <summary>The rows of <see cref="BothChildrenRunStreamsVerifyInTheirOwnWorkDirectory"/>: no fault, and the fixture's <c>weak-brake</c>.</summary>
     public static TheoryData<string> Faults => [NoFault, "weak-brake"];
+
+    /// <summary>
+    /// The rows of <see cref="ChildrenThatDisagreeAreServerNotReproducible"/>: each child's outcome (<c>match</c>, or
+    /// the step at which it reports <c>flat-accel-30hz</c> diverged), the step the failure names and the distinct
+    /// divergences the check counts.
+    /// </summary>
+    public static TheoryData<string, string, uint, double> Disagreements => new()
+    {
+        { "match", "diverged@15", 15u, 1.0 },
+        { "diverged@15", "match", 15u, 1.0 },
+        { "diverged@15", "diverged@20", 15u, 2.0 },
+    };
 
     private static string Streams => VehicleRuns.StreamsDirectory(Fixture);
 
@@ -127,6 +142,68 @@ public sealed class ReproducibilityCheckTests
         }
     }
 
+    /// <summary>
+    /// US1 scenario 8's denial when the two separate processes disagree with each other: Given the fixture's committed
+    /// streams and a launcher whose two children report different outcomes, the row's (one matches every stream and the
+    /// other exits 1 reporting <c>DIVERGED stream flat-accel-30hz, build server, first divergent step 15, against the
+    /// expected hashes</c>, in either order; or both exit 1, the first diverging at step 15 and the second at step 20),
+    /// When <c>ReproducibilityCheck.Evaluate</c> runs, Then the check fails with <c>ServerNotReproducible</c> on
+    /// <c>flat-accel-30hz</c> at step 15 (the only report, or the first child's when both report one) with bound 0, and
+    /// measures <c>differingSteps</c>, the distinct divergences reported (1, or 2 when the children diverge at different
+    /// steps), as the failure's measured value, and <c>processes</c> 2; it waits for and disposes both children and
+    /// deletes both working directories. A check that read one child's output alone would pass the row whose diverging
+    /// child it does not read.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Disagreements))]
+    public void ChildrenThatDisagreeAreServerNotReproducible(string first, string second, uint step, double differingSteps)
+    {
+        var launcher = new RecordingLauncher(failAt: null, outputs: [Outcome(first), Outcome(second)]);
+
+        var result = ReproducibilityCheck.Evaluate(Fixture, RepoPaths.Root, Streams, Content, null, launcher);
+
+        Assert.Equal(CheckVerdict.Fail, result.Verdict);
+        Assert.Equal(ReproducibilityCheck.Scenario, result.Scenario);
+        Assert.Equal(DivergedStream, result.Stream);
+        var failure = Assert.IsType<CheckFailure>(result.Failure);
+        Assert.Equal(CheckReasons.ServerNotReproducible, failure.Reason);
+        Assert.Equal(DivergedStream, failure.Stream);
+        Assert.Equal(step, failure.Step);
+        Assert.Equal(differingSteps, failure.Measured);
+        Assert.Equal(0.0, failure.Bound);
+        Assert.Equal(differingSteps, Assert.Contains("differingSteps", result.Measured));
+        Assert.Equal(2.0, Assert.Contains("processes", result.Measured));
+        Assert.Equal(0.0, Assert.Contains("maxDifferingSteps", result.Bounds));
+        Assert.Equal(2, launcher.Launches.Count);
+        foreach (var launch in launcher.Launches)
+        {
+            var run = Assert.IsType<RecordedRun>(launch.Run);
+            Assert.True(run.Waited, $"the child in {launch.Request.WorkingDirectory} was never waited for");
+            Assert.True(run.Disposed, $"the child in {launch.Request.WorkingDirectory} was never disposed");
+            Assert.False(Directory.Exists(launch.Request.WorkingDirectory), $"the working directory {launch.Request.WorkingDirectory} was not deleted");
+        }
+    }
+
+    /// <summary>
+    /// A child's output for a row of <see cref="Disagreements"/>: <c>match</c>, exit 0 with every stream matching; or
+    /// <c>diverged@&lt;step&gt;</c>, exit 1 with <c>flat-accel-30hz</c>'s divergence report at that step and the total
+    /// line of one diverged stream among the fixture's 14.
+    /// </summary>
+    private static ReproducibilityCheck.ChildOutput Outcome(string outcome)
+    {
+        if (outcome == "match")
+        {
+            return new ReproducibilityCheck.ChildOutput(0, EveryStreamMatches, string.Empty);
+        }
+
+        var step = uint.Parse(outcome["diverged@".Length..], System.Globalization.CultureInfo.InvariantCulture);
+        return new ReproducibilityCheck.ChildOutput(
+            1,
+            $"DIVERGED stream {DivergedStream}, build server, first divergent step {step}, against the expected hashes\n"
+                + "streams verify: 14 streams, 13 match, 1 diverged, 0 not comparable, 0 refused\n",
+            string.Empty);
+    }
+
     /// <summary>The fixture's pin file and identity inputs, by repository path with <c>/</c>, and their bytes.</summary>
     private static Dictionary<string, byte[]> IdentityFiles()
     {
@@ -155,9 +232,13 @@ public sealed class ReproducibilityCheckTests
 
     /// <summary>
     /// Records each launch; the launch at index <c>failAt</c> throws the given exception, and every other one starts a
-    /// child that exits 0 with every stream matching.
+    /// child that exits with <c>outputs</c>' entry at its index, or, without <c>outputs</c>, exits 0 with every stream
+    /// matching.
     /// </summary>
-    private sealed class RecordingLauncher(int? failAt, Func<Exception>? failure = null) : ReproducibilityCheck.IChildLauncher
+    private sealed class RecordingLauncher(
+        int? failAt,
+        Func<Exception>? failure = null,
+        IReadOnlyList<ReproducibilityCheck.ChildOutput>? outputs = null) : ReproducibilityCheck.IChildLauncher
     {
         public List<Launch> Launches { get; } = [];
 
@@ -170,7 +251,7 @@ public sealed class ReproducibilityCheckTests
                 throw failure!();
             }
 
-            var run = new RecordedRun(new ReproducibilityCheck.ChildOutput(0, EveryStreamMatches, string.Empty));
+            var run = new RecordedRun(outputs?[Launches.Count] ?? new ReproducibilityCheck.ChildOutput(0, EveryStreamMatches, string.Empty));
             Launches.Add(new Launch(request, files, run));
             return run;
         }

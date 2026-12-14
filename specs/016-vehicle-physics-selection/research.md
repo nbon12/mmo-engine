@@ -413,8 +413,11 @@ and reruns the whole suite.
 
 **Decision**: Every process that steps Bepu on the server runs with **`DOTNET_PreferredVectorBitWidth=128`**.
 `VectorWidthGuard` in `src/MmoEngine.SimCore.Vehicles.Server/` (outside the analyzer) checks, before
-any Bepu world is created, that `Vector<float>.Count == 4` and `!Vector256.IsHardwareAccelerated`, and
-refuses otherwise with an error naming the variable. The selection run sets the variable on the child
+any Bepu world is created, that `Vector<float>.Count == 4`, `!Vector256.IsHardwareAccelerated` and
+`Vector128.IsHardwareAccelerated`, and refuses otherwise with an error naming the variable. The last condition
+was added in slice 1's review: `EnableHWIntrinsic=0` matches the first two with or without the pin, and it
+diverges Bepu's `ramp-jump` at step 199 against the committed stream [measured], while the pin with
+`EnableAVX2=0`, which the guard admits, matches all 14 committed Bepu streams [measured]. The selection run sets the variable on the child
 processes that step Bepu only (R26); the CI steps that run a Bepu server command themselves set it at
 step level, never at job level ([contracts/ci-jobs.md](contracts/ci-jobs.md#jobs)); the vehicles test
 project sets it through its run settings.

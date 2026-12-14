@@ -209,7 +209,19 @@ internal static class StreamsCommand
             return CliExitCodes.Usage;
         }
 
-        if (OutProblem(options.Out, options.Engine) is { } outProblem)
+        // The guards compare real paths (RealPath), resolved once here; a path that cannot be resolved is refused.
+        GuardedPaths paths;
+        try
+        {
+            paths = GuardedPaths.Resolve(options.Out);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            stderr.Write($"{RecordName}: --out {options.Out}: it cannot be resolved to a real path ({ex.Message})\n");
+            return CliExitCodes.Usage;
+        }
+
+        if (OutProblem(paths, options.Engine) is { } outProblem)
         {
             stderr.Write($"{RecordName}: --out {options.Out}: {outProblem}\n");
             return CliExitCodes.Usage;
@@ -225,7 +237,7 @@ internal static class StreamsCommand
         }
         else
         {
-            exit = RecordVehicles(options, stderr, out recordings, out var engineIdentity);
+            exit = RecordVehicles(options, paths, stderr, out recordings, out var engineIdentity);
             identity = engineIdentity;
         }
 
@@ -389,7 +401,7 @@ internal static class StreamsCommand
     /// from that run. Returns the exit code, success with every recording and the factory's identity, or the
     /// refusal (2) or step fault (1) it printed.
     /// </summary>
-    private static int RecordVehicles(RecordOptions options, TextWriter stderr, out List<Recording> recordings, out EngineIdentity identity)
+    private static int RecordVehicles(RecordOptions options, GuardedPaths paths, TextWriter stderr, out List<Recording> recordings, out EngineIdentity identity)
     {
         recordings = [];
         identity = default;
@@ -399,7 +411,7 @@ internal static class StreamsCommand
         }
 
         identity = engines.Identity;
-        if (CommittedFolderProblem(options, identity) is { } folderProblem)
+        if (CommittedFolderProblem(options, paths, identity) is { } folderProblem)
         {
             stderr.Write($"{RecordName}: {folderProblem}\n");
             return CliExitCodes.Usage;
@@ -786,34 +798,34 @@ internal static class StreamsCommand
     }
 
     /// <summary>
-    /// Why <c>record</c> refuses <paramref name="output"/>, or null (contracts/vehicles-cli.md, "Regenerations with
+    /// Why <c>record</c> refuses <c>--out</c>, or null (contracts/vehicles-cli.md, "Regenerations with
     /// <c>--engine</c>"): resolved against the working directory, without an engine it may not be at or under
     /// <see cref="VehicleStreamsRoot"/>, and with one it may be neither at or under <see cref="DefaultStreams"/> nor
     /// under another engine's folder of <see cref="VehicleStreamsRoot"/>, so <c>--all</c>, which removes the streams
-    /// that left its catalog, never removes the other catalog's or another engine's. The folders are compared without
-    /// regard to letter case (<see cref="AtOrUnder"/>).
+    /// that left its catalog, never removes the other catalog's or another engine's. Both sides are compared by their
+    /// real paths (<paramref name="paths"/>, every symbolic link followed, the working directory's included), without
+    /// regard to letter case (<see cref="AtOrUnder"/>), so an <c>--out</c> reached through a link is judged by the folder
+    /// the file system writes into.
     /// </summary>
-    private static string? OutProblem(string output, string? engine)
+    private static string? OutProblem(GuardedPaths paths, string? engine)
     {
-        var target = FullPath(output);
         if (engine is null)
         {
-            return AtOrUnder(target, FullPath(VehicleStreamsRoot))
+            return AtOrUnder(paths.Out, paths.VehicleStreamsRoot)
                 ? $"it is in {VehicleStreamsRoot}, the vehicle streams' folder, which only --engine records into"
                 : null;
         }
 
-        if (AtOrUnder(target, FullPath(DefaultStreams)))
+        if (AtOrUnder(paths.Out, paths.DefaultStreams))
         {
             return $"it is in {DefaultStreams}, 015's streams' folder, which --engine never records into";
         }
 
         foreach (var other in EngineCatalog.Names)
         {
-            var folder = VehicleStreams(other);
-            if (!string.Equals(other, engine, StringComparison.Ordinal) && AtOrUnder(target, FullPath(folder)))
+            if (!string.Equals(other, engine, StringComparison.Ordinal) && AtOrUnder(paths.Out, paths.EngineFolders[other]))
             {
-                return $"it is in {folder}, the {other} engine's streams, not the {engine} engine's";
+                return $"it is in {VehicleStreams(other)}, the {other} engine's streams, not the {engine} engine's";
             }
         }
 
@@ -827,12 +839,13 @@ internal static class StreamsCommand
     /// <c>vehicles checks</c> read by default, so a <c>--fault</c> that gives another identity (a model fault, for the
     /// committed <c>fault</c> <c>none</c>) may not record at or under it. Without <c>--fault</c>, or with one that keeps
     /// the pin file's identity (<c>none</c>, an identity-preserving fault, or the pin file's own), any folder
-    /// <see cref="OutProblem"/> allows is allowed.
+    /// <see cref="OutProblem"/> allows is allowed. <c>--out</c> and the folder are compared by their real paths
+    /// (<paramref name="paths"/>), as <see cref="OutProblem"/> compares them.
     /// </summary>
-    private static string? CommittedFolderProblem(RecordOptions options, EngineIdentity recorded)
+    private static string? CommittedFolderProblem(RecordOptions options, GuardedPaths paths, EngineIdentity recorded)
     {
         var folder = VehicleStreams(options.Engine!);
-        if (options.Fault is null || !AtOrUnder(FullPath(options.Out), FullPath(folder)))
+        if (options.Fault is null || !AtOrUnder(paths.Out, paths.EngineFolders[options.Engine!]))
         {
             return null;
         }
@@ -852,8 +865,114 @@ internal static class StreamsCommand
             : $"--fault {options.Fault}: it gives the {options.Engine} engine another identity than its pin file's, so its streams cannot go in {folder}, which holds the streams of the pin file's identity; record them into another folder with --out";
     }
 
-    /// <summary>The absolute form of <paramref name="path"/>, resolved against the working directory, with no trailing separator.</summary>
-    private static string FullPath(string path) => Path.TrimEndingDirectorySeparator(Path.GetFullPath(path));
+    /// <summary>
+    /// The real paths <c>record</c>'s folder guards compare (<see cref="RealPath"/>): <c>--out</c>'s, 015's catalog
+    /// <see cref="DefaultStreams"/>, the vehicle catalog <see cref="VehicleStreamsRoot"/> and each engine's folder of it,
+    /// the last three under the working directory. Resolved once, before anything is recorded or written.
+    /// </summary>
+    private sealed record GuardedPaths(string Out, string DefaultStreams, string VehicleStreamsRoot, IReadOnlyDictionary<string, string> EngineFolders)
+    {
+        /// <summary>Resolves the real paths for <c>--out</c> <paramref name="output"/>.</summary>
+        /// <exception cref="IOException">A path cannot be resolved (<see cref="RealPath"/>).</exception>
+        /// <exception cref="UnauthorizedAccessException">A component may not be read.</exception>
+        public static GuardedPaths Resolve(string output) => new(
+            RealPath(output),
+            RealPath(StreamsCommand.DefaultStreams),
+            RealPath(StreamsCommand.VehicleStreamsRoot),
+            EngineCatalog.Names.ToDictionary(engine => engine, engine => RealPath(VehicleStreams(engine)), StringComparer.Ordinal));
+    }
+
+    /// <summary>The most symbolic links <see cref="RealPath"/> follows for one path, the Linux kernel's own limit.</summary>
+    private const int MaxLinkHops = 40;
+
+    /// <summary>
+    /// The real path of <paramref name="path"/>, with no trailing separator: its absolute form, resolved against the
+    /// working directory by <see cref="Path.GetFullPath(string)"/> (which folds <c>..</c> lexically, as .NET's file APIs
+    /// do before they open a path, so it is where the command's writes go), with every symbolic link among its existing
+    /// components followed as the file system follows it: an absolute link target restarts at its root, a relative one
+    /// continues from the link's real parent, and a <c>..</c> in a target means the real parent of what is resolved so
+    /// far. The components from the first one that does not exist on are appended as given, a <c>.</c> or <c>..</c>
+    /// among them (from a dangling link's target) folded as text. The working directory
+    /// <see cref="Path.GetFullPath(string)"/> reads is already the physical one, but a path typed through a link to it
+    /// (a shell's logical <c>$PWD</c>) is resolved here like any other link.
+    /// </summary>
+    /// <exception cref="IOException">A component cannot be read as a link, or more than <see cref="MaxLinkHops"/> links are followed.</exception>
+    /// <exception cref="UnauthorizedAccessException">A component may not be read.</exception>
+    internal static string RealPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var root = Path.GetPathRoot(full) ?? string.Empty;
+        var pending = new LinkedList<string>(Components(full[root.Length..]));
+        var current = root;
+        var hops = 0;
+        while (pending.First is { } first)
+        {
+            var part = first.Value;
+            pending.RemoveFirst();
+            if (part == ".")
+            {
+                continue;
+            }
+
+            if (part == "..")
+            {
+                current = Path.GetDirectoryName(current) ?? current;
+                continue;
+            }
+
+            var next = Path.Combine(current, part);
+            string? target;
+            try
+            {
+                target = new FileInfo(next).LinkTarget;
+            }
+            catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+            {
+                // The component does not exist yet, so nothing at or below it is a link: the rest is appended as given.
+                current = next;
+                foreach (var rest in pending)
+                {
+                    current = rest switch
+                    {
+                        "." => current,
+                        ".." => Path.GetDirectoryName(current) ?? current,
+                        _ => Path.Combine(current, rest),
+                    };
+                }
+
+                break;
+            }
+
+            if (target is null)
+            {
+                current = next;
+                continue;
+            }
+
+            if (++hops > MaxLinkHops)
+            {
+                throw new IOException($"{path}: more than {MaxLinkHops} symbolic links to follow");
+            }
+
+            var targetRoot = Path.GetPathRoot(target) ?? string.Empty;
+            if (targetRoot.Length > 0)
+            {
+                current = targetRoot;
+            }
+
+            var parts = Components(target[targetRoot.Length..]);
+            for (var i = parts.Length - 1; i >= 0; i--)
+            {
+                pending.AddFirst(parts[i]);
+            }
+        }
+
+        return Path.TrimEndingDirectorySeparator(current);
+    }
+
+    /// <summary>The non-empty components of a path, split at either separator.</summary>
+    private static string[] Components(string path) =>
+        path.Split([Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar], StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>
     /// Whether <paramref name="path"/> is <paramref name="folder"/> or lies under it; both absolute, compared ordinally

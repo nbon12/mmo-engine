@@ -423,6 +423,14 @@ extended for version 2):
 - A case refused at open adds `"engine": "fixture"`, the engine factory it is opened with, or `"engine":
   null` for `v2-engine-missing`, which is opened with none, beside 015's `refusedAt` and
   `collisionFixtures`; on a refusal case not refused at open, `engine` is refused like those members.
+  `"engine": "fixture"` means a fixture engine factory whose identity is the golden cases' own: engine
+  `fixture`, release `fixture-1`, fingerprint `0123456789abcdef`, as in `v2-one-vehicle`'s header. It is
+  not `EngineCatalog`'s fixture, whose fingerprint is computed from its pin file and identity inputs
+  ([engine-adapter.md](engine-adapter.md#engine-identity)), so it follows the build and cannot be
+  written into committed golden bytes. With the golden identity, every open case passes open check 4
+  unless its own mutation targets it, and reaches the check its row names; a catalog-built fixture would
+  refuse `v2-collision-missing` and `v2-vehicle-config-invalid` at check 4 with
+  `EngineIdentityMismatch`.
 - `v2-one-vehicle` and the other version 2 cases carry `collisionChecksum` `9224e3fa3b3fca9c`, the
   committed `tiny-world` collision fixture, never the generated vehicle world, whose checksum changes
   with its generator. The open cases name `collisionFixtures: ["tiny-world"]`, and `v2-collision-missing`
@@ -463,11 +471,11 @@ listed in each case's JSON):
 | `v2-state-has-vehicle-events` | one vehicle contact in the initial state, lengths adjusted, `fixChecksum` | `Inconsistent` | `initialState.events.vehicleContacts.count` |
 | `v2-vehicle-command-index` | the step's vehicle index set to 1, `fixChecksum` | `OutOfRange` | `steps[0].vehicleCommands[0].vehicleIndex` |
 | `v2-too-many-vehicle-commands` | `vehicleCommandCount` 2, `fixChecksum` | `Inconsistent` | `steps[0].vehicleCommandCount` |
-| `v2-vehicle-rules-revision` (open) | `vehicleRulesRevision` raised by one, `fixChecksum`; opened with the fixture engine and `tiny-world` | `VehicleRulesRevisionMismatch` (NotComparable) | `vehicleRulesRevision` |
-| `v2-engine-identity` (open) | `engineFingerprint` changed, `fixChecksum`; opened with the fixture engine and `tiny-world` | `EngineIdentityMismatch` (NotComparable) | `engine` |
+| `v2-vehicle-rules-revision` (open) | `vehicleRulesRevision` raised by one, `fixChecksum`; opened with the golden fixture identity (`fixture-1 0123456789abcdef`) and `tiny-world` | `VehicleRulesRevisionMismatch` (NotComparable) | `vehicleRulesRevision` |
+| `v2-engine-identity` (open) | `engineFingerprint` changed, `fixChecksum`; opened with the golden fixture identity (`fixture-1 0123456789abcdef`) and `tiny-world` | `EngineIdentityMismatch` (NotComparable) | `engine` |
 | `v2-engine-missing` (open) | none; opened with no engine factory (`"engine": null`) and `tiny-world` | `EngineMissing` (Refused) | `engine` |
-| `v2-collision-missing` (open) | none; opened with the fixture engine and no collision world | `CollisionDataMissing` | `collisionChecksum` |
-| `v2-vehicle-config-invalid` (open) | `vehicles.massKg` set to NaN, `fixChecksum`; opened with the fixture engine and `tiny-world` | `ConfigValidationException`: `vehicles.massKg: must be finite` | |
+| `v2-collision-missing` (open) | none; opened with the golden fixture identity (`fixture-1 0123456789abcdef`) and no collision world | `CollisionDataMissing` | `collisionChecksum` |
+| `v2-vehicle-config-invalid` (open) | `vehicles.massKg` set to NaN, `fixChecksum`; opened with the golden fixture identity (`fixture-1 0123456789abcdef`) and `tiny-world` | `ConfigValidationException`: `vehicles.massKg: must be finite` | |
 
 Tests in `tests/MmoEngine.SimCore.Tests/Formats/`: the round trips (US7 scenario 1); one Theory row per
 refusal, asserting code, offset and field and no partial result (US7 scenarios 3 to 5), with version 2

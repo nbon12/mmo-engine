@@ -9,10 +9,11 @@ namespace MmoEngine.SimCore.Vehicles.Tests.Bepu;
 /// <summary>
 /// Bepu's server vector pin (FR-001, specs/016-vehicle-physics-selection/research.md R8): every process that steps
 /// Bepu on the server runs with <c>DOTNET_PreferredVectorBitWidth=128</c>, so <c>Vector&lt;float&gt;.Count</c> is 4,
-/// WebAssembly's width, and none of Bepu's <c>Vector256</c> paths runs. <c>VectorWidthGuard.Require128()</c>, in
-/// <c>src/MmoEngine.SimCore.Vehicles.Server/</c> (outside the analyzer), checks it before any Bepu world is created
-/// and refuses otherwise with
-/// <c>InvalidOperationException("Bepu needs DOTNET_PreferredVectorBitWidth=128: Vector&lt;float&gt;.Count is 8 and Vector256 is hardware-accelerated")</c>
+/// WebAssembly's width, none of Bepu's <c>Vector256</c> paths runs, and its 128-bit paths run on hardware intrinsics.
+/// <c>VectorWidthGuard.Require128()</c>, in <c>src/MmoEngine.SimCore.Vehicles.Server/</c> (outside the analyzer),
+/// checks that pinned vector state before any Bepu world is created and refuses otherwise with, on a default x64
+/// process,
+/// <c>InvalidOperationException("Bepu needs DOTNET_PreferredVectorBitWidth=128 with hardware intrinsics on: Vector&lt;float&gt;.Count is 8, Vector256 is hardware-accelerated and Vector128 is hardware-accelerated")</c>
 /// (contracts/engine-adapter.md#adapters, Bepu's vector pin), and a Bepu command checks the pin first and exits 2
 /// with the guard's message when it is missing (contracts/vehicles-cli.md, Engines).
 /// </summary>
@@ -36,7 +37,8 @@ public sealed class VectorWidthGuardTests
     /// <summary>
     /// FR-001, research R8: Given the test process started under <c>vehicles.runsettings</c>, When its vector width is
     /// read, Then the process carries <c>DOTNET_PreferredVectorBitWidth=128</c>, <c>Vector&lt;float&gt;.Count</c> is 4,
-    /// <c>Vector256.IsHardwareAccelerated</c> is false, and <c>VectorWidthGuard.Require128()</c> admits it.
+    /// <c>Vector256.IsHardwareAccelerated</c> is false, <c>Vector128.IsHardwareAccelerated</c> is true, and
+    /// <c>VectorWidthGuard.Require128()</c> admits it.
     /// </summary>
     [Fact]
     public void TheTestProcessRunsWithTheVectorPin()
@@ -44,8 +46,46 @@ public sealed class VectorWidthGuardTests
         Assert.Equal(VectorPinValue, Environment.GetEnvironmentVariable(VectorPinVariable));
         Assert.Equal(4, Vector<float>.Count);
         Assert.False(Vector256.IsHardwareAccelerated, "Vector256 must not be hardware-accelerated under the vector pin.");
+        Assert.True(Vector128.IsHardwareAccelerated, "Vector128 must be hardware-accelerated under the vector pin.");
 
         VectorWidthGuard.Require128();
+    }
+
+    /// <summary>The row of <see cref="ABepuCommandWithHardwareIntrinsicsOffExitsTwo"/> whose child has no vector pin.</summary>
+    private const string PinRemoved = "removed";
+
+    /// <summary>
+    /// The rows of <see cref="ABepuCommandWithHardwareIntrinsicsOffExitsTwo"/>: the vector pin removed from the child's
+    /// environment (<c>removed</c>), and the pin kept at <c>128</c>.
+    /// </summary>
+    public static TheoryData<string> PinsWithIntrinsicsOff => [PinRemoved, VectorPinValue];
+
+    /// <summary>
+    /// FR-001, research R8, contracts/engine-adapter.md (Bepu's vector pin: the guard admits only the pinned vector
+    /// state with hardware intrinsics on): Given a child <c>simcore streams verify --engine bepu</c> whose environment
+    /// carries <c>DOTNET_EnableHWIntrinsic=0</c>, which gives 4 lanes and no <c>Vector256</c> like the pin but runs Bepu's
+    /// software paths, and the row's <c>DOTNET_PreferredVectorBitWidth</c> (none, or <c>128</c>), When it runs, Then on
+    /// every host it exits 2 before stepping any stream, and its stderr holds the guard's
+    /// <c>Bepu needs DOTNET_PreferredVectorBitWidth=128</c> and names the missing state, <c>Vector128 is not
+    /// hardware-accelerated</c>.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(PinsWithIntrinsicsOff))]
+    public void ABepuCommandWithHardwareIntrinsicsOffExitsTwo(string pin)
+    {
+        var environment = new Dictionary<string, string?>(StringComparer.Ordinal)
+        {
+            [VectorPinVariable] = pin == PinRemoved ? null : pin,
+            ["DOTNET_EnableHWIntrinsic"] = "0",
+        };
+
+        var (exit, stdout, stderr) = SimcoreCli.RunInFreshProcess(RepoPaths.Root, environment, "streams", "verify", "--engine", "bepu");
+
+        var label = $"pin {pin}, DOTNET_EnableHWIntrinsic=0: exit {exit}{Environment.NewLine}stdout:{Environment.NewLine}{stdout}{Environment.NewLine}stderr:{Environment.NewLine}{stderr}";
+        Assert.True(exit == 2, $"exit {exit}, not 2: {label}");
+        Assert.Contains(Refusal, stderr, StringComparison.Ordinal);
+        Assert.Contains("Vector128 is not hardware-accelerated", stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("streams verify: ", stdout, StringComparison.Ordinal);
     }
 
     /// <summary>

@@ -108,11 +108,15 @@ committed allowlist (`BepuAllowlistTests`, research R7).
 
 **Bepu's vector pin.** `BepuEngineFactory` is created only through `EngineCatalog` (server) or the Bepu
 host (browser). On the server, `VectorWidthGuard.Require128()` runs first and, unless `Vector<float>.Count`
-is 4 and `Vector256` is not hardware-accelerated, throws
-`InvalidOperationException("Bepu needs DOTNET_PreferredVectorBitWidth=128: Vector<float>.Count is <count> and Vector256 is <hardware-accelerated|not hardware-accelerated>")`
+is 4, `Vector256` is not hardware-accelerated and `Vector128` is (the pinned vector state, with hardware
+intrinsics on), throws
+`InvalidOperationException("Bepu needs DOTNET_PreferredVectorBitWidth=128 with hardware intrinsics on: Vector<float>.Count is <count>, Vector256 is <hardware-accelerated|not hardware-accelerated> and Vector128 is <hardware-accelerated|not hardware-accelerated>")`
 with the process's own values, which on a default x64 process reads
-`Bepu needs DOTNET_PreferredVectorBitWidth=128: Vector<float>.Count is 8 and Vector256 is hardware-accelerated`
-(research R8). The commands print it and exit 2 ([vehicles-cli.md](vehicles-cli.md), Engines).
+`Bepu needs DOTNET_PreferredVectorBitWidth=128 with hardware intrinsics on: Vector<float>.Count is 8, Vector256 is hardware-accelerated and Vector128 is hardware-accelerated`
+(research R8). `DOTNET_EnableHWIntrinsic=0` gives 4 lanes and no `Vector256` too, with or without the pin,
+but runs Bepu's software paths, which diverge from the committed streams, so the `Vector128` condition
+refuses it. On a host without AVX2 an unpinned process is already in the pinned state and is admitted.
+The commands print it and exit 2 ([vehicles-cli.md](vehicles-cli.md), Engines).
 
 **Bepu's chassis.** Bepu integrates a body about its origin, so the chassis is a `Compound` with one `Box`
 child (the configured half-extents as `HalfWidth`, `HalfHeight` and `HalfLength`) at (0, `chassisOffsetY`, 0)

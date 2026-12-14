@@ -1461,18 +1461,27 @@ internal static partial class VehiclesCommand
 
     /// <summary>
     /// Reads and checks <c>&lt;build&gt;/&lt;stream&gt;.windows</c>, or prints why it cannot, naming the file by its
-    /// work-relative path, and returns false.
+    /// work-relative path, and returns false. A <c>&lt;stream&gt;.windows.error.txt</c> means the build wrote it instead of
+    /// its windows, so a <c>.windows</c> file beside it is an earlier run's and is not read, as <c>agreement compare</c>
+    /// counts the error file whether or not a <c>.windows</c> file is there.
     /// </summary>
     private static bool TryReadWindows(WorkDirectory directory, string build, string stream, TextWriter stderr, [NotNullWhen(true)] out IReadOnlyList<DivergenceWindow>? windows)
     {
         windows = null;
         var relative = WorkDirectory.WindowsFile(build, stream);
         var path = directory.FullPath(relative);
+        var error = WorkDirectory.WindowsErrorFile(build, stream);
+        var errorWritten = File.Exists(directory.FullPath(error));
         if (!File.Exists(path))
         {
-            var error = WorkDirectory.WindowsErrorFile(build, stream);
-            var instead = File.Exists(directory.FullPath(error)) ? $"; the build wrote {error} instead" : string.Empty;
+            var instead = errorWritten ? $"; the build wrote {error} instead" : string.Empty;
             stderr.Write($"{DivergenceName}: {relative}: the file does not exist{instead}\n");
+            return false;
+        }
+
+        if (errorWritten)
+        {
+            stderr.Write($"{DivergenceName}: {relative}: the build wrote {error} instead, so the file is an earlier run's\n");
             return false;
         }
 

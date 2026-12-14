@@ -170,10 +170,12 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
 
     /// <summary>
     /// Rows of <see cref="MissingWindowsExitTwo"/>: <c>build-windows</c> (<c>node-interp-nojit/flat-accel-60hz.windows</c>
-    /// deleted), <c>server-windows</c> (<c>server/flat-accel-60hz.windows</c> deleted) and <c>required-build</c> (no
-    /// <c>--require</c>, so <c>chromium-worker</c>, which has no folder, is required).
+    /// deleted), <c>server-windows</c> (<c>server/flat-accel-60hz.windows</c> deleted), <c>required-build</c> (no
+    /// <c>--require</c>, so <c>chromium-worker</c>, which has no folder, is required) and <c>build-windows-beside-error</c>
+    /// (<c>node-interp-nojit/flat-accel-60hz.windows</c> kept, with a <c>flat-accel-60hz.windows.error.txt</c> beside it:
+    /// the build wrote the error file instead, so the windows are an earlier run's).
     /// </summary>
-    public static TheoryData<string> MissingCases => ["build-windows", "server-windows", "required-build"];
+    public static TheoryData<string> MissingCases => ["build-windows", "server-windows", "required-build", "build-windows-beside-error"];
 
     /// <summary>
     /// Rows of <see cref="WindowsThatAreNotTheStreamsExitTwo"/>, each a change to the server's
@@ -363,7 +365,11 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
     /// exits 2 with nothing on stdout, one <c>vehicles divergence: </c> line on stderr naming the missing file by its
     /// work-relative path (<c>node-interp-nojit/flat-accel-60hz.windows</c>, <c>server/flat-accel-60hz.windows</c>, or
     /// <c>chromium-worker/&lt;the manifest's first stream&gt;.windows</c>), no unhandled exception, and no
-    /// <c>report/divergence.json</c>: the earlier one is gone.
+    /// <c>report/divergence.json</c>: the earlier one is gone. With (<c>build-windows-beside-error</c>) a required build's
+    /// <c>.windows</c> file kept and a <c>.windows.error.txt</c> beside it, the line is exactly
+    /// <c>vehicles divergence: node-interp-nojit/flat-accel-60hz.windows: the build wrote
+    /// node-interp-nojit/flat-accel-60hz.windows.error.txt instead, so the file is an earlier run's</c>, as
+    /// <c>agreement compare</c> counts the error file whether or not a <c>.windows</c> file is there.
     /// </summary>
     [Theory]
     [MemberData(nameof(MissingCases))]
@@ -389,6 +395,11 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
                 Assert.False(Directory.Exists(Path.Combine(workDirectory, MissingBuild)), $"the work directory has a {MissingBuild} folder");
                 requireOption = [];
                 break;
+            case "build-windows-beside-error":
+                named = $"{OffsetBuild}/{FixtureStream}.windows: the build wrote {OffsetBuild}/{FixtureStream}.windows.error.txt instead, so the file is an earlier run's";
+                Assert.True(File.Exists(Path.Combine(workDirectory, OffsetBuild, FixtureStream + ".windows")), $"the work directory has no {OffsetBuild}/{FixtureStream}.windows");
+                File.WriteAllText(Path.Combine(workDirectory, OffsetBuild, FixtureStream + ".windows.error.txt"), "a stream fault\n");
+                break;
             default:
                 throw new ArgumentOutOfRangeException(nameof(caseName), caseName, "Unknown row.");
         }
@@ -404,6 +415,11 @@ public sealed class VehiclesDivergenceCommandTests(VehiclesDivergenceWork work) 
         Assert.True(
             stderr.Split('\n').Any(line => line.StartsWith(Prefix, StringComparison.Ordinal) && line.Contains(named, StringComparison.Ordinal)),
             $"{label}: stderr has no \"{Prefix}\" line naming {named}");
+        if (caseName == "build-windows-beside-error")
+        {
+            Assert.Contains(Prefix + named, stderr.Split('\n'));
+        }
+
         Assert.False(File.Exists(Path.Combine(workDirectory, "report", "divergence.json")), $"{label}: report/divergence.json is still there");
     }
 

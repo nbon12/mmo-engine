@@ -17,9 +17,9 @@ namespace MmoEngine.SimCore.Vehicles.Server;
 /// message a command prints on stderr before it exits 2: Rapier, while its fit check fails (research R12),
 /// with <c>rapier: not built; its fit check failed criterion (c), see the selection report</c>; Jolt, in
 /// slice 1, with <c>jolt: not built in this slice</c>. Bepu's factory is built only after its vector guard
-/// (<see cref="VectorWidthGuard.Require128"/>, research R8) admits the process, so a process without
-/// <c>DOTNET_PreferredVectorBitWidth=128</c> gets the guard's <see cref="InvalidOperationException"/> and no Bepu
-/// world; it takes no fault. The fixture's factory runs with the fault in effect (the pin file's <c>fault</c> member
+/// (<see cref="VectorWidthGuard.Require128"/>, research R8) admits the process, so a process outside the pinned vector
+/// state <c>DOTNET_PreferredVectorBitWidth=128</c> gives with hardware intrinsics on gets the guard's
+/// <see cref="InvalidOperationException"/> and no Bepu world; it takes no fault. The fixture's factory runs with the fault in effect (the pin file's <c>fault</c> member
 /// or <c>--fault</c>), which must be one of its <see cref="FaultCode"/>s: <c>none</c>, the plain model, or a model fault
 /// of the fault table (kind <c>"model"</c>, the identity-preserving ones included). The table's input codes name committed inputs or stream
 /// mutations, not anything the fixture runs, so they are refused like a code the table does not hold.
