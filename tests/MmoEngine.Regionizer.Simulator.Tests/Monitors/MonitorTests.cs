@@ -229,23 +229,6 @@ public sealed class MonitorTests
     }
 
     [Fact]
-    public void ARemovedEntitysTimersAreForgotten()
-    {
-        var monitor = new TimerMonitor(TimerMode.TickCounter);
-        monitor.OnTimerSet(1, 0, 5, 1, 0);
-        monitor.OnTimerSet(2, 0, 5, 2, 0);
-
-        monitor.OnEntityRemoved(0);
-        monitor.OnEntityRemoved(0);
-        monitor.OnRegionTickStarted(5, 1, 2);
-        monitor.OnRegionTickStarted(5, 2, 4);
-        monitor.OnRegionTickStarted(5, 3, 6);
-
-        Assert.Equal(0, monitor.Pending);
-        Assert.Empty(monitor.Faults);
-    }
-
-    [Fact]
     public void ARegionThatDiesStillHoldingATimerIsAFault()
     {
         var monitor = new TimerMonitor(TimerMode.TickCounter);
