@@ -52,6 +52,9 @@ public sealed partial class VehiclesChecksCommandTests
     private const string StateSurvivesReload = "state-survives-reload";
     private const string UnknownFault = "no-such-fault";
 
+    /// <summary>A fixture <c>--fault</c> that is not a fault code's shape (an uppercase letter and an underscore).</summary>
+    private const string MalformedFault = "Weak_Brake";
+
     /// <summary>The suffix an <see cref="ArgumentException"/> with a parameter name adds to its message, never printed.</summary>
     private const string ParameterSuffix = "(Parameter";
 
@@ -121,9 +124,12 @@ public sealed partial class VehiclesChecksCommandTests
     });
 
     /// <summary>
-    /// Rows <c>(command, engine, fault, named)</c>: each command that takes <c>--fault</c>, given <c>weak-brake</c>
-    /// with <c>--engine bepu</c> (stderr names <c>--fault</c>), and with the fixture <c>no-such-fault</c> and two input
-    /// codes of the fault table, <c>stale-expected-hash</c> and <c>fit-a</c> (stderr names the code).
+    /// Rows <c>(command, engine, fault, line)</c>: each command that takes <c>--fault</c>, given <c>weak-brake</c> with
+    /// <c>--engine bepu</c> (stderr's line says <c>--fault</c> takes <c>--engine fixture</c> only, not <c>--engine
+    /// bepu</c>), and with the fixture <c>no-such-fault</c>, two input codes of the fault table, <c>stale-expected-hash</c>
+    /// and <c>fit-a</c>, and <c>Weak_Brake</c>, which is not a fault code's shape (stderr's line says the code is not a
+    /// model fault of the fixture engine's fault table): the exact stderr line each row's refusal prints
+    /// (contracts/vehicles-cli.md, Faults).
     /// </summary>
     public static TheoryData<string, string, string, string> RefusedFaults
     {
@@ -132,11 +138,10 @@ public sealed partial class VehiclesChecksCommandTests
             var data = new TheoryData<string, string, string, string>();
             foreach (var command in new[] { "streams record", "streams verify", "vehicles checks", "vehicles lockcount", "vehicles allocation" })
             {
-                data.Add(command, Bepu, WeakBrake, "--fault");
-                data.Add(command, Fixture, UnknownFault, UnknownFault);
-                foreach (var input in InputFaults)
+                data.Add(command, Bepu, WeakBrake, $"{command}: --fault {WeakBrake}: --fault takes --engine fixture only, not --engine bepu");
+                foreach (var code in new[] { UnknownFault, InputFaults[0], InputFaults[1], MalformedFault })
                 {
-                    data.Add(command, Fixture, input, input);
+                    data.Add(command, Fixture, code, NotAModelFault(command, code));
                 }
             }
 
@@ -239,18 +244,21 @@ public sealed partial class VehiclesChecksCommandTests
     }
 
     /// <summary>
-    /// contracts/vehicles-cli.md, Faults: "<c>--fault</c> with another engine, or with a code that is not a model code of
-    /// the table (an input code or one the table does not hold), is a usage error (exit 2)". Given a working directory
-    /// laid out as the repository and an empty temporary output directory, When the row's command runs with the row's
-    /// <c>--engine</c> and <c>--fault</c> (<c>weak-brake</c> with <c>bepu</c>, or with the fixture <c>no-such-fault</c>
-    /// or the input code <c>stale-expected-hash</c> or <c>fit-a</c>), Then it exits 2, prints nothing on stdout, names
-    /// the refused option or code on stderr with no exception, no parse error (the command declares both options) and
-    /// no parameter suffix, a fixture row saying the code is not a model fault of the table, and writes nothing: no
-    /// file under the working directory or the output directory is added, changed or removed.
+    /// contracts/vehicles-cli.md, Faults: "<c>--fault</c> with another engine is a usage error (exit 2), refused before any
+    /// engine is built" with <c>&lt;command&gt;: --fault &lt;code&gt;: --fault takes --engine fixture only, not --engine
+    /// &lt;engine&gt;</c>, and a code "that is neither <c>none</c> nor a model code of the table (an input code, a code the
+    /// table does not hold, or text that is not a fault code) is a usage error (exit 2)" with <c>&lt;command&gt;: --fault
+    /// &lt;code&gt;: "&lt;code&gt;" is not a model fault of the fixture engine's fault table; …</c>. Given a working
+    /// directory laid out as the repository and an empty temporary output directory, When the row's command runs with
+    /// the row's <c>--engine</c> and <c>--fault</c> (<c>weak-brake</c> with <c>bepu</c>, or with the fixture
+    /// <c>no-such-fault</c>, the input code <c>stale-expected-hash</c> or <c>fit-a</c>, or <c>Weak_Brake</c>), Then it
+    /// exits 2, prints nothing on stdout, prints the row's exact line on stderr with no exception, no parse error (the
+    /// command declares both options) and no parameter suffix, and writes nothing: no file under the working directory or
+    /// the output directory is added, changed or removed.
     /// </summary>
     [Theory]
     [MemberData(nameof(RefusedFaults))]
-    public void FaultOnAnotherEngineOrAnUnknownCodeExitsTwo(string command, string engine, string fault, string named)
+    public void FaultOnAnotherEngineOrAnUnknownCodeExitsTwo(string command, string engine, string fault, string line)
     {
         using var layout = RepositoryLayout("vehicles-fault-refused");
         using var output = TempDirectories.Create("vehicles-fault-refused-out");
@@ -271,13 +279,9 @@ public sealed partial class VehiclesChecksCommandTests
         var label = $"simcore {string.Join(' ', args)} (exit {exit}; stdout: {stdout}; stderr: {stderr})";
         Assert.True(exit == 2, $"{label}: exit {exit}, not 2");
         Assert.Equal(string.Empty, stdout);
-        Assert.Contains(named, stderr, StringComparison.Ordinal);
+        Assert.True(stderr.Split('\n').Contains(line, StringComparer.Ordinal), $"{label}: stderr has no line that is exactly {line}");
         Assert.DoesNotContain("Exception", stderr, StringComparison.Ordinal);
         Assert.DoesNotContain(ParameterSuffix, stderr, StringComparison.Ordinal);
-        if (engine == Fixture)
-        {
-            Assert.Contains($"--fault {fault}: \"{fault}\" is not a model fault of the fixture engine's fault table", stderr, StringComparison.Ordinal);
-        }
 
         // The refusal is the command's own, of an option it declares: a parse error naming --engine or --fault as an
         // argument the command does not know also exits 2 and names both, so it must not pass for the refusal.
@@ -658,6 +662,10 @@ public sealed partial class VehiclesChecksCommandTests
 
     /// <summary>The lines of <paramref name="stdout"/>, without the final line break or empty lines.</summary>
     private static string[] Lines(string stdout) => stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>The line a fixture <c>--fault</c> that is not a model code of the fault table prints (contracts/vehicles-cli.md, Faults).</summary>
+    private static string NotAModelFault(string command, string code) =>
+        $"{command}: --fault {code}: \"{code}\" is not a model fault of the fixture engine's fault table; the fixture engine runs only the table's model faults (kind \"model\")";
 
     /// <summary>Whether a printed bound equals the configured value, up to the printed form's rounding of a float.</summary>
     private static bool Close(double printed, double configured) =>

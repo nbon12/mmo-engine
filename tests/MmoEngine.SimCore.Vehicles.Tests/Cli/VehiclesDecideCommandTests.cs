@@ -644,6 +644,71 @@ public sealed class VehiclesDecideCommandTests
     }
 
     /// <summary>
+    /// contracts/decision-record.md, rule step 2: "Bepu's status in m is Diverged (so every reason is <c>RecordDiverged</c>
+    /// or <c>ResetDiverged</c>, and every server-side check passed)", which holds because validation holds each status to
+    /// all its reasons (contracts/selection-report.md, What <c>validate-report</c> checks: the reasons in FR-037's row
+    /// order). Given a copy of the committed fixture report <c>nonexact-bepu</c>, Bepu Diverged in every mode, with a
+    /// <c>BehaviorCheckFailed</c> reason appended after the reasons of each of Bepu's Diverged statuses, so its status in
+    /// every mode would be Failed, When <c>vehicles decide</c> runs on it, first with an <c>--out</c> where no file is, then
+    /// with an <c>--out</c> that holds an earlier record, Then each run exits 1 with no parse error, stdout is exactly the
+    /// three reason-order problem lines, one per mode, and nothing is written: the first <c>--out</c>'s folder stays empty
+    /// and the earlier record keeps its bytes and stays the one file of its folder. Before this rule the copy validated and
+    /// decided NonExact Bepu in every mode.
+    /// </summary>
+    [Fact]
+    public void ADivergedStatusWithAFailedCheckIsRefusedAndWritesNothing()
+    {
+        const string fixtureCase = "nonexact-bepu";
+        var report = ReadObject(ReportPath(fixtureCase));
+        var bepu = Assert.IsType<JsonArray>(report["candidates"])[0]!;
+        Assert.Equal("bepu", Text(bepu["candidate"]));
+        var statuses = Assert.IsType<JsonArray>(bepu["statuses"]);
+        Assert.Equal(Modes.Select(mode => $"{mode} Diverged").ToArray(), statuses.Select(status => $"{Text(status?["mode"])} {Text(status?["status"])}").ToArray());
+        foreach (var status in statuses)
+        {
+            Assert.IsType<JsonArray>(status?["reasons"]).Add(new JsonObject
+            {
+                ["code"] = "BehaviorCheckFailed",
+                ["details"] = new JsonObject
+                {
+                    ["scenario"] = "US1.2",
+                    ["measured"] = new JsonObject { ["distanceFraction"] = 1.31 },
+                    ["bound"] = new JsonObject { ["maxDistanceFraction"] = 1.2 },
+                },
+            });
+        }
+
+        using var work = TempDirectories.Create("vehicles-decide-out-of-order");
+        var copy = work.Combine("out-of-order.report.json");
+        File.WriteAllText(copy, report.ToJsonString(Indented) + "\n", new UTF8Encoding(false));
+        const string expected =
+            "candidates[0].statuses[0].reasons[1].code: is BehaviorCheckFailed, which FR-037's table lists before RecordDiverged (reasons[0]); reasons are in the table's row order\n"
+            + "candidates[0].statuses[1].reasons[1].code: is BehaviorCheckFailed, which FR-037's table lists before RecordDiverged (reasons[0]); reasons are in the table's row order\n"
+            + "candidates[0].statuses[2].reasons[2].code: is BehaviorCheckFailed, which FR-037's table lists before ResetDiverged (reasons[1]); reasons are in the table's row order\n";
+
+        var absentFolder = Directory.CreateDirectory(work.Combine("absent")).FullName;
+        var first = Decide(copy, Path.Combine(absentFolder, "decision.json"));
+
+        Assert.True(first.Exit == 1, Log($"vehicles decide on {fixtureCase} with a BehaviorCheckFailed after Bepu's reasons, no file at --out", first.Exit, 1, first.Stdout, first.Stderr));
+        Assert.DoesNotContain(UnknownArgument, first.Stderr, StringComparison.Ordinal);
+        Assert.Equal(expected, first.Stdout);
+        Assert.True(
+            Directory.GetFileSystemEntries(absentFolder).Length == 0,
+            $"vehicles decide on a report whose reasons are out of order wrote {string.Join(", ", Directory.GetFileSystemEntries(absentFolder))}; it must write nothing");
+
+        var existingFolder = Directory.CreateDirectory(work.Combine("existing")).FullName;
+        var existing = Path.Combine(existingFolder, "decision.json");
+        File.WriteAllBytes(existing, PreviousRecord);
+        var second = Decide(copy, existing);
+
+        Assert.True(second.Exit == 1, Log($"vehicles decide on {fixtureCase} with a BehaviorCheckFailed after Bepu's reasons, a record at --out", second.Exit, 1, second.Stdout, second.Stderr));
+        Assert.DoesNotContain(UnknownArgument, second.Stderr, StringComparison.Ordinal);
+        Assert.Equal(expected, second.Stdout);
+        Assert.Equal(PreviousRecord, File.ReadAllBytes(existing));
+        Assert.Equal([existing], Directory.GetFileSystemEntries(existingFolder));
+    }
+
+    /// <summary>
     /// contracts/decision-record.md: "a lone qualifier wins without its numbers" (rule step 1: the cost band compares c
     /// "between Qualified candidates", so one qualifier is the cost-tied set alone). Given a copy of the committed fixture
     /// report <c>one-qualified</c>, whose one Qualified candidate in every mode is Jolt, with every browser build of Jolt's

@@ -186,6 +186,14 @@ public static partial class StatusTable
             ? members
             : throw new ArgumentException($"\"{code}\" is not a reason code of FR-037's table.", nameof(code));
 
+    /// <summary>
+    /// The row of <paramref name="code"/> in FR-037's table, from 0: its place in <see cref="ReasonCodes"/>, the order in
+    /// which <see cref="Decide"/> lists the reasons (a row's codes in the order the table names them).
+    /// </summary>
+    /// <exception cref="ArgumentException">The code is not one of FR-037's.</exception>
+    public static int RowOf(string code) =>
+        IsReasonCode(code) ? RowIndex(code) : throw new ArgumentException($"\"{code}\" is not a reason code of FR-037's table.", nameof(code));
+
     /// <summary>Whether <paramref name="code"/> is one of FR-037's reason codes.</summary>
     public static bool IsReasonCode(string? code) => code is not null && Rows.ContainsKey(code);
 
@@ -194,8 +202,15 @@ public static partial class StatusTable
     public static CandidateStatus StatusOf(string code) =>
         code is not null && Rows.TryGetValue(code, out var status) ? status : throw new ArgumentException($"\"{code}\" is not a reason code of FR-037's table.", nameof(code));
 
+    /// <summary>
+    /// The start of every skipped phase's reason, <c>skipped: &lt;status&gt; decides every mode</c> (or, with several
+    /// statuses, <c>skipped: NotBuilt and Failed decide every mode</c>): a <c>NotRun</c> build whose reason starts so adds
+    /// no reason of its own.
+    /// </summary>
+    public const string SkippedReasonStart = "skipped: ";
+
     /// <summary>The reason a required build's result gives when the agreement phase was skipped because <paramref name="status"/> decides every mode.</summary>
-    public static string SkippedReason(CandidateStatus status) => $"skipped: {status} decides every mode";
+    public static string SkippedReason(CandidateStatus status) => $"{SkippedReasonStart}{status} decides every mode";
 
     /// <summary>
     /// <paramref name="result"/>'s status in <paramref name="mode"/>, with every reason that holds there, in the

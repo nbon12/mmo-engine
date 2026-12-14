@@ -23,13 +23,16 @@ repository. x **ties** with L when x ≤ (1 + band) × L.
       first in the order Bepu, Jolt, Rapier.
    5. Outcome **BitExact**.
 2. **Otherwise, NonExact Bepu**, when both hold: Bepu's status in m is Diverged (so every reason is
-   `RecordDiverged` or `ResetDiverged`, and every server-side check passed, server reset equivalence
-   included), and its divergence is within bounds on every stream and required build of m: every divergence result of
+   `RecordDiverged` or `ResetDiverged`, since validation holds a status to all its reasons
+   ([selection-report.md](selection-report.md#what-validate-report-checks)), and every server-side check passed, server
+   reset equivalence included), and its divergence is within bounds on every stream and required build of m: every divergence result of
    Bepu in m is `WithinBounds`, and on each of m's required builds (FR-018) Bepu has a result for at least one stream and
    for as many streams as that build compared, its status's `streams.named` plus `streams.generated` (a build or a stream
    with no result measured has nothing within bounds). Bepu wins with outcome **NonExact**, and the record is
-   provisional. The steps check the verdicts first (`bepu's divergence is BeyondBounds on <stream> (<build>)` ends the
-   mode), then the builds in FR-018's order: the first that falls short ends the mode with `bepu has no divergence result
+   provisional. After the Diverged step, a mode in which the report holds no divergence result of Bepu at all ends with
+   `the report holds no divergence result of bepu in <mode>, so none is within bounds`, before any verdict or build
+   step. Otherwise the steps check the verdicts first (`bepu's divergence is BeyondBounds on <stream> (<build>)` ends
+   the mode), then the builds in FR-018's order: the first that falls short ends the mode with `bepu has no divergence result
    on <build> in <mode>, so its divergence is not within bounds on every required build` or `bepu has divergence results
    on <build> in <mode> for <k> of the <n> streams compared there, so its divergence is not within bounds on every
    stream`; when none does, `bepu's divergence results in <mode> cover every stream compared on each required build:

@@ -568,6 +568,24 @@ public sealed partial class SelectionReportValidatorTests
         ["status-without-a-reason"] = new(
             r => Set(r, "candidates[0].statuses[0].reasons", new JsonArray()),
             "candidates[0].statuses[0].reasons: must not be empty when the status is Diverged"),
+        ["reasons-out-of-table-order"] = new(
+            r => Node(r, "candidates[0].statuses[0].reasons").AsArray().Add(BehaviorCheckFailed()),
+            "candidates[0].statuses[0].reasons[1].code: is BehaviorCheckFailed, which FR-037's table lists before RecordDiverged (reasons[0]); reasons are in the table's row order"),
+        ["qualified-with-a-diverged-build"] = new(
+            r => Set(r, "candidates[1].statuses[0].builds[2].result", "Diverged"),
+            "candidates[1].statuses[0].builds[2].result: is \"Diverged\"; must be Match when the status is Qualified (FR-019)"),
+        ["qualified-with-a-diverged-reset"] = new(
+            r => Set(r, "candidates[1].statuses[1].reset[0].result", "Diverged"),
+            "candidates[1].statuses[1].reset[0].result: is \"Diverged\"; must be Match when the status is Qualified (FR-019)"),
+        ["diverged-build-without-its-reason"] = new(
+            r => Remove(r, "fixtures[1].statuses[0].reasons[2]"),
+            "fixtures[1].statuses[0].builds[2]: is Diverged, but no RecordDiverged reason names build \"chromium-worker\""),
+        ["diverged-reset-without-its-reason"] = new(
+            r => Set(r, "candidates[0].statuses[0].reset[0].result", "Diverged"),
+            "candidates[0].statuses[0].reset[0]: is Diverged, but no ResetDiverged reason names build \"node-interp\""),
+        ["notrun-build-without-buildnotrun"] = new(
+            r => Remove(r, "candidates[0].statuses[2].reasons[2]"),
+            "candidates[0].statuses[2].builds[1]: is NotRun and not skipped, but no BuildNotRun reason names build \"chromium-worker-aot\""),
 
         // Every reason's details present for its code.
         ["reason-missing-a-detail"] = new(
@@ -839,7 +857,11 @@ public sealed partial class SelectionReportValidatorTests
     /// Every rule of contracts/selection-report.md's "What <c>validate-report</c> checks" that tasks.md T089 lists, one row
     /// per defect: Given the valid report with the row's one defect (a mode missing for a candidate; a candidate or
     /// fixture missing or out of order; a status with a required build missing or extra; a Qualified status with a
-    /// reason; a status not matching its first reason's row; a reason missing a detail; Rapier without six fit-check
+    /// reason; a status not matching its first reason's row; reasons out of FR-037's row order (a Diverged status with a
+    /// <c>BehaviorCheckFailed</c> after its <c>RecordDiverged</c>); a Qualified status with a <c>Diverged</c> build or
+    /// reset result (FR-019); a <c>Diverged</c> build or reset result with no <c>RecordDiverged</c> or
+    /// <c>ResetDiverged</c> reason naming its build; a <c>NotRun</c> build not skipped with no <c>BuildNotRun</c> reason
+    /// naming it; a reason missing a detail; Rapier without six fit-check
     /// criteria, or with statuses that disagree with them (a mode Qualified though a criterion failed, a first reason not
     /// <c>FitCheckFailed</c> naming the first failed criterion, a <c>FitCheckFailed</c> reason naming a criterion that
     /// passed, a <c>builds[]</c> entry though a criterion failed; FR-030); a candidate or fixture without <c>parallelEvidence</c>; <c>made</c> true without <c>threads</c> [1, 4] or
@@ -1795,6 +1817,16 @@ public sealed partial class SelectionReportValidatorTests
         [.. RequiredBuilds[mode].Select(build => (JsonNode)new JsonObject { ["build"] = build, ["result"] = "NotRun", ["reason"] = reason })];
 
     private static JsonObject Reason(string code, JsonObject details) => new() { ["code"] = code, ["details"] = details };
+
+    /// <summary>A <c>BehaviorCheckFailed</c> reason: US1 scenario 2's stopping distance beyond its bound.</summary>
+    private static JsonObject BehaviorCheckFailed() => Reason(
+        "BehaviorCheckFailed",
+        new JsonObject
+        {
+            ["scenario"] = "US1.2",
+            ["measured"] = new JsonObject { ["distanceFraction"] = 1.31 },
+            ["bound"] = new JsonObject { ["maxDistanceFraction"] = 1.2 },
+        });
 
     private static JsonObject RecordDiverged(string build, string stream, int step) => Reason(
         "RecordDiverged",

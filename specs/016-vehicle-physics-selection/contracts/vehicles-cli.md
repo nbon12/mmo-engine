@@ -36,9 +36,13 @@ or under that folder, the default included, both compared by their real paths as
 another identity than its pin file's, so its streams cannot go in simcore/vehicles/streams/fixture, …`. An
 identity-preserving fault keeps the fixture's identity and is inert on the server.
 `agreement prepare --fault` takes only the identity-preserving browser faults, which it writes as
-`injectedFault`. `--fault` with another engine, or with a code that is neither `none` nor a model code of the table (an
-input code or one the table does not hold), is a usage error (exit 2): the command prints `<command>: --fault
-<code>: "<code>" is not a model fault of the fixture engine's fault table; …` on stderr.
+`injectedFault`. `--fault` with another engine is a usage error (exit 2), refused before any engine is built: the
+command prints `<command>: --fault <code>: --fault takes --engine fixture only, not --engine <engine>` on stderr
+(`agreement prepare --fault` without `--engine` prints `<command>: --fault <code>: --fault takes --engine fixture only,
+and no --engine was given`). With the fixture, a code that is neither `none` nor a model code of the table (an input
+code, a code the table does not hold, or text that is not a fault code, such as `Weak_Brake`) is a usage error (exit
+2): the command prints `<command>: --fault <code>: "<code>" is not a model fault of the fixture engine's fault table;
+…` on stderr.
 
 ## Changed 015 commands
 

@@ -440,8 +440,17 @@ report with every divergence result is larger than a measurement report. It chec
 - every field above present with its type and unit, and every enumerated value known;
 - exactly the three candidates and the two fixtures, each with exactly one status per mode;
 - each status's required builds exactly the mode's (FR-018), each with one result;
-- each status consistent with its reasons under the table's order (a Qualified status has no reason; a
-  status matches the first reason's row);
+- each status consistent with all its reasons and results under the table's order: the reasons in FR-037's row
+  order, the order `StatusTable.Decide` lists them (a row's codes in the order the table names them;
+  `candidates[0].statuses[0].reasons[1].code: is BehaviorCheckFailed, which FR-037's table lists before RecordDiverged
+  (reasons[0]); reasons are in the table's row order`), and the status the first reason's row gives, which is then the
+  first in precedence order over every reason (`… .status: is "Failed"; its first reason RecordDiverged gives
+  Diverged`); a Qualified status with no reason and every `builds[]` and `reset[]` result `Match`, FR-019
+  (`… .builds[2].result: is "Diverged"; must be Match when the status is Qualified (FR-019)`); every `Diverged` build
+  result with a `RecordDiverged` reason whose `details.build` is that build, and every `Diverged` reset result with a
+  `ResetDiverged` one (`… .builds[2]: is Diverged, but no RecordDiverged reason names build "chromium-worker"`); and
+  every `NotRun` build result whose `reason` does not start `skipped: ` with a `BuildNotRun` reason naming its build
+  (`… .builds[1]: is NotRun and not skipped, but no BuildNotRun reason names build "chromium-worker-aot"`);
 - every measurement labelled with the runner class, the build mode and the engine identity; a missing
   measurement has a reason (US4 scenario 5; tasks.md T104 settles the lines, T106 adds the rules): `server` is
   present, null or an object; one that is not null has `label: "measurement"`, a benchmark at each of 1, 16, 64 and

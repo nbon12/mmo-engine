@@ -22,8 +22,10 @@ namespace MmoEngine.SimCore.Vehicles.Selection.Report;
 /// The walk goes in the report's member order: the top-level members, <c>fingerprint</c>, each <c>candidates[]</c> entry,
 /// each <c>fixtures[]</c> entry and each <c>fixtureInputs[]</c> entry, then the strings (no absolute path, no clock time).
 /// It checks exactly the three candidates and the two fixtures in order, each with one status per mode; each status's
-/// required builds exactly the mode's, each with one result and its <c>streams</c>; each status consistent with its
-/// reasons under FR-037's order; every reason's details for its code; Rapier's fit check with six criteria and every
+/// required builds exactly the mode's, each with one result and its <c>streams</c>; each status consistent with all its
+/// reasons and results under FR-037's order (the reasons in row order and the first one's row the status's, a Qualified
+/// status with every build and reset result <c>Match</c>, and each <c>Diverged</c> result and each <c>NotRun</c> build not
+/// skipped with its reason naming the build); every reason's details for its code; Rapier's fit check with six criteria and every
 /// other entry's null, and Rapier's statuses agreeing with its fit check (FR-030: with a criterion failed, every mode's
 /// first reason <c>FitCheckFailed</c> naming the first failed criterion, no <c>FitCheckFailed</c> reason naming a
 /// criterion that passed, and <c>builds[]</c> empty, since phase 2 does not run); one <c>checks[]</c> entry per US1
@@ -766,7 +768,14 @@ public static partial class SelectionReportValidator
             }
         }
 
-        /// <summary>One status per mode, in mode order; each status, its reasons, its build results and its reset results.</summary>
+        /// <summary>
+        /// One status per mode, in mode order; each status, its reasons, its build results and its reset results, and each
+        /// status held to all its reasons and results (contracts/selection-report.md, What <c>validate-report</c> checks):
+        /// the reasons in FR-037's row order, so the first reason's row gives the status, the first in precedence order
+        /// over every reason; a Qualified status with no reason and every build and reset result <c>Match</c> (FR-019);
+        /// every <c>Diverged</c> build or reset result with its <c>RecordDiverged</c> or <c>ResetDiverged</c> reason naming
+        /// the build; and every <c>NotRun</c> build whose reason does not start <c>skipped: </c> with its <c>BuildNotRun</c>.
+        /// </summary>
         private void ModeStatuses(JsonElement statuses, string path)
         {
             var modes = new List<string>();
@@ -787,7 +796,7 @@ public static partial class SelectionReportValidator
                 }
 
                 var value = Enum(status, "status", at + ".status", Statuses);
-                var firstCode = Reasons(status, at);
+                var known = Reasons(status, at);
                 if (value is not null && status.TryGetProperty("reasons", out var reasons) && reasons.ValueKind == JsonValueKind.Array)
                 {
                     if (value == "Qualified" && reasons.GetArrayLength() > 0)
@@ -798,14 +807,30 @@ public static partial class SelectionReportValidator
                     {
                         Problems.Add($"{at}.reasons: must not be empty when the status is {value}");
                     }
-                    else if (firstCode is not null && StatusTable.StatusOf(firstCode).ToString() != value)
+                    else if (known is [{ Index: 0, Code: var firstCode }, ..] && StatusTable.StatusOf(firstCode).ToString() != value)
                     {
                         Problems.Add($"{at}.status: is {Quoted(value)}; its first reason {firstCode} gives {StatusTable.StatusOf(firstCode)}");
                     }
                 }
 
-                BuildResults(status, "builds", at, mode, requireStreams: true);
-                BuildResults(status, "reset", at, mode, requireStreams: false);
+                if (known is not null)
+                {
+                    ReasonOrder(known, at);
+                }
+
+                var builds = BuildResults(status, "builds", at, mode, requireStreams: true);
+                var resets = BuildResults(status, "reset", at, mode, requireStreams: false);
+                if (value == "Qualified")
+                {
+                    MatchWhenQualified(builds, at + ".builds");
+                    MatchWhenQualified(resets, at + ".reset");
+                }
+
+                if (known is not null)
+                {
+                    ResultsHaveTheirReasons(builds, known, at + ".builds", PerBuild.Builds);
+                    ResultsHaveTheirReasons(resets, known, at + ".reset", PerBuild.Reset);
+                }
             }
 
             foreach (var mode in StatusTable.Modes)
@@ -831,15 +856,76 @@ public static partial class SelectionReportValidator
             }
         }
 
-        /// <summary>A status's reasons: each code one of FR-037's, with its details' members. Returns the first reason's known code.</summary>
-        private string? Reasons(JsonElement status, string path)
+        /// <summary>
+        /// The reasons in FR-037's row order (<see cref="StatusTable.RowOf"/>, the order <see cref="StatusTable.Decide"/>
+        /// lists them; a row's reasons in any order): the first reason listed before the one ahead of it, if any.
+        /// </summary>
+        private void ReasonOrder(IReadOnlyList<KnownReason> known, string path)
+        {
+            for (var k = 1; k < known.Count; k++)
+            {
+                var previous = known[k - 1];
+                var current = known[k];
+                if (StatusTable.RowOf(current.Code) < StatusTable.RowOf(previous.Code))
+                {
+                    Problems.Add(string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"{Index(path + ".reasons", current.Index)}.code: is {current.Code}, which FR-037's table lists before {previous.Code} (reasons[{previous.Index}]); reasons are in the table's row order"));
+                    return;
+                }
+            }
+        }
+
+        /// <summary>A Qualified status's build or reset results: each <c>Match</c> (FR-019).</summary>
+        private void MatchWhenQualified(IReadOnlyList<ParsedResult> results, string path)
+        {
+            foreach (var result in results.Where(r => r.Result is not null && r.Result != "Match"))
+            {
+                Problems.Add($"{Index(path, result.Index)}.result: is {Quoted(result.Result!)}; must be Match when the status is Qualified (FR-019)");
+            }
+        }
+
+        /// <summary>
+        /// Each <c>Diverged</c> build result with a <c>RecordDiverged</c> reason naming its build, each <c>Diverged</c> reset
+        /// result with a <c>ResetDiverged</c> one, and each <c>NotRun</c> build result whose reason does not start
+        /// <see cref="StatusTable.SkippedReasonStart"/> with a <c>BuildNotRun</c> one (contracts/selection-report.md#statuses).
+        /// </summary>
+        private void ResultsHaveTheirReasons(IReadOnlyList<ParsedResult> results, IReadOnlyList<KnownReason> known, string path, PerBuild member)
+        {
+            foreach (var result in results)
+            {
+                if (result.Build is not { } build)
+                {
+                    continue;
+                }
+
+                var code = (member, result.Result) switch
+                {
+                    (PerBuild.Builds, "Diverged") => StatusTable.RecordDiverged,
+                    (PerBuild.Reset, "Diverged") => StatusTable.ResetDiverged,
+                    (PerBuild.Builds, "NotRun") when result.Reason is { } reason && !reason.StartsWith(StatusTable.SkippedReasonStart, StringComparison.Ordinal) => StatusTable.BuildNotRun,
+                    _ => null,
+                };
+                if (code is not null && !known.Any(reason => reason.Code == code && reason.Build == build))
+                {
+                    var skipped = code == StatusTable.BuildNotRun ? " and not skipped" : string.Empty;
+                    Problems.Add($"{Index(path, result.Index)}: is {result.Result}{skipped}, but no {code} reason names build {Quoted(build)}");
+                }
+            }
+        }
+
+        /// <summary>
+        /// A status's reasons: each code one of FR-037's, with its details' members. Returns each reason with a known code,
+        /// in order, with its place and the build its details name, or null when <c>reasons</c> is not an array.
+        /// </summary>
+        private List<KnownReason>? Reasons(JsonElement status, string path)
         {
             if (ArrayOf(status, "reasons", path + ".reasons") is not { } reasons)
             {
                 return null;
             }
 
-            string? first = null;
+            var known = new List<KnownReason>();
             var index = 0;
             foreach (var reason in reasons.EnumerateArray())
             {
@@ -864,32 +950,42 @@ public static partial class SelectionReportValidator
                     }
                 }
 
-                if (index == 0)
-                {
-                    first = code;
-                }
-
+                string? build = null;
                 if (Object(reason, "details", at + ".details") is { } details && code is not null)
                 {
                     foreach (var member in StatusTable.DetailMembers(code).Where(member => !details.TryGetProperty(member, out _)))
                     {
                         Problems.Add($"{at}.details.{member}: is required for {code}");
                     }
+
+                    if (details.TryGetProperty("build", out var buildValue) && buildValue.ValueKind == JsonValueKind.String)
+                    {
+                        build = buildValue.GetString();
+                    }
+                }
+
+                if (code is not null)
+                {
+                    known.Add(new KnownReason(index, code, build));
                 }
 
                 index++;
             }
 
-            return first;
+            return known;
         }
 
-        /// <summary>A status's <c>builds</c> or <c>reset</c>: one result per required build of its mode.</summary>
-        private void BuildResults(JsonElement status, string member, string path, string? mode, bool requireStreams)
+        /// <summary>
+        /// A status's <c>builds</c> or <c>reset</c>: one result per required build of its mode. Returns each result object
+        /// with its place, its build, its result and its reason, each null when absent or not a string.
+        /// </summary>
+        private List<ParsedResult> BuildResults(JsonElement status, string member, string path, string? mode, bool requireStreams)
         {
             var at = $"{path}.{member}";
+            var parsed = new List<ParsedResult>();
             if (ArrayOf(status, member, at) is not { } results)
             {
-                return;
+                return parsed;
             }
 
             var required = mode is null ? (IReadOnlyList<string>?)null : StatusTable.RequiredBuilds(mode);
@@ -897,14 +993,16 @@ public static partial class SelectionReportValidator
             var index = 0;
             foreach (var result in results.EnumerateArray())
             {
-                var r = Index(at, index++);
+                var place = index++;
+                var r = Index(at, place);
                 if (result.ValueKind != JsonValueKind.Object)
                 {
                     Problems.Add($"{r}: must be an object");
                     continue;
                 }
 
-                if (Text(result, "build", r + ".build", _ => true, string.Empty) is { } build)
+                var build = Text(result, "build", r + ".build", _ => true, string.Empty);
+                if (build is not null)
                 {
                     if (required is not null && !required.Contains(build, StringComparer.Ordinal))
                     {
@@ -914,9 +1012,11 @@ public static partial class SelectionReportValidator
                     builds.Add(build);
                 }
 
-                if (Enum(result, "result", r + ".result", PerBuildResults) == "NotRun")
+                var outcome = Enum(result, "result", r + ".result", PerBuildResults);
+                string? reason = null;
+                if (outcome == "NotRun")
                 {
-                    Text(result, "reason", r + ".reason", v => v.Trim().Length > 0, "must not be empty");
+                    reason = Text(result, "reason", r + ".reason", v => v.Trim().Length > 0, "must not be empty");
                 }
 
                 if (requireStreams && Object(result, "streams", r + ".streams") is { } streams)
@@ -924,11 +1024,13 @@ public static partial class SelectionReportValidator
                     Number(streams, "named", r + ".streams.named", v => v >= 0, "must be at least 0");
                     Number(streams, "generated", r + ".streams.generated", v => v >= 0, "must be at least 0");
                 }
+
+                parsed.Add(new ParsedResult(place, build, outcome, reason));
             }
 
             if (required is null)
             {
-                return;
+                return parsed;
             }
 
             foreach (var build in required)
@@ -943,6 +1045,8 @@ public static partial class SelectionReportValidator
                     Problems.Add($"{at}: holds {build} twice");
                 }
             }
+
+            return parsed;
         }
 
         /// <summary>
@@ -1873,5 +1977,21 @@ public static partial class SelectionReportValidator
         private static string Index(string path, int index) => string.Create(CultureInfo.InvariantCulture, $"{path}[{index}]");
 
         private static string Quoted(string text) => JsonSerializer.Serialize(text, CompactOptions);
+
+        /// <summary>A reason with a code of FR-037: its place in <c>reasons</c>, its code and the build its details name, if any.</summary>
+        private sealed record KnownReason(int Index, string Code, string? Build);
+
+        /// <summary>A build or reset result object: its place, and its build, result and reason, each null when absent or not a string.</summary>
+        private sealed record ParsedResult(int Index, string? Build, string? Result, string? Reason);
+
+        /// <summary>Which member of a status a result belongs to.</summary>
+        private enum PerBuild
+        {
+            /// <summary><c>builds</c>: the agreement's result per required build.</summary>
+            Builds,
+
+            /// <summary><c>reset</c>: the browser reset's result per required build.</summary>
+            Reset,
+        }
     }
 }

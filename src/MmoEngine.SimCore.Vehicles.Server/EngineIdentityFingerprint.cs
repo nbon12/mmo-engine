@@ -33,14 +33,14 @@ public static class EngineIdentityFingerprint
     /// <exception cref="IOException">The pin file or an identity input cannot be read.</exception>
     /// <exception cref="UnauthorizedAccessException">The pin file or an identity input may not be read.</exception>
     /// <exception cref="InvalidDataException">The pin file is refused (<see cref="PinFile.Read"/>).</exception>
-    /// <exception cref="ArgumentException"><paramref name="fault"/> is given for an engine other than the fixture, or is not a fault code.</exception>
+    /// <exception cref="ArgumentException"><paramref name="fault"/> is given for an engine other than the fixture, or is not a fault code (then not a model fault of the fault table, which the message says).</exception>
     public static ulong Compute(string pinFile, string inputRoot, string? fault = null) =>
         Compute(PinFile.Read(pinFile), inputRoot, fault);
 
     /// <summary>The fingerprint of <paramref name="pin"/>, as <see cref="Compute(string, string, string?)"/>.</summary>
     /// <exception cref="IOException">An identity input cannot be read.</exception>
     /// <exception cref="UnauthorizedAccessException">An identity input may not be read.</exception>
-    /// <exception cref="ArgumentException"><paramref name="fault"/> is given for an engine other than the fixture, or is not a fault code.</exception>
+    /// <exception cref="ArgumentException"><paramref name="fault"/> is given for an engine other than the fixture, or is not a fault code (then not a model fault of the fault table, which the message says).</exception>
     public static ulong Compute(PinFile pin, string inputRoot, string? fault = null)
     {
         ArgumentNullException.ThrowIfNull(pin);
@@ -70,7 +70,7 @@ public static class EngineIdentityFingerprint
     /// The fault in effect for <paramref name="pin"/>: <paramref name="fault"/> when given, else the pin file's
     /// <c>fault</c> member, else <see cref="PinFile.NoFault"/> (every engine but the fixture).
     /// </summary>
-    /// <exception cref="ArgumentException"><paramref name="fault"/> is given for an engine other than the fixture, or is not a fault code.</exception>
+    /// <exception cref="ArgumentException"><paramref name="fault"/> is given for an engine other than the fixture, or is not a fault code (then not a model fault of the fault table, which the message says).</exception>
     public static string FaultInEffect(PinFile pin, string? fault)
     {
         ArgumentNullException.ThrowIfNull(pin);
@@ -86,7 +86,10 @@ public static class EngineIdentityFingerprint
 
         if (!IsFaultCode(fault))
         {
-            throw new ArgumentException($"\"{fault}\" is not a fault code (lowercase letters, digits and single hyphens).");
+            // Only the fixture reaches this line, and a code of another shape is never one of its fault table's model codes,
+            // so the refusal is the table's own (contracts/vehicles-cli.md, Faults); the shape keeps the hashed bytes free of
+            // a zero byte. No parameter name: the command prints this line after "--fault <code>: ".
+            throw new ArgumentException($"\"{fault}\" is not a model fault of the {EngineCatalog.Fixture} engine's fault table; the {EngineCatalog.Fixture} engine runs only the table's model faults (kind \"model\")");
         }
 
         return fault;

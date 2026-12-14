@@ -2013,7 +2013,8 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   inconsistent, and is decided in process by `DecisionRule.Decide` and written by `DecisionRecordWriter.Write`, which the
   row first shows give the committed report the command's bytes. No validator rule was added: mapping each failed check
   to its FR-037 reason (a check that fails on a step fault gives `StepFaulted`, not the check's own reason) is a rule of
-  its own, beyond this finding, and the decision only reads statuses, which the validator already holds to their reasons.
+  its own, beyond this finding, and the decision only reads statuses, which the validator holds to all their reasons and
+  to their build and reset results (T094, Phase 10 review; until then it held a status to its first reason only).
   contracts/decision-record.md#fixture-reports and T100a say so. The finding that `GatePlanTests` lacked the
   `partial-bitexact` and `mixed-mode` rows and any `gate-plan` exit-2 row needed no change: the rows were added in the
   first round, and exit 2 for a missing, unparseable or invalid record is asserted by
@@ -2922,3 +2923,49 @@ The work ships as two vertical slices, each a pull request that leaves `main` gr
   `AgreementComparison.CompareWindows` already applied. And `InProcessAgreementRunner.Run` now returns `NotRun`
   (`the files of <build> cannot be copied to <build>: …`) when `CopyBuild` fails, as `ChildProcessAgreementRunner`
   already did, instead of letting the `IOException` escape the agreement phase.
+- T070 (Phase 10 review): contracts/vehicles-cli.md's Faults paragraph quoted one refusal line for `--fault` with
+  another engine and for a fixture code outside the table's model codes, but the commands printed two others: a
+  malformed fixture code (`Weak_Brake`, or an empty `--fault ""`) gave `EngineIdentityFingerprint.FaultInEffect`'s
+  `"<code>" is not a fault code (lowercase letters, digits and single hyphens).`, and another engine gave
+  `StreamsCommand.FaultProblem`'s `--fault takes --engine fixture only, not --engine <engine>`. The malformed case
+  now prints the table's line, since a code of another shape is never one of its model codes and only the fixture
+  reaches that check (`FaultInEffect` refuses every other engine first); the shape check stays, because it keeps the
+  hashed fault bytes free of a zero byte. The other-engine line stays as it was and the contract now quotes it, with
+  `agreement prepare --fault`'s `…, and no --engine was given`: the contract's single line would be false for a
+  model code such as `weak-brake` given to Bepu. `FaultOnAnotherEngineOrAnUnknownCodeExitsTwo` now asserts each row's
+  exact stderr line and gains a `Weak_Brake` row for each of the five commands (T068).
+- T094 (Phase 10 review): `validate-report` held a status only to its first reason, so a report whose Diverged
+  status also held a `BehaviorCheckFailed` after its `RecordDiverged` validated, and `vehicles decide` chose NonExact
+  Bepu from it with the step "each of its reasons is RecordDiverged or ResetDiverged", which was false; a Qualified
+  status with a Diverged build or reset result validated too. The validator now holds each status to all its reasons
+  and results: the reasons in FR-037's row order (`StatusTable.RowOf`, the order `StatusTable.Decide` lists them),
+  so the first reason's row, which it already checked, is the first in precedence order over every reason; a
+  Qualified status with every build and reset result `Match` (FR-019); every `Diverged` build or reset result with
+  its `RecordDiverged` or `ResetDiverged` reason naming the build; and every `NotRun` build whose reason does not start
+  `skipped: ` (`StatusTable.SkippedReasonStart`) with its `BuildNotRun`. `StatusTable.Decide` already gives every
+  report that shape, and all 28 committed fixture reports keep validating, so no committed file changed; the
+  `SelectionRun` reports, which the run validates before writing, keep passing too. contracts/decision-record.md
+  step 2's "so every reason is RecordDiverged or ResetDiverged" and the T100a bullet's claim are now true. T089 gains
+  six defect rows and T100 `ADivergedStatusWithAFailedCheckIsRefusedAndWritesNothing`.
+- T096 (Phase 10 review): contracts/decision-record.md rule step 2 now names the step for a Diverged Bepu with no
+  divergence result in the mode (`the report holds no divergence result of bepu in <mode>, so none is within
+  bounds`), before any verdict or build step. The code and `BepuWithNoDivergenceResultInTheModeIsNone` have given it
+  since Phase 5's second round, but the contract's step sequence would have given the first required build's `has no
+  divergence result on <build>` line. The outcome, None, is the same either way.
+- T141 (Phase 10 review): spec.md stated slice-2 behavior as current outside its planned section: the Constitution
+  Requirements' "Executable and living spec" (the winner's checks on `main`, US1 scenario 14), "Persistence and write
+  policy" (the committed decision record), "Performance and evidence" (the benchmarks, FR-023), "Observability" (the
+  selection job's files, log, summary and artifacts) and "Autonomous delivery (XIII)" (the decision computed from CI
+  evidence and committed by an agent) bullets; the "A fixture engine for the checks" assumption (US1 scenario 14, and
+  a native test library as the lock test's own check, where slice 1's is the Roslyn-compiled assembly of
+  `ManagedLockCheckTests`); and the US1, US3 and US4 narratives (the winner passing every check, the committed record
+  and the CI gate on its streams, and every measurement in one CI job). Each slice-2 clause moved to the planned
+  section, under its Constitution Requirements, a new Assumptions subsection or User stories, with a pointer in its
+  place, and T196 restores them. What stays current is what slice 1 tests: the zero-allocation and lock tests, the
+  `simcore` commands' logging, `vehicles decide` on a validated report, the staleness check, and the report's
+  measurement members with each unmeasured candidate's or mode's reason.
+- T140 (Phase 10 review): the patch-notes entry's contract list now also names `FormatErrorCode` 13 `EngineMissing`
+  (added in the pre-implementation analysis), `StepFaultCode` 3 and 4, and the `dotnet` job's 60-minute
+  `timeout-minutes`, and gains an "Assumptions that no longer hold" section for T133a's optimized simulation core in
+  every configuration and the first-hit-only coverage settings of both SimCore test projects. T140 was written before
+  those changes and had left them out, though other agents rely on the entry to catch up.

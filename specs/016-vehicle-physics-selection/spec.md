@@ -119,8 +119,9 @@ and from behind, the way a ground vehicle should. They also decide whether its s
 the same state after every step, in another process and on another day, and whether a world
 restarted from any committed state steps on exactly like a world that never restarted. Each check's
 verdict is recorded per candidate. Which engines pass is what the selection finds out. So the checks
-themselves are tested on the fixture engine (FR-035), whose outcomes are known, and the engine that
-the decision record names passes every one of them.
+themselves are tested on the fixture engine (FR-035), whose outcomes are known. The engine that a
+committed decision record names passing every one of them (scenario 14) is
+[planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 **Why this priority**: An agreement test means nothing if the vehicle does not really drive: a vehicle
 that never moves agrees trivially. Every other story runs these scenarios.
@@ -305,9 +306,10 @@ its sentence on the denial scenarios through the real harness, is
 
 The selection run writes a validated report. The decision command reads it, applies the decision rule
 (FR-026) and writes the decision record: the chosen engine, or none, why, and the evidence behind it.
-An agent commits the record. Gate 9's "Vehicle physics engine" row reads it. From then on, CI gates
-every change to the vehicle code on the chosen engine's vehicle streams, and refuses a record that no
-longer describes what is in the repository.
+The staleness check (FR-028) refuses a record that no longer describes what is in the repository. An
+agent committing the record, gate 9's "Vehicle physics engine" row reading it, and CI then gating
+every change to the vehicle code on the chosen engine's vehicle streams (scenario 9, SC-008) are
+[planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 **Why this priority**: The choice is this slice's deliverable and one of gate 9's exit criteria.
 
@@ -374,11 +376,12 @@ value x of a candidate ties with the lowest value L of its kind among the candid
 
 ### User Story 4 - Each candidate's cost and download size are measured (Priority: P2)
 
-The selection run measures every built candidate in the same job on the same runner class: the server
-build's cost per vehicle step, the browser build's cost per step, its startup time, and the download
-size it adds to the shared core's browser build. Each is measured in each of the three build modes and
-recorded as a measurement with its runner class. A candidate or mode that could not be measured is
-named, with the reason. Steady-state vehicle steps allocate no managed memory.
+Steady-state vehicle steps allocate no managed memory. The selection report holds a member for each
+measurement, and a candidate or mode that was not measured is named, with the reason. The selection run
+measuring every built candidate in the same job on the same runner class (the server build's cost per
+vehicle step, the browser build's cost per step, its startup time, and the download size it adds to the
+shared core's browser build, each in each of the three build modes) is
+[planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 
 **Why this priority**: The costs break ties among qualifiers, and the gate-9 sweep needs the server's
 per-vehicle cost. Neither is needed to decide whether a candidate qualifies.
@@ -991,15 +994,17 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   same engine to predict its own vehicle. Every vehicle command is validated by 015's rules before it
   affects state (FR-008). Wire size and rate limits stay with sub-specs 4 and 7. The core discloses
   nothing.
-- **Persistence and write policy**: N/A. Nothing is persisted; streams, collision data, reports and
-  the decision record are committed files.
+- **Persistence and write policy**: N/A. Nothing is persisted; streams, collision data, the fixture
+  reports and their expected decision records are committed files. The committed decision record is
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 - **Contracts**: Canonical state serialisation version 2 and recorded stream format version 2, with
   golden fixtures and the version 1 part hash (FR-012, FR-014). Version 1 is unchanged, and a
   committed manifest pins it (FR-015). The input command and collision data formats stay at version 1.
   The decision record, the selection report, the selection configuration and the status table
   (FR-037) have documented, validated shapes.
-- **Performance and evidence**: The vehicle step is tick-path code: zero-allocation tests,
-  benchmarks and the lock test are required (FR-023, FR-025, FR-034). Every cost, size and
+- **Performance and evidence**: The vehicle step is tick-path code: zero-allocation tests
+  and the lock test are required (FR-025, FR-034); the benchmarks (FR-023) are
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main). Every cost, size and
   divergence figure is a measurement with its runner class, build mode and engine identity. Plan
   estimates stay labeled as estimates. Measured numbers decide the engine but never fail CI. Vehicle
   values are placeholders in the vehicle configuration. The behavior tolerances, the divergence
@@ -1011,8 +1016,8 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   toolchains are pinned by version and checksum (FR-002). No authentication or authorization: these
   are a library and tools.
 - **Observability**: N/A for the library: the vehicle step does no I/O and logs nothing. The `simcore`
-  commands log Serilog compact JSON on stderr. The selection job writes its report and the decision
-  as files, shows them in the job log and summary, and uploads them as artifacts.
+  commands log Serilog compact JSON on stderr. The selection job's report and decision files, its job
+  log and summary, and its artifacts are [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 - **Licensing and design sources**: The candidates are Apache-2.0 (Bepu, Rapier) and MIT (Jolt). Every
   component a candidate adds beyond the core-only builds is license-scanned (FR-031). A candidate that
   needs a package outside MIT and Apache-2.0 is LicenseBlocked. Adding that package would take a PATCH
@@ -1038,8 +1043,9 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   `tasks.md`, and every scenario, requirement and success criterion this spec states as current behavior
   has a test that passes on `main` at merge. What a given real engine does is evidence in the committed
   selection report, not a current-behavior claim. So the checks, statuses and orchestration are tested
-  on the fixture engine and on fixture reports and fit-check fixtures (FR-035, US6), and the winner's
-  checks are a real test on `main` (US1 scenario 14). The sentence that the decision record and the
+  on the fixture engine and on fixture reports and fit-check fixtures (FR-035, US6). The winner's
+  checks as a real test on `main` (US1 scenario 14) are
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main). The sentence that the decision record and the
   selection report it was made from are committed in the same pull request is
   [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main). The staleness check
   (FR-028) keeps a committed record true afterwards. Where a 015 statement becomes incomplete (its state
@@ -1060,7 +1066,9 @@ streams and states, and unknown-version vehicle streams, to the decoders and che
   region's vehicles one slice of the Movement phase. The record's per-candidate evidence (FR-027)
   shows what each engine would allow beyond that, so gate 9 does not lose the option unnoticed.
 - **Autonomous delivery (XIII)**: Every check is an automated test or CI job, the decision is computed
-  by a command from CI evidence and committed by an agent, and nothing is assigned to a person. Every
+  by a command (`simcore vehicles decide`) from a validated selection report, and nothing is assigned to
+  a person. Running that command on CI evidence and an agent committing the record are
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main). Every
   ambiguity is recorded below as an assumption. A license that would need an amendment is reported as
   LicenseBlocked, and the selection goes on without that candidate. Questions only the maintainer can
   settle are reported once as patch-notes follow-ups, and they never block the merge.
@@ -1102,6 +1110,15 @@ holds a pointer here. Slice 2 moves each back to its place and deletes this sect
 
 ### User stories
 
+- **US1 narrative, the winner's checks**: the engine that the decision record names passes every one of
+  them.
+- **US3 narrative, the committed record and the CI gate**: An agent commits the record. Gate 9's
+  "Vehicle physics engine" row reads it. From then on, CI gates every change to the vehicle code on the
+  chosen engine's vehicle streams.
+- **US4 narrative, the measurements in one job**: The selection run measures every built candidate in
+  the same job on the same runner class: the server build's cost per vehicle step, the browser build's
+  cost per step, its startup time, and the download size it adds to the shared core's browser build.
+  Each is measured in each of the three build modes and recorded as a measurement with its runner class.
 - **US1 Independent Test, the Jolt half and the selection-report sentence**: Jolt's server build is
   among the built candidates on which the checks run, with `simcore streams verify` in two separate
   processes for scenario 8. Require the selection report to hold one verdict per check and candidate.
@@ -1330,6 +1347,22 @@ holds a pointer here. Slice 2 moves each back to its place and deletes this sect
   C++ and Rust shims included, each measured with its own toolchain's coverage tool".
 - **Executable and living spec, the committed record and report**: The decision record and the selection
   report it was made from are committed in the same pull request.
+- **Executable and living spec, the winner's checks**: the winner's checks are a real test on `main` (US1
+  scenario 14).
+- **Persistence and write policy, the decision record**: the decision record is a committed file.
+- **Performance and evidence, the benchmarks**: the vehicle step is tick-path code, so its benchmarks are
+  required (FR-023).
+- **Observability, the selection job**: The selection job writes its report and the decision as files,
+  shows them in the job log and summary, and uploads them as artifacts.
+- **Autonomous delivery (XIII), the decision from CI evidence**: the decision is computed by a command
+  from CI evidence and committed by an agent.
+
+### Assumptions
+
+- **A fixture engine for the checks, the winner and the native library**: The winner is the exception:
+  the record names it, and its checks are a real test on `main` (US1 scenario 14). A lock cannot be
+  written under the analyzer, so the lock test's own check uses a native test library instead of a
+  fixture-engine fault (FR-034).
 
 ## Assumptions
 
@@ -1577,10 +1610,13 @@ holds a pointer here. Slice 2 moves each back to its place and deletes this sect
   misses a check, or accept the miss and stop testing its scenario. So the checks, statuses,
   orchestration and decision are tested on the fixture engine and on fixture reports, whose outcomes
   are known. The real engines' verdicts are evidence in the committed report. The winner is the
-  exception: the record names it, and its checks are a real test on `main` (US1 scenario 14). The
+  exception; its checks as a real test on `main` (US1 scenario 14) are
+  [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main). The
   fixture engine is a small engine-neutral model, not a physics engine, and it never takes part in a
   real decision. A lock cannot be written under the analyzer, so the lock test's own check uses a
-  native test library instead of a fixture-engine fault (FR-034).
+  separate test assembly instead of a fixture-engine fault (FR-034): in slice 1, an assembly compiled
+  with Roslyn that takes one `lock` per step (`ManagedLockCheckTests`, FR-034's managed path). The
+  native test library of FR-034's native path is [planned for slice 2](#planned-for-slice-2-not-yet-built-no-test-on-main).
 - **Generated vehicle streams.** Eight vehicles per seeded stream fill the arena enough for contacts
   in every seed. Twenty seconds of simulated time, at any of the three rates, gives each vehicle room
   to cover 50 m at a 2.5 m/s average, well under the placeholder top speed. *Changed in the
