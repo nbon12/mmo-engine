@@ -24,7 +24,7 @@ COPY src/MmoEngine.Regionizer.Simulator/ src/MmoEngine.Regionizer.Simulator/
 COPY src/MmoEngine.Regionizer.Simulator.Cli/ src/MmoEngine.Regionizer.Simulator.Cli/
 RUN dotnet publish src/MmoEngine.Regionizer.Simulator.Cli -c Release -nologo --no-restore -o /app
 
-FROM mcr.microsoft.com/dotnet/runtime:10.0.15@sha256:80a51954ac70925e5783cb1ed35129a4243dcb1cddef20066b67346e17db284d
+FROM mcr.microsoft.com/dotnet/runtime:10.0.16@sha256:521b9fe16b7ddb58d74c6b8c2a9a5cce1c1b75cfa9a76a51086a88362a10f4d8
 WORKDIR /app
 COPY --from=build /app/ /app/
 COPY infra/sweeps/job-entrypoint.sh /app/job-entrypoint.sh
