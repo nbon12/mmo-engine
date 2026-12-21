@@ -17,12 +17,10 @@ internal interface ICliCommand
     Command Create(CliContext context);
 }
 
-/// <summary>What every command shares: the output writers, the logger, the environment name and test hooks.</summary>
-internal sealed class CliContext(TextWriter stdout, TextWriter stderr, Serilog.ILogger logger, string? environmentName, RunOptions runOptions)
+/// <summary>What every command shares: the stdout writer, the logger (which writes to stderr), the environment name and test hooks.</summary>
+internal sealed class CliContext(TextWriter stdout, Serilog.ILogger logger, string? environmentName, RunOptions runOptions)
 {
     public TextWriter Stdout { get; } = stdout;
-
-    public TextWriter Stderr { get; } = stderr;
 
     /// <summary>Serilog, compact JSON on stderr.</summary>
     public Serilog.ILogger Logger { get; } = logger;
