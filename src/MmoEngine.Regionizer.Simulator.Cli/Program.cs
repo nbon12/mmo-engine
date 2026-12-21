@@ -40,7 +40,7 @@ public static class Program
             .CreateLogger();
 
         var environmentName = runOptions.EnvironmentName ?? Environment.GetEnvironmentVariable(EnvironmentNames.VariableName);
-        var context = new CliContext(stdout, stderr, logger, environmentName, runOptions);
+        var context = new CliContext(stdout, logger, environmentName, runOptions);
         var root = new RootCommand("The regionizer simulator: deterministic, seeded runs of the regionizer core.");
         foreach (var command in CliCommands.All())
         {
