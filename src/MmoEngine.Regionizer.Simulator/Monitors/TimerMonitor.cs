@@ -109,25 +109,6 @@ public sealed class TimerMonitor : IRegionizerObserver
         ListFor(_byEntity, entityId).Add(shadow);
     }
 
-    /// <summary>Forgets an entity's timers; the core removes them with the entity.</summary>
-    public void OnEntityRemoved(int entityId)
-    {
-        Flush();
-        if (!_byEntity.Remove(entityId, out var list))
-        {
-            return;
-        }
-
-        foreach (var shadow in list)
-        {
-            _timers.Remove(shadow.TimerId);
-            if (shadow.Owner != 0)
-            {
-                _byRegion[shadow.Owner].Remove(shadow);
-            }
-        }
-    }
-
     /// <summary>
     /// Queues an owner change. An entity with no timer is skipped: queued notifications only ever take
     /// timers away (timers are added by <see cref="OnTimerSet"/>, which flushes first), so it has none
