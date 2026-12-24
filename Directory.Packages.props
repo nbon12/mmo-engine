@@ -21,7 +21,7 @@
     <PackageVersion Include="BenchmarkDotNet" Version="0.15.8" />
     <!-- Spec 014 (research R1, R2): ClickHouse's official client, YAML rule files, ClickHouse in tests. All MIT. -->
     <PackageVersion Include="ClickHouse.Driver" Version="1.5.0" />
-    <PackageVersion Include="YamlDotNet" Version="18.1.0" />
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
     <PackageVersion Include="Testcontainers.ClickHouse" Version="4.16.0" />
     <!-- Spec 015 (specs/015-shared-simulation-core/research.md R5): the determinism analyzer's Roslyn, pinned to the SDK 10.0.1xx compiler (contracts/analyzer-rules.md#roslyn-pin), and reference assemblies for the analyzer tests. Both MIT. -->
     <PackageVersion Include="Microsoft.CodeAnalysis.CSharp" Version="5.0.0" />
